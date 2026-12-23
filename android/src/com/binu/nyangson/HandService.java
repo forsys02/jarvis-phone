@@ -3,8 +3,10 @@ package com.binu.nyangson;
 import android.accessibilityservice.AccessibilityService;
 import android.accessibilityservice.GestureDescription;
 import android.content.Intent;
+import android.net.Uri;
 import android.graphics.Path;
 import android.graphics.Rect;
+import android.os.Bundle;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
 
@@ -17,7 +19,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
 /**
- * 접근성 손. snapshot / tap_text / tap_xy / back / home / open_app / wait 실행.
+ * 접근성 손. snapshot / tap_text / tap_xy / type_text / back / home / open_app / wait 실행.
  * 위험 텍스트 가드는 풀 수 없게 고정한다 (allow_dangerous 같은 우회 없음).
  */
 public class HandService extends AccessibilityService {
@@ -115,6 +117,11 @@ public class HandService extends AccessibilityService {
                 o.put("bounds", new JSONArray().put(b.left).put(b.top).put(b.right).put(b.bottom));
                 o.put("clickable", n.isClickable());
                 o.put("enabled", n.isEnabled());
+                if (isEditable(n)) o.put("editable", true);
+                if (n.isScrollable()) o.put("scrollable", true);
+                if (n.isFocused()) o.put("focused", true);
+                String hint = str(n.getHintText());
+                if (!hint.isEmpty()) o.put("hint", hint);
                 if (n.isPassword()) o.put("password", true);
                 nodes.put(o);
             }
@@ -178,6 +185,123 @@ public class HandService extends AccessibilityService {
         out.put("y", y);
         out.put("ok", true);
         return out;
+    }
+
+
+    // ---------- type ----------
+
+    /**
+     * 텍스트 입력. target(라벨/힌트/설명 부분 일치)이 있으면 그 입력칸,
+     * 없으면 포커스된 입력칸, 그래도 없으면 첫 입력칸에 쓴다.
+     * clear=false면 기존 글 뒤에 붙이고, true면 통째로 바꾼다.
+     * 비밀번호 칸과 위험 라벨(비밀번호/인증번호 등) 칸은 절대 쓰지 않는다.
+     */
+    JSONObject typeText(String value, String target, boolean clear) throws Exception {
+        if (value == null) value = "";
+        if (value.length() > 2000) throw new IllegalArgumentException("value_too_long");
+        if (value.isEmpty() && !clear) throw new IllegalArgumentException("value_required");
+        if (target != null && isDangerous(target)) {
+            throw new SecurityException("danger_guard: " + target);
+        }
+        AccessibilityNodeInfo root = getRootInActiveWindow();
+        if (root == null) throw new IllegalStateException("no_active_window");
+        AccessibilityNodeInfo field = findEditable(root, target == null ? "" : target.trim());
+        root.recycle();
+        if (field == null) throw new IllegalStateException("editable_not_found"
+                + (target == null || target.isEmpty() ? "" : ": " + target));
+        try {
+            if (field.isPassword()) {
+                throw new SecurityException("danger_blocked_password_field");
+            }
+            String label = str(field.getContentDescription());
+            if (label.isEmpty()) label = str(field.getHintText());
+            if (isDangerous(label)) throw new SecurityException("danger_guard: " + label);
+
+            String existing = str(field.getText());
+            String hint = str(field.getHintText());
+            if (existing.equals(hint)) existing = "";
+            String newText = clear ? value : existing + value;
+
+            if (!field.isFocused()) field.performAction(AccessibilityNodeInfo.ACTION_FOCUS);
+            Bundle args = new Bundle();
+            args.putCharSequence(
+                    AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, newText);
+            boolean ok = field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args);
+            if (!ok) throw new IllegalStateException("type_failed");
+
+            field.refresh();
+            String after = str(field.getText());
+            boolean verified = after.equals(newText)
+                    || (!value.isEmpty() && after.contains(value));
+            if (!verified) throw new IllegalStateException("type_verify_failed");
+
+            Rect b = new Rect();
+            field.getBoundsInScreen(b);
+            JSONObject out = new JSONObject();
+            out.put("ok", true);
+            out.put("typed_chars", value.length());
+            out.put("mode", clear ? "replace" : "append");
+            out.put("verified", true);
+            out.put("field_cls", shortClass(str(field.getClassName())));
+            out.put("bounds", new JSONArray().put(b.left).put(b.top).put(b.right).put(b.bottom));
+            return out;
+        } finally {
+            field.recycle();
+        }
+    }
+
+    private static boolean isEditable(AccessibilityNodeInfo n) {
+        if (n.isEditable()) return true;
+        String cls = str(n.getClassName());
+        return cls.endsWith("EditText");
+    }
+
+    private AccessibilityNodeInfo findEditable(AccessibilityNodeInfo root, String target) {
+        ArrayDeque<AccessibilityNodeInfo> queue = new ArrayDeque<>();
+        queue.add(AccessibilityNodeInfo.obtain(root));
+        AccessibilityNodeInfo best = null;
+        int bestScore = -1;
+        boolean passwordOnly = false;
+        while (!queue.isEmpty()) {
+            AccessibilityNodeInfo n = queue.poll();
+            Rect b = new Rect();
+            n.getBoundsInScreen(b);
+            if (isEditable(n) && n.isEnabled() && b.width() > 0 && b.height() > 0) {
+                String text = n.isPassword() ? "" : str(n.getText());
+                String desc = str(n.getContentDescription());
+                String hint = str(n.getHintText());
+                String viewId = str(n.getViewIdResourceName());
+                boolean targetHit = target.isEmpty()
+                        || text.contains(target) || desc.contains(target)
+                        || hint.contains(target) || viewId.contains(target);
+                if (targetHit) {
+                    if (n.isPassword()) {
+                        passwordOnly = true;
+                    } else {
+                        int score = 0;
+                        if (n.isFocused()) score += 40;
+                        if (!target.isEmpty()) {
+                            if (desc.equals(target) || hint.equals(target)) score += 30;
+                            else score += 10;
+                        }
+                        if (score > bestScore) {
+                            if (best != null) best.recycle();
+                            best = AccessibilityNodeInfo.obtain(n);
+                            bestScore = score;
+                        }
+                    }
+                }
+            }
+            for (int i = 0; i < n.getChildCount(); i++) {
+                AccessibilityNodeInfo child = n.getChild(i);
+                if (child != null) queue.add(child);
+            }
+            n.recycle();
+        }
+        if (best == null && passwordOnly) {
+            throw new SecurityException("danger_blocked_password_field");
+        }
+        return best;
     }
 
     private boolean dispatchTap(int x, int y) throws Exception {
@@ -271,6 +395,130 @@ public class HandService extends AccessibilityService {
 
     private void drain(ArrayDeque<AccessibilityNodeInfo> queue) {
         while (!queue.isEmpty()) queue.poll().recycle();
+    }
+
+
+    // ---------- scroll / deep link ----------
+
+    /** direction: down/up/left/right. 스크롤 가능한 노드 액션 우선, 안 되면 스와이프 제스처. */
+    JSONObject scroll(String direction, String target) throws Exception {
+        String dir = direction == null ? "down" : direction.trim().toLowerCase(Locale.ROOT);
+        if (!dir.equals("down") && !dir.equals("up")
+                && !dir.equals("left") && !dir.equals("right")) {
+            throw new IllegalArgumentException("bad_direction: " + direction);
+        }
+        boolean forward = dir.equals("down") || dir.equals("right");
+        AccessibilityNodeInfo root = getRootInActiveWindow();
+        if (root == null) throw new IllegalStateException("no_active_window");
+        AccessibilityNodeInfo node = findScrollable(root, target == null ? "" : target.trim());
+        Rect bounds = null;
+        boolean acted = false;
+        if (node != null) {
+            bounds = new Rect();
+            node.getBoundsInScreen(bounds);
+            acted = node.performAction(forward
+                    ? AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
+                    : AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD);
+            node.recycle();
+        }
+        root.recycle();
+        String method = "node";
+        if (!acted) {
+            // 노드 스크롤이 안 먹는 WebView/캔버스 폴백: 화면 중앙 스와이프.
+            Rect area = bounds;
+            if (area == null || area.width() <= 0) {
+                android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+                area = new Rect(0, 0, dm.widthPixels, dm.heightPixels);
+            }
+            int cx = area.centerX(), cy = area.centerY();
+            int dx = (int) (area.width() * 0.35), dy = (int) (area.height() * 0.35);
+            int x1 = cx, y1 = cy, x2 = cx, y2 = cy;
+            if (dir.equals("down")) { y1 = cy + dy; y2 = cy - dy; }
+            else if (dir.equals("up")) { y1 = cy - dy; y2 = cy + dy; }
+            else if (dir.equals("right")) { x1 = cx + dx; x2 = cx - dx; }
+            else { x1 = cx - dx; x2 = cx + dx; }
+            acted = dispatchSwipe(x1, y1, x2, y2);
+            method = "swipe";
+        }
+        if (!acted) throw new IllegalStateException("scroll_failed: " + dir);
+        JSONObject out = new JSONObject();
+        out.put("ok", true);
+        out.put("direction", dir);
+        out.put("method", method);
+        return out;
+    }
+
+    private AccessibilityNodeInfo findScrollable(AccessibilityNodeInfo root, String target) {
+        ArrayDeque<AccessibilityNodeInfo> queue = new ArrayDeque<>();
+        queue.add(AccessibilityNodeInfo.obtain(root));
+        AccessibilityNodeInfo best = null;
+        long bestArea = -1;
+        while (!queue.isEmpty()) {
+            AccessibilityNodeInfo n = queue.poll();
+            Rect b = new Rect();
+            n.getBoundsInScreen(b);
+            if (n.isScrollable() && n.isEnabled() && b.width() > 0 && b.height() > 0) {
+                String label = str(n.getText()) + " " + str(n.getContentDescription());
+                boolean hit = target.isEmpty() || label.contains(target);
+                long area = (long) b.width() * b.height();
+                // target 지정 시 일치 노드, 아니면 가장 큰 스크롤 영역.
+                if (hit && (target.isEmpty() ? area > bestArea : best == null)) {
+                    if (best != null) best.recycle();
+                    best = AccessibilityNodeInfo.obtain(n);
+                    bestArea = area;
+                }
+            }
+            for (int i = 0; i < n.getChildCount(); i++) {
+                AccessibilityNodeInfo child = n.getChild(i);
+                if (child != null) queue.add(child);
+            }
+            n.recycle();
+        }
+        return best;
+    }
+
+    private boolean dispatchSwipe(int x1, int y1, int x2, int y2) throws Exception {
+        Path path = new Path();
+        path.moveTo(x1, y1);
+        path.lineTo(x2, y2);
+        GestureDescription gesture = new GestureDescription.Builder()
+                .addStroke(new GestureDescription.StrokeDescription(path, 0, 350))
+                .build();
+        final CountDownLatch latch = new CountDownLatch(1);
+        final boolean[] ok = {false};
+        boolean dispatched = dispatchGesture(gesture, new GestureResultCallback() {
+            @Override public void onCompleted(GestureDescription g) { ok[0] = true; latch.countDown(); }
+            @Override public void onCancelled(GestureDescription g) { latch.countDown(); }
+        }, null);
+        if (!dispatched) return false;
+        latch.await(3, TimeUnit.SECONDS);
+        return ok[0];
+    }
+
+    /** 딥링크 열기. 위험 스킴(file/content/intent/javascript 등)은 거부. */
+    JSONObject deepLink(String uri) throws Exception {
+        if (uri == null || uri.trim().isEmpty() || uri.length() > 2048) {
+            throw new IllegalArgumentException("bad_uri");
+        }
+        Uri parsed = Uri.parse(uri.trim());
+        String scheme = parsed.getScheme() == null ? ""
+                : parsed.getScheme().toLowerCase(Locale.ROOT);
+        String[] blocked = {"file", "content", "intent", "javascript", "data", "blob", "about"};
+        for (String b : blocked) {
+            if (b.equals(scheme)) throw new SecurityException("danger_blocked_scheme: " + scheme);
+        }
+        if (scheme.isEmpty()) throw new IllegalArgumentException("bad_uri_scheme");
+        Intent intent = new Intent(Intent.ACTION_VIEW, parsed);
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        try {
+            startActivity(intent);
+        } catch (Exception e) {
+            throw new IllegalStateException("deep_link_failed: " + e.getMessage());
+        }
+        JSONObject out = new JSONObject();
+        out.put("ok", true);
+        out.put("opened_uri_scheme", scheme);
+        return out;
     }
 
     // ---------- 기타 액션 ----------

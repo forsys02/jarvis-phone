@@ -120,6 +120,62 @@ class RelayTest(unittest.TestCase):
                             token=muse)
         self.assertEqual(status, 201)
 
+    def test_type_action(self):
+        created, _ = self.pair()
+        muse = created["muse_token"]
+        status, task = call(self.base, "POST", "/tasks",
+                            {"action": "type", "payload": {"value": "안녕"}},
+                            token=muse)
+        self.assertEqual(status, 201)
+        self.assertIn("type", task["allowed_actions"])
+        # 비밀번호 칸/위험 라벨 칸 입력은 차단, 값 누락은 400
+        for payload, want in (
+                ({"value": "x", "is_password": True}, 403),
+                ({"value": "x", "label": "비밀번호"}, 403),
+                ({"value": "x", "hint": "인증번호"}, 403),
+                ({}, 400),
+                ({"value": "x" * 2001}, 400)):
+            status, _ = call(self.base, "POST", "/tasks",
+                             {"action": "type", "payload": payload}, token=muse)
+            self.assertEqual(status, want, payload)
+
+    def test_practical_actions_and_batch(self):
+        created, _ = self.pair()
+        muse = created["muse_token"]
+        ok_bodies = [
+            {"action": "scroll", "payload": {"direction": "down"}},
+            {"action": "wait", "payload": {"ms": 500}},
+            {"action": "wait_text", "payload": {"text": "안녕"}},
+            {"action": "back"}, {"action": "home"},
+            {"action": "open_app", "payload": {"package": "com.example.memo"}},
+            {"action": "deep_link", "payload": {"uri": "https://example.com/x"}},
+            {"action": "batch", "payload": {"steps": [
+                {"action": "open_app", "payload": {"package": "com.example.memo"}},
+                {"action": "wait_text", "payload": {"text": "메모"}},
+                {"action": "type", "payload": {"value": "안녕"}},
+                {"action": "snapshot"}]}},
+        ]
+        for body in ok_bodies:
+            status, _ = call(self.base, "POST", "/tasks", body, token=muse)
+            self.assertEqual(status, 201, body)
+        bad = [
+            ({"action": "deep_link", "payload": {"uri": "file:///etc/passwd"}}, 403),
+            ({"action": "deep_link", "payload": {"uri": "javascript:alert(1)"}}, 403),
+            ({"action": "open_app", "payload": {"package": "not a pkg"}}, 400),
+            ({"action": "scroll", "payload": {"direction": "diagonal"}}, 400),
+            ({"action": "batch", "payload": {"steps": [
+                {"action": "batch", "payload": {"steps": []}}]}}, 403),
+            ({"action": "batch", "payload": {"steps": [
+                {"action": "tap", "payload": {"label": "구매하기"}}]}}, 403),
+            ({"action": "batch", "payload": {"steps": [
+                {"action": "type", "payload": {"value": "x", "label": "비밀번호"}}]}}, 403),
+            ({"action": "batch", "payload": {"steps": [
+                {"action": "snapshot"}] * 3}}, 400),
+        ]
+        for body, want in bad:
+            status, _ = call(self.base, "POST", "/tasks", body, token=muse)
+            self.assertEqual(status, want, body)
+
     def test_tokens_hashed_on_disk(self):
         created, claimed = self.pair()
         with open(self.data, encoding="utf-8") as f:

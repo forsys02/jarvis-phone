@@ -7,15 +7,18 @@ import org.json.JSONObject;
 
 /**
  * 릴레이 task 실행. 릴레이 규약은 단계1 단일 액션뿐이다:
- * {"id":"...", "action":"snapshot|tap", "payload":{...},
+ * {"id":"...", "action":"snapshot|tap|type|scroll|wait|wait_text|back|home|open_app|deep_link|batch",
  *  "target_package":"com.example"(선택), "allowed_actions":[...],
  *  "expires_at":epoch_seconds}
- * payload.steps 같은 다단계 봉투는 릴레이가 검증하지 않으므로 받지 않는다.
+ * batch는 payload.steps(최대 20, 중첩 금지, snapshot 최대 2)를 단계마다 검증해 받는다.
  * APK가 단일 action을 내부 steps 1개로 변환해서 실행한다:
  *   snapshot                 -> steps[{action:snapshot}]
  *   tap + payload.label/text/target/content_description
  *                            -> steps[{action:tap_text, text, exact}]
  *   tap + payload.x/y        -> steps[{action:tap_xy, x, y}]
+ *   type + payload.value (+선택 target/label/hint, clear)
+ *                            -> steps[{action:type_text, value, target, clear}]
+ *                              비밀번호 칸/위험 라벨 칸은 HandService가 다시 막는다.
  * 창 가드: target_package가 있으면 현재 앱이 일치해야 한다. 어긋나면 즉시 중단.
  * 위험 가드: 릴레이가 enqueue에서 막고, 여기서도 라벨/비밀번호 칸을 다시 막으며,
  * 실제 노드 글자는 HandService가 한 번 더 검사한다.
@@ -54,33 +57,32 @@ final class JobExecutor {
         JSONObject payload = task.optJSONObject("payload");
         if (payload == null) payload = new JSONObject();
 
-        JSONObject step = new JSONObject();
-        if ("snapshot".equals(action)) {
-            step.put("action", "snapshot");
-        } else if ("tap".equals(action)) {
-            if (payload.optBoolean("is_password", false)) {
-                throw new SecurityException("danger_blocked_password_field");
+        JSONArray steps = new JSONArray();
+        if ("batch".equals(action)) {
+            JSONArray raw = payload.optJSONArray("steps");
+            if (raw == null || raw.length() == 0) {
+                throw new IllegalArgumentException("batch_needs_steps");
             }
-            String label = firstNonEmpty(payload,
-                    "label", "text", "target", "content_description");
-            if (!label.isEmpty() && HandService.isDangerous(label)) {
-                throw new SecurityException("danger_guard: " + label);
+            if (raw.length() > 20) throw new IllegalArgumentException("batch_too_many_steps");
+            int snapshots = 0;
+            for (int i = 0; i < raw.length(); i++) {
+                JSONObject item = raw.getJSONObject(i);
+                String stepAction = item.optString("action", "").trim();
+                if ("batch".equals(stepAction)) {
+                    throw new SecurityException("nested_batch_not_allowed");
+                }
+                if (allowed != null && allowed.length() > 0
+                        && !contains(allowed, stepAction)) {
+                    throw new SecurityException("action_not_allowed: " + stepAction);
+                }
+                if ("snapshot".equals(stepAction)) snapshots++;
+                JSONObject stepPayload = item.optJSONObject("payload");
+                steps.put(stepFor(stepAction,
+                        stepPayload == null ? new JSONObject() : stepPayload));
             }
-            if (!label.isEmpty()) {
-                step.put("action", "tap_text");
-                step.put("text", label);
-                step.put("exact", payload.optBoolean("exact", false));
-            } else if (payload.has("x") && payload.has("y")) {
-                step.put("action", "tap_xy");
-                step.put("x", payload.getInt("x"));
-                step.put("y", payload.getInt("y"));
-            } else {
-                throw new IllegalArgumentException(
-                        "tap_payload_needs_label_or_xy");
-            }
+            if (snapshots > 2) throw new IllegalArgumentException("batch_too_many_snapshots");
         } else {
-            // back/home/open_app/wait 등 내부 액션은 릴레이로 받지 않는다(단계1).
-            throw new SecurityException("action_not_allowed_stage1: " + action);
+            steps.put(stepFor(action, payload));
         }
 
         JSONObject job = new JSONObject();
@@ -90,11 +92,113 @@ final class JobExecutor {
         if (!targetPkg.isEmpty()) job.put("target_pkg", targetPkg);
         long expires = task.optLong("expires_at", 0);
         if (expires > 0) {
-            // 릴레이는 epoch 초, 내부 job은 epoch ms. 이미 ms면 그대로 둔다.
             job.put("expires_at", expires < 10_000_000_000L ? expires * 1000L : expires);
         }
-        job.put("steps", new JSONArray().put(step));
+        job.put("steps", steps);
         return job;
+    }
+
+    /** 릴레이 액션 1개를 내부 step으로 변환하며 위험 가드를 적용한다. */
+    private static JSONObject stepFor(String action, JSONObject payload) throws Exception {
+        JSONObject step = new JSONObject();
+        switch (action) {
+            case "snapshot":
+                step.put("action", "snapshot");
+                break;
+            case "tap": {
+                if (payload.optBoolean("is_password", false)) {
+                    throw new SecurityException("danger_blocked_password_field");
+                }
+                String label = firstNonEmpty(payload,
+                        "label", "text", "target", "content_description");
+                if (!label.isEmpty() && HandService.isDangerous(label)) {
+                    throw new SecurityException("danger_guard: " + label);
+                }
+                if (!label.isEmpty()) {
+                    step.put("action", "tap_text");
+                    step.put("text", label);
+                    step.put("exact", payload.optBoolean("exact", false));
+                } else if (payload.has("x") && payload.has("y")) {
+                    step.put("action", "tap_xy");
+                    step.put("x", payload.getInt("x"));
+                    step.put("y", payload.getInt("y"));
+                } else {
+                    throw new IllegalArgumentException("tap_payload_needs_label_or_xy");
+                }
+                break;
+            }
+            case "type": {
+                if (payload.optBoolean("is_password", false)) {
+                    throw new SecurityException("danger_blocked_password_field");
+                }
+                String value = payload.has("value") ? payload.optString("value", "")
+                        : payload.optString("text_to_type", "");
+                boolean clear = payload.optBoolean("clear", false);
+                if (value.isEmpty() && !clear) {
+                    throw new IllegalArgumentException("type_payload_needs_value");
+                }
+                if (value.length() > 2000) {
+                    throw new IllegalArgumentException("value_too_long");
+                }
+                String target = firstNonEmpty(payload,
+                        "target", "label", "content_description", "hint");
+                if (!target.isEmpty() && HandService.isDangerous(target)) {
+                    throw new SecurityException("danger_guard: " + target);
+                }
+                step.put("action", "type_text");
+                step.put("value", value);
+                step.put("target", target);
+                step.put("clear", clear);
+                break;
+            }
+            case "scroll": {
+                String direction = payload.optString("direction", "down").trim();
+                step.put("action", "scroll");
+                step.put("direction", direction.isEmpty() ? "down" : direction);
+                step.put("target", firstNonEmpty(payload, "target", "label"));
+                break;
+            }
+            case "wait":
+                step.put("action", "wait");
+                step.put("ms", Math.min(Math.max(payload.optLong("ms", 1000), 0), MAX_WAIT_MS));
+                break;
+            case "wait_text": {
+                String text = payload.optString("text", "").trim();
+                if (text.isEmpty()) throw new IllegalArgumentException("wait_text_needs_text");
+                step.put("action", "wait_text");
+                step.put("text", text);
+                step.put("timeout_ms",
+                        Math.min(Math.max(payload.optLong("timeout_ms", 5000), 0), 30_000));
+                break;
+            }
+            case "back":
+                step.put("action", "back");
+                break;
+            case "home":
+                step.put("action", "home");
+                break;
+            case "open_app": {
+                String pkg = firstNonEmpty(payload, "package", "pkg", "target_package");
+                if (!pkg.matches("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+")) {
+                    throw new IllegalArgumentException("bad_package: " + pkg);
+                }
+                step.put("action", "open_app");
+                step.put("pkg", pkg);
+                break;
+            }
+            case "deep_link": {
+                String uri = firstNonEmpty(payload, "uri", "url");
+                if (uri.isEmpty() || uri.length() > 2048) {
+                    throw new IllegalArgumentException("bad_uri");
+                }
+                step.put("action", "deep_link");
+                step.put("uri", uri);
+                break;
+            }
+            default:
+                throw new SecurityException("action_not_allowed_stage1: " + action);
+        }
+        return step;
     }
 
     private static boolean contains(JSONArray arr, String value) {
@@ -161,6 +265,7 @@ final class JobExecutor {
     private static void guard(HandService hand, String targetPkg, String action, JSONObject step) {
         if (targetPkg.isEmpty()) return;
         if ("wait".equals(action)) return;
+        if ("deep_link".equals(action)) return; // 링크가 여는 앱은 도착 후 단계에서 가드
         if ("open_app".equals(action)) {
             String pkg = step.optString("pkg", "");
             if (!targetPkg.equals(pkg)) {
@@ -183,6 +288,14 @@ final class JobExecutor {
                 return hand.tapText(step.optString("text", ""), step.optBoolean("exact", false));
             case "tap_xy":
                 return hand.tapXy(step.getInt("x"), step.getInt("y"));
+            case "type_text":
+                return hand.typeText(step.optString("value", ""),
+                        step.optString("target", ""), step.optBoolean("clear", false));
+            case "scroll":
+                return hand.scroll(step.optString("direction", "down"),
+                        step.optString("target", ""));
+            case "deep_link":
+                return hand.deepLink(step.optString("uri", ""));
             case "back":
                 return ok(hand.global(AccessibilityService.GLOBAL_ACTION_BACK));
             case "home":

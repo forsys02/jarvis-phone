@@ -26,7 +26,7 @@ PC 없이 내 Muse와 안드로이드 핸드폰만으로, 화면 읽기와 승�
 
 - 저장소: https://github.com/forsys02/jarvis-phone
 - 앱 소스: `android/` · 릴레이 소스: `relay/relay.py`
-- APK 파일: `docs/nyangson-0.1.0.apk` · 버전·SHA-256 해시: `docs/MANIFEST.json`
+- APK 파일: `docs/nyangson-0.2.0.apk` · 버전·SHA-256 해시: `docs/MANIFEST.json`
 - 설치 페이지 소스: `docs/index.html`, `docs/install.html`
 
 APK 안전검사는 설치 전 처음 1회 합니다. Muse가 위 소스 위치의 앱·릴레이 코드, APK 권한, `MANIFEST.json`의 버전·해시가 설명과 맞는지 확인해 사용자에게 설명하고, 통과 후 사용자 승인을 받아 설치 안내로 넘어갑니다. 같은 버전·같은 해시인 동안에는 단계마다 검사를 처음부터 다시 하며 멈추지 않고, 버전이나 해시가 바뀌면 그때 다시 1회 검사합니다. 설명과 다르거나 확인할 수 없으면 설치하지 않고 멈춥니다.
@@ -51,9 +51,9 @@ APK 안전검사는 설치 전 처음 1회 합니다. Muse가 위 소스 위치�
 설치 확인·접근성 켜기는 내가 직접 누를게. 구매·결제·삭제·송금·비밀번호/인증번호 입력은 절대 자동으로 하지 마.
 ```
 
-연결 후 첫 명령 예시는 Muse에게 “메모장 열어서 안녕 써줘”라고 말해보는 것입니다. 단계1에서는 메모장을 여는 승인 탭과 화면 읽기로 연결을 확인하고, “안녕” 글자 입력 자체는 텍스트 입력 액션이 추가되는 다음 단계 범위입니다.
+연결 후 첫 명령 예시는 Muse에게 “메모장 열어서 안녕 써줘”라고 말해보는 것입니다. 메모장을 여는 승인 탭과 화면 읽기로 연결을 확인한 뒤, 텍스트 입력 액션(`type`)으로 “안녕”까지 실제로 써집니다. 비밀번호 칸에는 입력하지 않습니다.
 
-직접 설치하려면 [`docs/install.html`](docs/install.html) 안내를 따라 APK([`docs/nyangson-0.1.0.apk`](docs/nyangson-0.1.0.apk), 버전·SHA-256은 [`docs/MANIFEST.json`](docs/MANIFEST.json))를 받으면 됩니다. 안드로이드 11 이상 전용입니다.
+직접 설치하려면 [`docs/install.html`](docs/install.html) 안내를 따라 APK([`docs/nyangson-0.2.0.apk`](docs/nyangson-0.2.0.apk), 버전·SHA-256은 [`docs/MANIFEST.json`](docs/MANIFEST.json))를 받으면 됩니다. 안드로이드 11 이상 전용입니다.
 
 ## 구조 — 뇌 / 관제판 / 손 / 신경
 
@@ -81,7 +81,7 @@ APK 안전검사는 설치 전 처음 1회 합니다. Muse가 위 소스 위치�
 
 안 되는 것 (가드 해제 불가):
 
-- 허용 액션은 `snapshot`/`tap`뿐입니다. 셸, 텍스트 입력, 다단계 `steps` 봉투는 릴레이 경로로 받지 않습니다.
+- 허용 액션은 `snapshot`/`tap`/`type`/`scroll`/`wait`/`wait_text`/`back`/`home`/`open_app`/`deep_link`/`batch`뿐입니다. 셸은 받지 않습니다. `type`은 `payload.value`를 입력칸에 쓰며(선택 `target`/`label`/`hint`, `clear:true`면 교체), 비밀번호 칸·위험 라벨 칸은 릴레이와 APK 양쪽에서 차단합니다. `batch`는 `payload.steps` 최대 20단계(중첩 금지, snapshot 최대 2)를 단계마다 검증해 한큐로 실행하고 실패 지점에서 멈춥니다. `scroll`은 방향+선택 대상, `wait`/`wait_text`는 대기, `open_app`은 패키지명, `deep_link`는 URI(위험 스킴 차단)입니다.
 - **구매·결제·삭제·송금·이체·비밀번호·인증번호** 라벨 탭과 비밀번호 칸 탭은 릴레이가 enqueue에서 `403`으로 거부하고, APK도 라벨과 실제 노드 글자를 다시 검사해 거부합니다. 가드를 푸는 플래그는 없습니다. 그 구간은 항상 사용자가 직접 누릅니다.
 - 비밀번호/인증 화면 캡쳐, 화면 꺼짐·잠금 중 몰래 작업은 하지 않습니다. 작업 중에는 상시 알림과 중지 버튼이 떠 있고, 접근성을 끄면 즉시 무력화되는 것이 킬 스위치입니다.
 
@@ -124,8 +124,8 @@ Gradle 없이 수동 빌드합니다. JDK와 Android SDK(build-tools, platforms)
 ```bash
 cd android
 ./build.sh
-# 출력: ../dist/nyangson-0.1.0.apk
-#       ../docs/nyangson-0.1.0.apk 복사 (GitHub Pages에서 바로 받게)
+# 출력: ../dist/nyangson-0.2.0.apk
+#       ../docs/nyangson-0.2.0.apk 복사 (GitHub Pages에서 바로 받게)
 #       ../docs/MANIFEST.json sha256 갱신
 ```
 

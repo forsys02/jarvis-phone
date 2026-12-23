@@ -52,7 +52,7 @@ RELAY_PORT=8787 RELAY_DATA=./relay_data.json python3 relay.py
 
 ## 위험 가드 (단계1, 해제 불가)
 
-- 허용 액션은 `snapshot`, `tap` 뿐이다. 셸 등 그 외 액션은 `403`.
+- 허용 액션은 `snapshot`/`tap`/`type`/`scroll`/`wait`/`wait_text`/`back`/`home`/`open_app`/`deep_link`/`batch` 뿐이다. 셸 등 그 외 액션은 `403`. `type` payload는 `{"value":"안녕"}`(선택 `target`/`label`/`hint`, `clear`)이며 비밀번호 칸·위험 라벨 칸은 `403`, 값 누락/2000자 초과는 `400`. `batch` steps는 최대 20·중첩 금지·snapshot 최대 2, 단계마다 같은 가드 적용.
 - `tap` 대상 라벨에 구매/결제/삭제/송금/이체/비밀번호/인증번호
   (영문 purchase/payment/delete/transfer/password 등 포함)가 있으면 `403`.
 - `payload.is_password=true` 인 탭은 `403`.

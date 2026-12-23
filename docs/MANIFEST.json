@@ -1,8 +1,8 @@
 {
-  "apk_url": "nyangson-0.1.0.apk",
+  "apk_url": "nyangson-0.2.0.apk",
   "min_android": "11",
   "name": "냥손 (자비스 폰)",
-  "notes": "단계1: 페어링 + 화면 읽기(snapshot) + 승인 후 탭 1회. 구매/결제/삭제/비밀번호는 자동 실행하지 않습니다.",
-  "sha256": "c49b3260a807f2d0c945bea7c0a1bf776170a65b9c6ce4b8f9efc48416335725",
-  "version": "0.1.0"
+  "notes": "단계1: 페어링 + 화면 읽기(snapshot) + 승인 후 탭·텍스트 입력(type, 비밀번호 칸 차단)·스크롤·대기·앱열기·딥링크·배치. 구매/결제/삭제/비밀번호는 자동 실행하지 않습니다.",
+  "sha256": "8fa06c9bec544b83681a6f0cc7860de4a9502829a078acee47d918e467c76525",
+  "version": "0.2.0"
 }

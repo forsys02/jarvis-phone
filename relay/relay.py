@@ -20,7 +20,8 @@ API (JSON, Authorization: Bearer <token>):
   POST /tasks/{id}/result (device) -> task
   GET  /tasks/{id}     (muse)      -> task
 
-Stage-1 guard: only snapshot/tap actions; dangerous tap targets
+Stage-1 guard: snapshot/tap/type/scroll/wait/wait_text/back/home/
+open_app/deep_link/batch actions; dangerous tap/type targets
 (purchase/payment/delete/transfer/password, Korean equivalents) are
 rejected at enqueue time and cannot be unlocked by any flag.
 """
@@ -28,6 +29,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import secrets
 import threading
 import time
@@ -35,8 +37,10 @@ import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
-VERSION = "0.1.0"
-ALLOWED_ACTIONS = {"snapshot", "tap"}
+VERSION = "0.2.0"
+ALLOWED_ACTIONS = {"snapshot", "tap", "type", "scroll", "wait",
+                   "wait_text", "back", "home", "open_app", "deep_link", "batch"}
+BLOCKED_SCHEMES = {"file", "content", "intent", "javascript", "data", "blob", "about"}
 DANGER_WORDS = (
     "구매", "결제", "삭제", "송금", "이체", "비밀번호", "인증번호",
     "purchase", "payment", "pay now", "delete", "transfer", "password",
@@ -143,18 +147,75 @@ class Relay:
         return None, (404, "code_not_found")
 
     # ---- tasks --------------------------------------------------------
-    @staticmethod
-    def _danger_check(action, payload):
+    @classmethod
+    def _danger_check(cls, action, payload):
         if action not in ALLOWED_ACTIONS:
             return "action_not_allowed_stage1"
+        if action == "batch":
+            steps = payload.get("steps")
+            if not isinstance(steps, list) or not steps:
+                return "batch_needs_steps"
+            if len(steps) > 20:
+                return "batch_too_many_steps"
+            if sum(1 for st in steps if isinstance(st, dict)
+                   and st.get("action") == "snapshot") > 2:
+                return "batch_too_many_snapshots"
+            for st in steps:
+                if not isinstance(st, dict):
+                    return "batch_step_must_be_object"
+                step_action = str(st.get("action", ""))
+                if step_action == "batch":
+                    return "nested_batch_not_allowed"
+                step_payload = st.get("payload") or {}
+                if not isinstance(step_payload, dict):
+                    return "payload_must_be_object"
+                err = cls._danger_check(step_action, step_payload)
+                if err:
+                    return err
+            return None
         if action == "tap":
             text = " ".join(str(payload.get(k, "")) for k in
                             ("label", "text", "target", "content_description"))
-            low = text.lower()
             if payload.get("is_password"):
                 return "danger_blocked_password_field"
-            if any(w in low for w in DANGER_WORDS):
+            if any(w in text.lower() for w in DANGER_WORDS):
                 return "danger_blocked"
+        elif action == "type":
+            if payload.get("is_password"):
+                return "danger_blocked_password_field"
+            # 입력칸 라벨만 검사한다. 쓸 글자(value) 자체는 검사하지 않는다.
+            label = " ".join(str(payload.get(k, "")) for k in
+                             ("label", "target", "content_description", "hint"))
+            if any(w in label.lower() for w in DANGER_WORDS):
+                return "danger_blocked"
+            value = payload.get("value", payload.get("text_to_type", ""))
+            if not isinstance(value, str):
+                return "value_must_be_string"
+            if not value and not payload.get("clear"):
+                return "value_required"
+            if len(value) > 2000:
+                return "value_too_long"
+        elif action == "scroll":
+            if str(payload.get("direction", "down")).lower() not in (
+                    "down", "up", "left", "right"):
+                return "bad_direction"
+        elif action == "wait_text":
+            if not str(payload.get("text", "")).strip():
+                return "wait_text_needs_text"
+        elif action == "open_app":
+            pkg = str(payload.get("package") or payload.get("pkg")
+                      or payload.get("target_package") or "")
+            if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+", pkg):
+                return "bad_package"
+        elif action == "deep_link":
+            uri = str(payload.get("uri") or payload.get("url") or "")
+            if not uri or len(uri) > 2048:
+                return "bad_uri"
+            scheme = uri.split(":", 1)[0].lower() if ":" in uri else ""
+            if not re.fullmatch(r"[a-z][a-z0-9+.-]*", scheme):
+                return "bad_uri_scheme"
+            if scheme in BLOCKED_SCHEMES:
+                return "danger_blocked_scheme"
         return None
 
     def task_create(self, pair, body):
@@ -164,7 +225,10 @@ class Relay:
             return None, (400, "payload_must_be_object")
         danger = self._danger_check(action, payload)
         if danger:
-            return None, (403, danger)
+            status = 400 if danger.startswith((
+                "value_", "bad_", "batch_needs", "batch_too", "batch_step",
+                "wait_text_needs", "payload_must")) else 403
+            return None, (status, danger)
         idem = body.get("idempotency_key")
         ttl = body.get("ttl_seconds", self.task_ttl)
         try:

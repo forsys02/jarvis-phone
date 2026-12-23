@@ -1,4 +1,4 @@
-# 냥손 (Nyangson) 0.1.0 — 자비스 폰 단계1
+# 냥손 (Nyangson) 0.2.0 — 자비스 폰 단계1
 
 설계: `~/workspace/proactivity/jarvis-phone-only-design-20261223.md` 단계1
 (페어링 + 읽기 전용 snapshot + 승인 후 탭). 외부 의존성 0, Java 단일 패키지
@@ -7,7 +7,7 @@
 ## 빌드
 
 ```sh
-./build.sh   # 출력: ../dist/nyangson-0.1.0.apk + ../docs/ 복사 + MANIFEST sha256 갱신
+./build.sh   # 출력: ../dist/nyangson-0.2.0.apk + ../docs/ 복사 + MANIFEST sha256 갱신
 ```
 
 - SDK `~/android-tools/sdk` (build-tools 36, platforms android-37.0), JDK `~/android-tools/jdk`
@@ -22,8 +22,8 @@
 | 파일 | 역할 |
 |---|---|
 | `MainActivity` | 온보딩 체크리스트(접근성/배터리 예외/연결), 릴레이 URL+페어링 코드 입력, 연결/중지, 상태 표시 |
-| `HandService` | AccessibilityService. snapshot(최대 200노드, 비밀번호 마스킹), tap_text, tap_xy(dispatchGesture), back/home, open_app, wait/wait_text |
-| `JobExecutor` | 릴레이 단일 액션(snapshot/tap)을 내부 steps 1개로 변환·실행. 창 가드(target_package 불일치 즉시 중단), 만료 검사 |
+| `HandService` | AccessibilityService. snapshot(최대 200노드, 비밀번호 마스킹), tap_text, tap_xy(dispatchGesture), type_text(입력칸 지정/붙이기/교체, 비밀번호 칸 차단), scroll(노드/스와이프 폴백), deep_link(위험 스킴 차단), back/home, open_app, wait/wait_text |
+| `JobExecutor` | 릴레이 액션(snapshot/tap/type/scroll/wait/wait_text/back/home/open_app/deep_link/batch)을 내부 steps로 변환·실행. 창 가드(target_package 불일치 즉시 중단), 만료 검사 |
 | `RelayService` | 포그라운드 서비스+상시 알림(중지 버튼), 폴링 루프 |
 | `RelayClient` | 아웃바운드 HTTP 클라이언트. 페어링 claim, Bearer 롱폴링, 결과 POST (org.json) |
 
@@ -35,9 +35,8 @@
 - 비밀번호 칸은 snapshot에서 `***`로 마스킹, 텍스트 검색 대상에서도 제외.
 - 창 가드: 작업에 `target_package`가 있으면 현재 앱이 일치해야 한다.
   사용자가 앱을 바꾸면 즉시 중단.
-- 릴레이로 받는 액션은 `snapshot`/`tap`뿐이다. `payload.steps` 다단계 봉투나
-  back/home/open_app 같은 내부 액션은 릴레이 경로로 받지 않는다.
-- 단계1 제외: 스크린샷(canTakeScreenshot 없음), 텍스트 입력, ADB, 음성.
+- 릴레이로 받는 액션은 `snapshot`/`tap`/`type`/`scroll`/`wait`/`wait_text`/`back`/`home`/`open_app`/`deep_link`/`batch`뿐이다. `type`은 `payload.value` 필수(최대 2000자), 선택 `target`/`label`/`hint`·`clear`. `batch`는 steps 최대 20·중첩 금지·snapshot 최대 2, 실패 지점 정지.
+- 단계1 제외: 스크린샷(canTakeScreenshot 없음), ADB, 음성.
 
 ## 릴레이 규약 (relay/relay.py와 동일)
 
@@ -50,7 +49,7 @@ POST {relay}/pair/claim   {"code":"123456", "device":"<제조사 모델명>"}
   -> {"pair_id":..., "device_token":..., "device":...}
 GET  {relay}/tasks/next?timeout=5   Authorization: Bearer <device_token>
   -> 204                              작업 없음 (3초 뒤 재폴링)
-  -> {"id":..., "action":"snapshot|tap", "payload":{...},
+  -> {"id":..., "action":"snapshot|tap|type|scroll|wait|wait_text|back|home|open_app|deep_link|batch", "payload":{...},
       "target_package":"com.example"(선택), "allowed_actions":[...],
       "expires_at":epoch_seconds, ...}
 POST {relay}/tasks/{id}/result      Authorization: Bearer <device_token>
