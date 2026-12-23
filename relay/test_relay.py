@@ -55,6 +55,16 @@ class RelayTest(unittest.TestCase):
         self.assertEqual(status, 200)
         return created, claimed
 
+    def test_pair_new_one_tap_link(self):
+        status, created = call(self.base, "POST", "/pair/new",
+                               {"relay_url": "https://relay.example.com/phone-relay/"})
+        self.assertEqual(status, 201)
+        self.assertEqual(
+            created["pairing_link"],
+            "nyangson://pair?relay=https%3A%2F%2Frelay.example.com%2Fphone-relay&code="
+            + created["code"])
+        self.assertIn(created["pairing_link"], created["pairing_text"])
+
     def test_health(self):
         status, body = call(self.base, "GET", "/health")
         self.assertEqual(status, 200)

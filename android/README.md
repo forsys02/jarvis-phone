@@ -1,4 +1,4 @@
-# 냥손 (Nyangson) 0.3.0 — 자비스 폰 단계1
+# 냥손 (Nyangson) 0.4.0 — 자비스 폰 단계1
 
 설계: `~/workspace/proactivity/jarvis-phone-only-design-20261223.md` 단계1
 (페어링 + snapshot + 승인된 탭/입력/스크롤/배치). 외부 의존성 0, Java 단일 패키지
@@ -7,7 +7,7 @@
 ## 빌드
 
 ```sh
-./build.sh   # 출력: ../dist/nyangson-0.3.0.apk + ../docs/ 복사 + MANIFEST sha256 갱신
+./build.sh   # 출력: ../dist/nyangson-0.4.0.apk + ../docs/ 복사 + MANIFEST sha256 갱신
 ```
 
 - SDK `~/android-tools/sdk` (build-tools 36, platforms android-37.0), JDK `~/android-tools/jdk`

@@ -26,7 +26,7 @@ PC 없이 내 Muse와 안드로이드 핸드폰만으로, 화면 읽기·승인 
 
 - 저장소: https://github.com/forsys02/jarvis-phone
 - 앱 소스: `android/` · 릴레이 소스: `relay/relay.py`
-- APK 파일: `docs/nyangson-0.3.0.apk` · 버전·SHA-256 해시: `docs/MANIFEST.json`
+- APK 파일: `docs/nyangson-0.4.0.apk` · 버전·SHA-256 해시: `docs/MANIFEST.json`
 - 설치 페이지 소스: `docs/index.html`, `docs/install.html`
 
 APK 안전검사는 설치 전 처음 1회 합니다. Muse가 위 소스 위치의 앱·릴레이 코드, APK 권한, `MANIFEST.json`의 버전·해시가 설명과 맞는지 확인해 사용자에게 설명하고, 통과 후 사용자 승인을 받아 설치 안내로 넘어갑니다. 같은 버전·같은 해시인 동안에는 단계마다 검사를 처음부터 다시 하며 멈추지 않고, 버전이나 해시가 바뀌면 그때 다시 1회 검사합니다. 설명과 다르거나 확인할 수 없으면 설치하지 않고 멈춥니다.
@@ -47,10 +47,12 @@ E2E 한계도 처음에 말해줘: 현재 단계1은 E2E 암호화가 아니어�
 2) 릴레이를 공용 서버가 아니라 너의 VM(내 Muse VM)에 설치해줘. 홈 폴더 아래에 두고,
    VM이 교체돼도 다시 띄울 수 있게 실행법과 데이터 위치를 기록해줘. 폰이 닿을 수 있는
    HTTPS 릴레이 URL을 준비하고 health가 정상인지 확인해줘.
-3) 자비스 공간(관제판)을 만들어서 페어링 코드 발급 버튼, 작업 승인 카드,
+사용자가 입력해야 하는 값은 절대 눈으로 보고 치게 하지 마: 페어링은 URL과 코드를 따로 주지 말고 릴레이 POST /pair/new 에 relay_url(공개 HTTPS 주소)을 넣어 받은 pairing_link 하나만 줘. 채팅에서는 탭하면 냥손이 바로 연결되는 링크로, 동시에 복사 가능한 코드블록 한 줄로도 보여줘. 공간에서는 큰 연결 버튼(링크)+복사 버튼+같은 링크의 QR로 보여줘. 사용자는 링크 탭, 또는 복사 후 냥손에서 ‘복사한 페어링 링크로 한 번에 연결’ 버튼 한 번이면 끝나야 해. 부탁 문구·릴레이 URL 등 다른 사용자 입력값도 전부 복사 버튼/코드블록으로 제공해.
+3) 자비스 공간(관제판)을 만들어서 한 번에 연결 버튼(페어링 링크+복사 버튼+QR), 작업 승인 카드,
    진행/결과 표시를 넣어줘. 공간 설계는 저장소의 docs/blueprint.md 프롬프트를 써줘.
-4) 내 VM 릴레이에서 페어링 코드를 발급해 릴레이 URL과 함께 이 채팅과 공간에 보여줘.
-   내가 냥손 앱에 릴레이 URL과 코드를 입력할게. 코드는 10분·1회용이야.
+4) 내 VM 릴레이에서 POST /pair/new 에 relay_url을 넣어 pairing_link를 발급해 이 채팅과 공간에
+   탭 가능한 링크+복사 가능한 코드블록으로 보여줘. 내가 링크를 탭하거나 복사해서 냥손 버튼 한 번으로
+   연결할게. URL과 코드를 따로 입력하게 하지 마. 링크는 10분·1회용이야.
 5) 연결되면 첫 작업으로 지금 폰 화면을 읽는 snapshot 작업을 보내고, 결과를 요약해줘.
 6) 탭이 필요한 작업은 실행 전에 무엇을 누를지 승인 카드로 먼저 보여주고,
    내가 승인한 뒤에만 보내줘.
@@ -59,7 +61,7 @@ E2E 한계도 처음에 말해줘: 현재 단계1은 E2E 암호화가 아니어�
 
 연결 후 첫 명령 예시는 Muse에게 “메모장 열어서 안녕 써줘”라고 말해보는 것입니다. 메모장을 여는 승인 탭과 화면 읽기로 연결을 확인한 뒤, 텍스트 입력 액션(`type`)으로 “안녕”까지 실제로 써집니다. 비밀번호 칸에는 입력하지 않습니다.
 
-직접 설치하려면 [`docs/install.html`](docs/install.html) 안내를 따라 APK([`docs/nyangson-0.3.0.apk`](docs/nyangson-0.3.0.apk), 버전·SHA-256은 [`docs/MANIFEST.json`](docs/MANIFEST.json))를 받으면 됩니다. 안드로이드 8 이상(minSdk 26) 전용입니다.
+직접 설치하려면 [`docs/install.html`](docs/install.html) 안내를 따라 APK([`docs/nyangson-0.4.0.apk`](docs/nyangson-0.4.0.apk), 버전·SHA-256은 [`docs/MANIFEST.json`](docs/MANIFEST.json))를 받으면 됩니다. 안드로이드 8 이상(minSdk 26) 전용입니다.
 
 ## 구조 — 뇌 / 관제판 / 손 / 신경
 
@@ -104,7 +106,7 @@ E2E 한계도 처음에 말해줘: 현재 단계1은 E2E 암호화가 아니어�
 - **승인은 한 번으로 묶습니다.** 안전검사 결과, 릴레이/터널 방식과 도메인, 공간 생성, APK 설치 안내, 페어링, 첫 snapshot까지 전체 계획을 한 카드/한 메시지로 보여주고 한 번만 승인받습니다. 승인 범위 안에서는 단계마다 다시 묻지 않습니다. 해시·권한·대상 범위·터널 도메인이 바뀌거나 예상 못한 위험이 나오면 멈추고 다시 승인받습니다.
 - 사이트 정보 공유 카드는 Muse 시스템이 **도메인마다 1회** 띄우므로 설치 프롬프트로 묶을 수 없습니다. 안드로이드 설치 확인·제한된 설정·접근성 켜기도 본인이 직접 눌러야 합니다. 줄이는 방법은 도메인을 고정해 공유 카드를 1회로 만드는 것입니다.
 - **터널 우선순위는 고정합니다.** ① 내 도메인 HTTPS 리버스 프록시(릴레이 VM에서 TLS 종료) ② 내 도메인 네임드 터널 ③ 둘 다 안 될 때만 무료 퀵터널 `localhost.run`(`lhr.life`) 하나. 업체를 임의로 바꾸지 않고, 실패해 바꿔야 하면 이유와 새 도메인을 먼저 말하고 승인받습니다.
-- **고정 주소가 기본입니다.** 무료 퀵터널 주소는 재시작하면 바뀔 수 있어 폰에 URL을 다시 입력해야 합니다. 장기 사용은 내 도메인 고정 주소를 쓰고, 공간 상태 카드에 현재 릴레이 URL·변경 여부·health·복사 버튼을 항상 보여줍니다. 주소가 바뀌면 공간이 새 주소를 먼저 알려줍니다.
+- **고정 주소가 기본입니다.** 무료 퀵터널 주소는 재시작하면 바뀔 수 있어 새 페어링 링크를 다시 탭/복사해야 합니다. 장기 사용은 내 도메인 고정 주소를 쓰고, 공간 상태 카드에 현재 릴레이 URL·변경 여부·health·복사 버튼을 항상 보여줍니다. 주소가 바뀌면 공간이 새 주소를 먼저 알려줍니다.
 - **E2E 한계:** 단계1은 E2E 암호화가 아닙니다. 릴레이 VM은 작업·결과 평문을 보고, 제3자 터널을 쓰면 TLS를 종료하는 터널 제공자도 내용을 볼 수 있는 위치입니다. 민감 정보·비밀번호·토큰을 payload에 넣지 말고, 장기 사용은 VM에서 TLS가 종료되는 내 도메인 주소를 기본으로 하세요. E2E 봉투(폰·Muse만 복호화, 릴레이/터널은 암호문만 전달)는 다음 단계 과제입니다.
 - **키워드 가드 한계:** 구매·결제·삭제·송금·비밀번호 차단은 라벨 키워드 검사에 승인 카드와 대상 앱 확인을 더한 것입니다. 아이콘만 있는 버튼, 다른 표현, 이미지 버튼, WebView 안의 낯선 문구까지 절대 보장하지 않습니다. 실행 전 대상 앱과 누를 라벨을 보여주고, 사용자는 화면을 보며 상시 알림의 중지 버튼으로 멈출 수 있어야 합니다.
 
@@ -130,7 +132,7 @@ python3 -m unittest test_relay -v   # 테스트
 
 API 요약 (자세한 내용은 [`relay/README.md`](relay/README.md)):
 
-- `POST /pair/new` → `{code, muse_token}` / `POST /pair/claim {code, device}` → `{device_token}`
+- `POST /pair/new {relay_url}` → `{code, muse_token, pairing_link, pairing_text}` / `POST /pair/claim {code, device}` → `{device_token}`. 사용자에게는 URL·코드를 따로 주지 말고 `pairing_link` 하나를 탭 링크+복사 가능한 코드블록으로 준다
 - `POST /tasks` (muse 토큰) 작업 등록 / `GET /tasks/next?timeout=5` (기기 토큰) 롱폴링
 - `POST /tasks/{id}/result` (기기 토큰) `{ok, result}` / `GET /tasks/{id}` (muse 토큰) / `GET /health`
 
@@ -147,8 +149,8 @@ Gradle 없이 수동 빌드합니다. JDK와 Android SDK(build-tools, platforms)
 ```bash
 cd android
 ./build.sh
-# 출력: ../dist/nyangson-0.3.0.apk
-#       ../docs/nyangson-0.3.0.apk 복사 (GitHub Pages에서 바로 받게)
+# 출력: ../dist/nyangson-0.4.0.apk
+#       ../docs/nyangson-0.4.0.apk 복사 (GitHub Pages에서 바로 받게)
 #       ../docs/MANIFEST.json sha256 갱신
 ```
 
@@ -161,12 +163,12 @@ cd android
 배포본을 설치하기 전에 최소한 아래를 대조합니다.
 
 ```bash
-python3 tools/verify_apk.py docs/nyangson-0.3.0.apk --manifest docs/MANIFEST.json
+python3 tools/verify_apk.py docs/nyangson-0.4.0.apk --manifest docs/MANIFEST.json
 # 소스를 다시 빌드했다면 배포본과 내용 해시 비교(서명 파일·zip 타임스탬프 제외)
-python3 tools/verify_apk.py docs/nyangson-0.3.0.apk --manifest docs/MANIFEST.json --compare dist/nyangson-0.3.0.apk
-apksigner verify --print-certs docs/nyangson-0.3.0.apk
-aapt2 dump badging docs/nyangson-0.3.0.apk
-aapt2 dump permissions docs/nyangson-0.3.0.apk
+python3 tools/verify_apk.py docs/nyangson-0.4.0.apk --manifest docs/MANIFEST.json --compare dist/nyangson-0.4.0.apk
+apksigner verify --print-certs docs/nyangson-0.4.0.apk
+aapt2 dump badging docs/nyangson-0.4.0.apk
+aapt2 dump permissions docs/nyangson-0.4.0.apk
 ```
 
 `tools/verify_apk.py`는 MANIFEST SHA-256 일치와 APK 내부 항목(dex·리소스·AndroidManifest 등)의 내용 해시를 비교합니다. 서명 파일과 zip 타임스탬프 차이는 제외하므로, 전체 APK 바이트가 완전히 같은 재현 빌드까지 보장하지는 않습니다. 항목 해시가 다르면 어떤 항목이 다른지 출력하고 실패로 끝납니다.

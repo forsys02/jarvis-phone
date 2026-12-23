@@ -1,6 +1,9 @@
 package com.binu.nyangson;
 
 import android.app.Activity;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
 import android.content.ComponentName;
 import android.content.Intent;
 import android.net.Uri;
@@ -27,8 +30,10 @@ public class MainActivity extends Activity {
     private TextView checklist;
     private TextView routineList;
     private TextView status;
+    private EditText pairInput;
     private EditText urlInput;
     private EditText codeInput;
+    private LinearLayout manualBox;
     private boolean pairingInProgress;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable refresher = new Runnable() {
@@ -70,17 +75,39 @@ public class MainActivity extends Activity {
         root.addView(button("2. 배터리 최적화 예외 요청", v -> requestBatteryExemption()));
 
         TextView relayLabel = new TextView(this);
-        relayLabel.setText("3. 릴레이 연결");
+        relayLabel.setText("3. 한 번에 연결 (URL·코드 따로 입력 안 함)");
         relayLabel.setTextSize(16);
         relayLabel.setPadding(0, dp(16), 0, dp(4));
         root.addView(relayLabel);
+
+        TextView pairHelp = new TextView(this);
+        pairHelp.setText("Muse/공간이 준 페어링 링크를 탭하거나, 복사한 뒤 아래 버튼만 누르세요.");
+        root.addView(pairHelp);
+
+        root.addView(button("복사한 페어링 링크로 한 번에 연결", v -> connectFromClipboard()));
+
+        pairInput = new EditText(this);
+        pairInput.setHint("페어링 링크를 여기에 통째로 붙여넣기");
+        pairInput.setSingleLine(false);
+        pairInput.setMaxLines(3);
+        root.addView(pairInput);
+        root.addView(button("붙여넣은 링크로 연결", v -> connectFromText(pairInput.getText().toString())));
+
+        root.addView(button("직접 입력 (링크가 안 될 때만)", v ->
+                manualBox.setVisibility(manualBox.getVisibility() == android.view.View.VISIBLE
+                        ? android.view.View.GONE : android.view.View.VISIBLE)));
+
+        manualBox = new LinearLayout(this);
+        manualBox.setOrientation(LinearLayout.VERTICAL);
+        manualBox.setVisibility(android.view.View.GONE);
+        root.addView(manualBox);
 
         urlInput = new EditText(this);
         urlInput.setHint("릴레이 URL (예: https://relay.example.com)");
         urlInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         urlInput.setSingleLine(true);
         urlInput.setText(Config.relayUrl(this));
-        root.addView(urlInput);
+        manualBox.addView(urlInput);
 
         codeInput = new EditText(this);
         // 코드는 1회용이라 저장하지 않는다. 이미 페어링됐으면 비워둔 채 재연결한다.
@@ -88,9 +115,9 @@ public class MainActivity extends Activity {
                 ? "페어링 코드 (이미 연결됨 — 다시 연결할 때만 입력)"
                 : "페어링 코드 (공간에 뜬 6자리)");
         codeInput.setSingleLine(true);
-        root.addView(codeInput);
+        manualBox.addView(codeInput);
 
-        root.addView(button("연결 시작", v -> connect()));
+        manualBox.addView(button("직접 입력으로 연결 시작", v -> connect()));
         root.addView(button("중지", v -> {
             RelayService.stop(this);
             refresh();
@@ -125,9 +152,79 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handlePairingIntent(intent);
+    }
+
+    /** nyangson://pair?relay=...&code=... 링크 탭 = 그 자리에서 자동 연결. */
+    private void handlePairingIntent(Intent intent) {
+        if (intent == null || intent.getData() == null) return;
+        PairingLink.Parsed parsed = PairingLink.parse(intent.getDataString());
+        if (parsed != null && parsed.code != null) {
+            if (pairInput != null) pairInput.setText(intent.getDataString());
+            intent.setData(null);  // 1회용 코드라 재개 때 다시 쓰지 않는다
+            connectParsed(parsed);
+        }
+    }
+
+    private void connectFromClipboard() {
+        ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+        ClipData clip = cm == null ? null : cm.getPrimaryClip();
+        if (clip == null || clip.getItemCount() == 0) {
+            status.setText("복사한 내용이 없어요. Muse가 준 페어링 링크를 먼저 복사해주세요.");
+            return;
+        }
+        CharSequence text = clip.getItemAt(0).coerceToText(this);
+        if (text == null) {
+            status.setText("복사한 내용을 읽을 수 없어요.");
+            return;
+        }
+        pairInput.setText(text.toString());
+        connectFromText(text.toString());
+    }
+
+    private void connectFromText(String text) {
+        PairingLink.Parsed parsed = PairingLink.parse(text);
+        if (parsed == null || parsed.code == null) {
+            status.setText("페어링 링크를 찾지 못했어요. Muse가 준 링크를 통째로 복사해주세요.");
+            return;
+        }
+        connectParsed(parsed);
+    }
+
+    private void connectParsed(PairingLink.Parsed parsed) {
+        String url = parsed.relayUrl != null && !parsed.relayUrl.isEmpty()
+                ? parsed.relayUrl : Config.relayUrl(this);
+        if (url.isEmpty()) {
+            status.setText("링크에 릴레이 주소가 없어요. 링크를 통째로 다시 받아주세요.");
+            return;
+        }
+        urlInput.setText(url);
+        codeInput.setText(parsed.code);
+        connect();
+    }
+
+    @Override
     protected void onResume() {
         super.onResume();
         handler.post(refresher);
+        handlePairingIntent(getIntent());
+        // 클립보드에 페어링 링크가 있으면 미리 채워둔다(연결은 버튼 한 번).
+        if (!Config.configured(this) && pairInput != null
+                && pairInput.getText().toString().trim().isEmpty()) {
+            try {
+                ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                ClipData clip = cm == null ? null : cm.getPrimaryClip();
+                if (clip != null && clip.getItemCount() > 0) {
+                    CharSequence text = clip.getItemAt(0).coerceToText(this);
+                    PairingLink.Parsed parsed = text == null ? null : PairingLink.parse(text.toString());
+                    if (parsed != null && parsed.code != null) pairInput.setText(text.toString());
+                }
+            } catch (Exception ignored) {
+            }
+        }
         // 연결을 원해둔 상태인데 서비스가 죽어 있으면 되살린다.
         if (Config.configured(this) && Config.desiredOn(this) && !RelayService.running) {
             RelayService.start(this);
@@ -169,6 +266,7 @@ public class MainActivity extends Activity {
                 runOnUiThread(() -> {
                     pairingInProgress = false;
                     codeInput.setText("");
+                    pairInput.setText("");
                     RelayService.start(this);
                     refresh();
                 });

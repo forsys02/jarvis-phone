@@ -12,12 +12,14 @@ Env:
   RELAY_TASK_TTL        default task lifetime seconds (default 600)
   RELAY_ADMIN_TOKEN     if set, POST /pair/new requires this Bearer token;
                         if unset, /pair/new is loopback-only (never public)
+  RELAY_PUBLIC_URL      public HTTPS relay URL; used to build one-tap pairing_link
   RELAY_RESULT_TTL      seconds a completed result is kept before purge
                         (default 3600; also purged once Muse reads it)
 
 API (JSON, Authorization: Bearer <token>):
   GET  /health                     -> {ok, version, ...counts}
-  POST /pair/new                   -> {pair_id, code, muse_token, expires_at}
+  POST /pair/new {relay_url?}      -> {pair_id, code, muse_token, expires_at,
+                                       pairing_link, pairing_text}  (one-tap pairing)
   POST /pair/claim {code, device}  -> {pair_id, device_token, device}
   POST /tasks          (muse)      -> task   (idempotency_key supported)
   GET  /tasks/next     (device)    -> task | 204   (?timeout=5 long-poll, max 10)
@@ -42,9 +44,9 @@ import threading
 import time
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import urlparse, parse_qs
+from urllib.parse import urlparse, parse_qs, quote
 
-VERSION = "0.3.0"
+VERSION = "0.4.0"
 ALLOWED_ACTIONS = {"snapshot", "tap", "type", "scroll", "wait",
                    "wait_text", "back", "home", "open_app", "deep_link", "batch",
                    "wifi_on", "wifi_off", "bluetooth_on", "bluetooth_off",
@@ -132,7 +134,7 @@ class Relay:
         return self._pair_by_token(token, "device_token_hash")
 
     # ---- pairing ------------------------------------------------------
-    def pair_new(self):
+    def pair_new(self, relay_url=None):
         code = "%06d" % secrets.randbelow(1_000_000)
         muse_token = secrets.token_urlsafe(32)
         pair_id = uuid.uuid4().hex
@@ -149,8 +151,17 @@ class Relay:
                 "created_at": _now(),
             }
             self.store.save_locked()
-        return {"pair_id": pair_id, "code": code, "muse_token": muse_token,
-                "expires_at": expires_at}
+        result = {"pair_id": pair_id, "code": code, "muse_token": muse_token,
+                  "expires_at": expires_at}
+        # 한 번에 페어링: 사용자는 URL과 코드를 따로 입력하지 않는다.
+        # Muse/공간은 pairing_link 하나만 탭 가능한 링크/복사 버튼/QR로 보여준다.
+        public = (relay_url or os.environ.get("RELAY_PUBLIC_URL") or "").strip().rstrip("/")
+        if public.startswith(("https://", "http://")):
+            link = "nyangson://pair?relay=%s&code=%s" % (quote(public, safe=""), code)
+            result["relay_url"] = public
+            result["pairing_link"] = link
+            result["pairing_text"] = "냥손 한 번에 연결: " + link
+        return result
 
     def _claim_rate_limited(self, client_ip):
         now = _now()
@@ -604,7 +615,7 @@ def make_handler(relay: Relay):
             if path == "/pair/new":
                 if not relay.admin_ok(self._token(), self.client_address[0]):
                     return self._send(403, {"error": "admin_only"})
-                return self._send(201, relay.pair_new())
+                return self._send(201, relay.pair_new(body.get("relay_url")))
             if path == "/pair/claim":
                 result, err = relay.pair_claim(body.get("code"), body.get("device"),
                                                self.client_address[0])

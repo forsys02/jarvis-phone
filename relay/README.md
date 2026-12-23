@@ -30,7 +30,7 @@ RELAY_PORT=8787 RELAY_DATA=./relay_data.json python3 relay.py
 | 메서드/경로 | 주체 | 설명 |
 |---|---|---|
 | `GET /health` | - | `{ok, version, pairs, queued}` |
-| `POST /pair/new` | Muse/공간 | `{pair_id, code(6자리), muse_token, expires_at}` 발급. 관리자 전용(루프백 또는 RELAY_ADMIN_TOKEN), 공개 금지 |
+| `POST /pair/new {relay_url}` | Muse/공간 | `{pair_id, code, muse_token, expires_at, pairing_link, pairing_text}` 발급. 관리자 전용(루프백 또는 RELAY_ADMIN_TOKEN), 공개 금지. 사용자에게는 URL·코드 따로 주지 말고 pairing_link 하나를 탭 링크+복사 가능한 코드블록/복사 버튼으로 준다 |
 | `POST /pair/claim` | 폰 | `{code, device}` → `{pair_id, device_token, device}`. 코드는 1회용·만료, 같은 IP 10분 10회 실패 시 429 |
 | `POST /tasks` | Muse | 작업 등록. `idempotency_key` 같으면 같은 작업 반환(중복 실행 방지) |
 | `GET /tasks/next?timeout=5` | 폰 | 다음 작업 롱폴링(최대 10초), 없으면 `204` |
