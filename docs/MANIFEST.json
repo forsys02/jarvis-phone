@@ -1,8 +1,8 @@
 {
-  "apk_url": "nyangson-0.8.0.apk",
+  "apk_url": "nyangson-0.9.0.apk",
   "min_android": "8",
   "name": "냥손 (자비스 폰)",
-  "notes": "뉴스공장/유튜브 재생 속도 개선(고정 3초 대기 제거·결과 카드 즉시 탭, 릴레이 수신 간격·단계 대기·체크포인트 폴링 단축, 단계별 elapsed_ms 기록) + 랑데부 포인터 자동 재연결 + 설치 모드 허가증 + 접근성 마법사 + 한 번에 페어링 + 루틴. 구매/결제/삭제/비밀번호/자동 전화는 자동 실행하지 않습니다.",
-  "sha256": "0a066ca2cf25175c1f26767309b2ec304b0ae844598934c5668c66f8990ab574",
-  "version": "0.8.0"
+  "notes": "속도 알고리즘 전부 반영 0.9.0: 이벤트 기반 대기(고정 sleep 제거), act+observe 한큐(diff/compact/touchable snapshot), expect 신호 대기, 두 번째 큐 후보 점수 탭(tap_best/scroll_find_tap), 검색 한큐(잔제 교체+IME 엔터), 화면 밖 Invoke, generation 펜싱, 릴레이 조건변수 롱폴링 + 랑데부/설치모드/접근성 마법사/루틴. 구매/결제/삭제/비밀번호/자동 전화는 자동 실행하지 않습니다.",
+  "sha256": "1f719a8de7ee5b93fa5e629573287af7b917e1f493fcbf05274d3e3666736895",
+  "version": "0.9.0"
 }

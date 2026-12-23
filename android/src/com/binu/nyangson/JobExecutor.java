@@ -11,7 +11,10 @@ import org.json.JSONObject;
  * {"id":"...", "action":"snapshot|tap|type|scroll|wait|wait_text|back|home|open_app|deep_link|batch",
  *  "target_package":"com.example"(선택), "allowed_actions":[...],
  *  "expires_at":epoch_seconds}
- * batch는 payload.steps(최대 20, 중첩 금지, snapshot 최대 2)를 단계마다 검증해 받는다.
+ * batch는 payload.steps(최대 50, 중첩 금지, snapshot 최대 2)를 단계마다 검증해 받는다.
+ * 속도: 단계마다 expect_text/expect_package를 이벤트로 기다리고(고정 대기 없음),
+ * 결과에 최종 관찰(observe=diff/compact/touchable/full/none)을 같은 응답에 실어
+ * act→observe 왕복을 없앤다. if_package 단계는 창이 다르면 건너뛴다.
  * APK가 단일 action을 내부 steps 1개로 변환해서 실행한다:
  *   snapshot                 -> steps[{action:snapshot}]
  *   tap + payload.label/text/target/content_description
@@ -70,7 +73,7 @@ final class JobExecutor {
             if (raw == null || raw.length() == 0) {
                 throw new IllegalArgumentException("batch_needs_steps");
             }
-            if (raw.length() > 20) throw new IllegalArgumentException("batch_too_many_steps");
+            if (raw.length() > 50) throw new IllegalArgumentException("batch_too_many_steps");
             int snapshots = 0;
             for (int i = 0; i < raw.length(); i++) {
                 JSONObject item = raw.getJSONObject(i);
@@ -97,6 +100,22 @@ final class JobExecutor {
         String targetPkg = task.optString("target_package", "").trim();
         if (targetPkg.isEmpty()) targetPkg = task.optString("target_pkg", "").trim();
         if (!targetPkg.isEmpty()) job.put("target_pkg", targetPkg);
+        String observe = payload.optString("observe", "").trim();
+        if (observe.isEmpty()) observe = task.optString("observe", "").trim();
+        if (!observe.isEmpty()) {
+            if (!observe.equals("none") && !observe.equals("diff")
+                    && !observe.equals("compact") && !observe.equals("touchable")
+                    && !observe.equals("full") && !observe.equals("summary")) {
+                throw new IllegalArgumentException("bad_observe: " + observe);
+            }
+            job.put("observe", observe);
+        } else if ("batch".equals(action)) {
+            job.put("observe", "diff");
+        } else if (action.equals("tap") || action.equals("type")
+                || action.equals("search") || action.equals("tap_best")
+                || action.equals("scroll_find_tap") || action.equals("scroll")) {
+            job.put("observe", "compact");
+        }
         long expires = task.optLong("expires_at", 0);
         if (expires > 0) {
             job.put("expires_at", expires < 10_000_000_000L ? expires * 1000L : expires);
@@ -109,9 +128,19 @@ final class JobExecutor {
     static JSONObject stepFor(String action, JSONObject payload) throws Exception {
         JSONObject step = new JSONObject();
         switch (action) {
-            case "snapshot":
+            case "snapshot": {
                 step.put("action", "snapshot");
+                String mode = payload.optString("mode", "full").trim();
+                if (!mode.equals("full") && !mode.equals("compact")
+                        && !mode.equals("touchable") && !mode.equals("diff")
+                        && !mode.equals("summary")) {
+                    throw new IllegalArgumentException("bad_snapshot_mode: " + mode);
+                }
+                step.put("mode", mode);
+                step.put("max_nodes", Math.min(Math.max(
+                        payload.optInt("max_nodes", 0), 0), 300));
                 break;
+            }
             case "tap": {
                 if (payload.optBoolean("is_password", false)) {
                     throw new SecurityException("danger_blocked_password_field");
@@ -156,6 +185,50 @@ final class JobExecutor {
                 step.put("value", value);
                 step.put("target", target);
                 step.put("clear", clear);
+                step.put("submit", payload.optBoolean("submit", false));
+                break;
+            }
+            case "search": {
+                // 검색 한큐: 잔제 교체 입력 + IME 엔터 제출까지 한 단계.
+                if (payload.optBoolean("is_password", false)) {
+                    throw new SecurityException("danger_blocked_password_field");
+                }
+                String value = payload.has("value") ? payload.optString("value", "")
+                        : payload.optString("query", "");
+                if (value.isEmpty()) throw new IllegalArgumentException("search_needs_value");
+                if (value.length() > 2000) throw new IllegalArgumentException("value_too_long");
+                String target = firstNonEmpty(payload,
+                        "target", "label", "content_description", "hint");
+                if (!target.isEmpty() && HandService.isDangerous(target)) {
+                    throw new SecurityException("danger_guard: " + target);
+                }
+                step.put("action", "search_text");
+                step.put("value", value);
+                step.put("target", target);
+                break;
+            }
+            case "tap_best": case "scroll_find_tap": {
+                String query = firstNonEmpty(payload, "query", "label", "text", "target");
+                if (query.isEmpty()) throw new IllegalArgumentException("tap_best_needs_query");
+                if (HandService.isDangerous(query)) {
+                    throw new SecurityException("danger_guard: " + query);
+                }
+                step.put("action", action);
+                step.put("query", query);
+                step.put("max_scrolls", Math.min(Math.max(
+                        payload.optInt("max_scrolls", 8), 0), 20));
+                step.put("direction", payload.optString("direction", "down"));
+                break;
+            }
+            case "wait_package": {
+                String pkg = firstNonEmpty(payload, "package", "pkg", "target_package");
+                if (!pkg.matches("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+")) {
+                    throw new IllegalArgumentException("bad_package: " + pkg);
+                }
+                step.put("action", "wait_package");
+                step.put("pkg", pkg);
+                step.put("timeout_ms", Math.min(Math.max(
+                        payload.optLong("timeout_ms", 5000), 0), 30_000));
                 break;
             }
             case "scroll": {
@@ -174,6 +247,7 @@ final class JobExecutor {
                 if (text.isEmpty()) throw new IllegalArgumentException("wait_text_needs_text");
                 step.put("action", "wait_text");
                 step.put("text", text);
+                step.put("exact", payload.optBoolean("exact", false));
                 step.put("timeout_ms",
                         Math.min(Math.max(payload.optLong("timeout_ms", 5000), 0), 30_000));
                 break;
@@ -248,6 +322,22 @@ final class JobExecutor {
             default:
                 throw new SecurityException("action_not_allowed_stage1: " + action);
         }
+        // 공통 속도/가드 필드: expect(다음 화면 신호), if_package(조건 단계),
+        // generation(낡은 snapshot 탭 방지).
+        String expectText = payload.optString("expect_text", "").trim();
+        if (!expectText.isEmpty()) step.put("expect_text", expectText);
+        String expectAbsent = payload.optString("expect_absent_text", "").trim();
+        if (!expectAbsent.isEmpty()) step.put("expect_absent_text", expectAbsent);
+        String expectPkg = payload.optString("expect_package", "").trim();
+        if (!expectPkg.isEmpty()) step.put("expect_package", expectPkg);
+        if (payload.has("expect_timeout_ms")) {
+            step.put("expect_timeout_ms", Math.min(Math.max(
+                    payload.optLong("expect_timeout_ms", 5000), 0), 30_000));
+        }
+        String ifPkg = firstNonEmpty(payload, "if_package", "if_window_package");
+        if (!ifPkg.isEmpty()) step.put("if_package", ifPkg);
+        if (payload.has("generation")) step.put("generation", payload.optLong("generation", -1));
+        if (payload.optBoolean("allow_stale", false)) step.put("allow_stale", true);
         return step;
     }
 
@@ -303,22 +393,77 @@ final class JobExecutor {
                 if (stop.stopped()) throw new IllegalStateException("stopped_by_user");
                 JSONObject step = steps.getJSONObject(i);
                 String action = step.optString("action", "");
+                String ifPkg = step.optString("if_package", "");
+                if (!ifPkg.isEmpty() && hand != null
+                        && !ifPkg.equals(hand.currentPackage())) {
+                    JSONObject skipped = new JSONObject();
+                    skipped.put("action", action);
+                    skipped.put("ok", true);
+                    skipped.put("skipped", "if_package_mismatch:" + hand.currentPackage());
+                    skipped.put("elapsed_ms", 0);
+                    stepResults.put(skipped);
+                    continue;
+                }
+                if (hand != null && step.has("generation")
+                        && !step.optBoolean("allow_stale", false)
+                        && step.optLong("generation", -1) != hand.generation()) {
+                    throw new IllegalStateException("stale_generation: step="
+                            + step.optLong("generation", -1)
+                            + " current=" + hand.generation());
+                }
                 guard(ctx, hand, targetPkg, action, step);
+                long genBefore = hand == null ? 0 : hand.generation();
                 long stepStartedAt = System.currentTimeMillis();
-                JSONObject r = runStep(ctx, hand, action, step, stop, job.optString("routine_id", ""));
+                JSONObject r;
+                try {
+                    r = runStep(ctx, hand, action, step, stop,
+                            job.optString("routine_id", ""));
+                } catch (Exception e) {
+                    result.put("failed_step", i);
+                    result.put("failed_action", action);
+                    throw e;
+                }
+                // expect: 다음 화면 신호를 이벤트로 기다린다. 신호가 곧 검증이라
+                // snapshot 왕복 없이 다음 단계로 간다.
+                JSONObject expect = awaitExpect(hand, step, stop);
+                if (expect != null) r.put("expect", expect);
                 r.put("action", action);
                 r.put("elapsed_ms", System.currentTimeMillis() - stepStartedAt);
                 stepResults.put(r);
-                long settleMs = settleMs(action);
-                if (settleMs > 0 && i < steps.length() - 1) {
-                    Thread.sleep(settleMs);
+                // 고정 settle 대신 이벤트 안정화. expect/wait 단계는 이미 기다렸다.
+                if (hand != null && i < steps.length() - 1 && expect == null) {
+                    long maxQuiet = quietMaxMs(action);
+                    if (maxQuiet > 0) hand.awaitQuiet(genBefore, maxQuiet, 40);
                 }
             }
             result.put("ok", true);
+            result.put("completed_steps", stepResults.length());
+            String observe = job.optString("observe", "");
+            if (hand != null && !observe.isEmpty() && !"none".equals(observe)) {
+                try {
+                    result.put("observation", InstallMode.active(ctx)
+                            ? hand.snapshotSummary()
+                            : hand.snapshot(observe, 0));
+                    result.put("observe", observe);
+                } catch (Exception ignored) {}
+            }
         } catch (Exception e) {
             try {
                 result.put("ok", false);
                 result.put("error", e.getClass().getSimpleName() + ": " + e.getMessage());
+                result.put("completed_steps", stepResults.length());
+                // 실패 지점 관찰은 같은 응답에 싣는다(재시도 왕복 절약).
+                // 단 창 가드 어긋남이면 남의 화면을 읽지 않는다.
+                HandService hand = HandService.instance;
+                String msg = String.valueOf(e.getMessage());
+                if (hand != null && !msg.startsWith("guard_mismatch")
+                        && !msg.startsWith("stale_generation")) {
+                    try {
+                        result.put("observation", InstallMode.active(ctx)
+                                ? hand.snapshotSummary()
+                                : hand.snapshot("compact", 0));
+                    } catch (Exception ignored) {}
+                }
             } catch (Exception ignored) {}
         }
         try {
@@ -329,18 +474,57 @@ final class JobExecutor {
         return result;
     }
 
-    /** 단계 사이 고정 대기는 화면 전환이 실제로 필요한 액션에만 짧게 둔다. */
-    private static long settleMs(String action) {
+    /** 액션 뒤 이벤트 안정화 상한. 이벤트가 오면 조용해지는 즉시 끝난다. */
+    private static long quietMaxMs(String action) {
         switch (action) {
-            case "wait": case "wait_text": case "snapshot": case "checkpoint":
-            case "volume_set": case "brightness_set": case "notify":
-            case "flashlight_on": case "flashlight_off": case "youtube_play":
-            case "dnd_on": case "dnd_off":
+            case "wait": case "wait_text": case "wait_package": case "snapshot":
+            case "checkpoint": case "volume_set": case "brightness_set":
+            case "notify": case "flashlight_on": case "flashlight_off":
+            case "youtube_play": case "dnd_on": case "dnd_off":
+            case "search_text": case "tap_best": case "scroll_find_tap":
                 return 0;
             case "tap_text": case "tap_xy": case "type_text": case "scroll":
-                return 180;
+            case "back": case "home":
+                return 500;
+            case "open_app": case "deep_link":
+                return 1200;
             default:
-                return 250;
+                return 400;
+        }
+    }
+
+    /** expect_text/expect_absent_text/expect_package를 이벤트로 기다린다. */
+    private static JSONObject awaitExpect(HandService hand, JSONObject step,
+                                          StopCheck stop) throws Exception {
+        String text = step.optString("expect_text", "");
+        String absent = step.optString("expect_absent_text", "");
+        String pkg = step.optString("expect_package", "");
+        if (text.isEmpty() && absent.isEmpty() && pkg.isEmpty()) return null;
+        if (hand == null) throw new IllegalStateException("expect_needs_accessibility");
+        long timeout = step.has("expect_timeout_ms")
+                ? step.optLong("expect_timeout_ms", 5000) : 5000;
+        long started = System.currentTimeMillis();
+        long deadline = started + timeout;
+        while (true) {
+            if (stop.stopped()) throw new IllegalStateException("stopped_by_user");
+            boolean okText = text.isEmpty() || hand.hasText(text, false);
+            boolean okAbsent = absent.isEmpty() || !hand.hasText(absent, false);
+            boolean okPkg = pkg.isEmpty() || pkg.equals(hand.currentPackage());
+            if (okText && okAbsent && okPkg) {
+                JSONObject o = new JSONObject();
+                o.put("ok", true);
+                o.put("elapsed_ms", System.currentTimeMillis() - started);
+                if (!text.isEmpty()) o.put("text", text);
+                if (!pkg.isEmpty()) o.put("package", pkg);
+                return o;
+            }
+            long left = deadline - System.currentTimeMillis();
+            if (left <= 0) {
+                throw new IllegalStateException("expect_timeout: text=" + text
+                        + " absent=" + absent + " package=" + pkg
+                        + " current=" + hand.currentPackage());
+            }
+            hand.awaitGeneration(hand.generation(), Math.min(left, 250));
         }
     }
 
@@ -359,7 +543,9 @@ final class JobExecutor {
     private static void guard(Context ctx, HandService hand, String targetPkg, String action, JSONObject step) {
         if (hand != null && InstallMode.active(ctx)) {
             // 설치 모드: 입력/좌표 탭 금지, 탭은 정확한 허용 라벨만.
-            if ("type_text".equals(action) || "tap_xy".equals(action)) {
+            if ("type_text".equals(action) || "tap_xy".equals(action)
+                    || "search_text".equals(action) || "tap_best".equals(action)
+                    || "scroll_find_tap".equals(action)) {
                 throw new SecurityException("install_mode_action_blocked: " + action);
             }
             if ("tap_text".equals(action) && !InstallMode.tapLabelAllowed(step.optString("text", ""))) {
@@ -377,7 +563,7 @@ final class JobExecutor {
         }
         if (targetPkg.isEmpty() || hand == null) return;
         if (isSystemAction(action) || "checkpoint".equals(action)) return;
-        if ("wait".equals(action)) return;
+        if ("wait".equals(action) || "wait_package".equals(action)) return;
         if ("deep_link".equals(action)) return; // 링크가 여는 앱은 도착 후 단계에서 가드
         if ("open_app".equals(action)) {
             String pkg = step.optString("pkg", "");
@@ -424,14 +610,25 @@ final class JobExecutor {
                     summary.put("install_mode_snapshots_used", InstallMode.snapshotsUsed(ctx));
                     return summary;
                 }
-                return hand.snapshot();
+                return hand.snapshot(step.optString("mode", "full"),
+                        step.optInt("max_nodes", 0));
             case "tap_text":
                 return hand.tapText(step.optString("text", ""), step.optBoolean("exact", false));
             case "tap_xy":
                 return hand.tapXy(step.getInt("x"), step.getInt("y"));
             case "type_text":
                 return hand.typeText(step.optString("value", ""),
-                        step.optString("target", ""), step.optBoolean("clear", false));
+                        step.optString("target", ""), step.optBoolean("clear", false),
+                        step.optBoolean("submit", false));
+            case "search_text":
+                return hand.searchText(step.optString("value", ""),
+                        step.optString("target", ""));
+            case "tap_best":
+                return hand.tapBest(step.optString("query", ""));
+            case "scroll_find_tap":
+                return hand.scrollFindTap(step.optString("query", ""),
+                        step.optInt("max_scrolls", 8),
+                        step.optString("direction", "down"));
             case "scroll":
                 return hand.scroll(step.optString("direction", "down"),
                         step.optString("target", ""));
@@ -451,13 +648,28 @@ final class JobExecutor {
             case "wait_text": {
                 String text = step.optString("text", "");
                 long timeout = Math.min(Math.max(step.optLong("timeout_ms", 5000), 0), 30_000);
-                long deadline = System.currentTimeMillis() + timeout;
-                while (System.currentTimeMillis() < deadline) {
+                long started = System.currentTimeMillis();
+                // 이벤트 기반: 화면이 바뀌는 순간 재검사한다(고정 폴링 없음).
+                while (true) {
                     if (stop.stopped()) throw new IllegalStateException("stopped_by_user");
-                    if (hand.hasText(text)) return ok(true).put("found", text);
-                    Thread.sleep(250);
+                    if (hand.hasText(text, step.optBoolean("exact", false))) {
+                        return ok(true).put("found", text)
+                                .put("elapsed_ms", System.currentTimeMillis() - started);
+                    }
+                    long left = started + timeout - System.currentTimeMillis();
+                    if (left <= 0) break;
+                    hand.awaitGeneration(hand.generation(), Math.min(left, 250));
                 }
                 throw new IllegalStateException("wait_text_timeout: " + text);
+            }
+            case "wait_package": {
+                String pkg = step.optString("pkg", "");
+                long timeout = Math.min(Math.max(step.optLong("timeout_ms", 5000), 0), 30_000);
+                if (!hand.waitPackage(pkg, timeout)) {
+                    throw new IllegalStateException("wait_package_timeout: " + pkg
+                            + " current=" + hand.currentPackage());
+                }
+                return ok(true).put("package", pkg);
             }
             default:
                 throw new IllegalArgumentException("unknown_action: " + action);
@@ -482,7 +694,7 @@ final class JobExecutor {
             throw new IllegalStateException("checkpoint_no_relay_stop");
         }
         RelayClient client = new RelayClient(Config.relayUrl(ctx), Config.deviceToken(ctx));
-        JSONObject snapshot = hand == null ? null : (InstallMode.active(ctx) ? hand.snapshotSummary() : hand.snapshot());
+        JSONObject snapshot = hand == null ? null : (InstallMode.active(ctx) ? hand.snapshotSummary() : hand.snapshot("compact", 0));
         String cpId = client.postCheckpoint(routineId, question, snapshot);
         out.put("checkpoint_id", cpId);
         long deadline = System.currentTimeMillis() + timeoutSec * 1000L;
@@ -519,7 +731,7 @@ final class JobExecutor {
                 }
                 throw new IllegalStateException("checkpoint_" + decision);
             }
-            Thread.sleep(800);
+            Thread.sleep(100);
         }
         out.put("decision", "timeout_" + onTimeout);
         if ("continue".equals(onTimeout)) return out.put("ok", true);

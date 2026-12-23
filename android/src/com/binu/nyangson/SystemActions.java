@@ -42,6 +42,19 @@ final class SystemActions {
         }
     }
 
+    private interface StateCheck { boolean done(); }
+
+    /** 상태가 실제로 바뀔 때까지만 50ms 간격으로 확인한다(고정 대기 대체). */
+    private static boolean awaitState(StateCheck check, long timeoutMs)
+            throws Exception {
+        long deadline = System.currentTimeMillis() + timeoutMs;
+        while (true) {
+            if (check.done()) return true;
+            if (System.currentTimeMillis() >= deadline) return check.done();
+            Thread.sleep(50);
+        }
+    }
+
     private static JSONObject ok(String key, Object value) throws Exception {
         JSONObject o = new JSONObject();
         o.put("ok", true);
@@ -55,30 +68,38 @@ final class SystemActions {
         if (wm.isWifiEnabled() == on) return ok("wifi_on", on).put("already", true);
         if (Build.VERSION.SDK_INT < 29) {
             wm.setWifiEnabled(on);
-            Thread.sleep(800);
-            if (wm.isWifiEnabled() == on) return ok("wifi_on", on);
+            if (awaitState(() -> wm.isWifiEnabled() == on, 5000)) {
+                return ok("wifi_on", on);
+            }
             throw new IllegalStateException("wifi_toggle_failed");
         }
         Intent panel = new Intent(Settings.Panel.ACTION_WIFI)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         ctx.startActivity(panel);
-        Thread.sleep(1200);
         HandService hand = HandService.instance;
         if (hand == null) throw new IllegalStateException(
                 "wifi_panel_opened_accessibility_off");
-        // 패널 스위치 라벨은 OEM마다 달라 후보를 순서대로 시도한다.
+        // 고정 대기 금지: 스위치 라벨이 뜨는 즉시(이벤트) 누른다.
         String[] labels = {"Wi-Fi", "와이파이", "WLAN"};
         Exception last = null;
-        for (String label : labels) {
-            try {
-                hand.tapText(label, false);
-                break;
-            } catch (Exception e) {
-                last = e;
+        boolean tapped = false;
+        long deadline = System.currentTimeMillis() + 5000;
+        while (!tapped && System.currentTimeMillis() < deadline) {
+            for (String label : labels) {
+                try {
+                    hand.tapText(label, false);
+                    tapped = true;
+                    break;
+                } catch (Exception e) {
+                    last = e;
+                }
+            }
+            if (!tapped) {
+                hand.awaitGeneration(hand.generation(),
+                        Math.min(250, Math.max(0, deadline - System.currentTimeMillis())));
             }
         }
-        Thread.sleep(1200);
-        if (wm.isWifiEnabled() == on) {
+        if (awaitState(() -> wm.isWifiEnabled() == on, 5000)) {
             hand.global(android.accessibilityservice.AccessibilityService
                     .GLOBAL_ACTION_BACK);
             return ok("wifi_on", on).put("method", "panel+accessibility");
@@ -96,19 +117,28 @@ final class SystemActions {
         Intent i = new Intent(Settings.ACTION_BLUETOOTH_SETTINGS)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         ctx.startActivity(i);
-        Thread.sleep(1200);
         HandService hand = HandService.instance;
         if (hand == null) throw new IllegalStateException(
                 "bluetooth_settings_opened_accessibility_off");
         String[] labels = {"블루투스", "Bluetooth", "사용"};
-        for (String label : labels) {
-            try {
-                hand.tapText(label, false);
-                break;
-            } catch (Exception ignored) {}
+        boolean tapped = false;
+        long deadline = System.currentTimeMillis() + 5000;
+        while (!tapped && System.currentTimeMillis() < deadline) {
+            for (String label : labels) {
+                try {
+                    hand.tapText(label, false);
+                    tapped = true;
+                    break;
+                } catch (Exception ignored) {}
+            }
+            if (!tapped) {
+                hand.awaitGeneration(hand.generation(),
+                        Math.min(250, Math.max(0, deadline - System.currentTimeMillis())));
+            }
         }
-        Thread.sleep(1200);
-        if (adapter.isEnabled() == on) return ok("bluetooth_on", on);
+        if (awaitState(() -> adapter.isEnabled() == on, 5000)) {
+            return ok("bluetooth_on", on);
+        }
         throw new IllegalStateException("bluetooth_toggle_verify_failed");
     }
 
@@ -203,7 +233,9 @@ final class SystemActions {
                 last = e;
                 if (e instanceof SecurityException) throw e;
             }
-            Thread.sleep(120);
+            // 결과 카드가 뜨는 이벤트에 즉시 재시도한다.
+            hand.awaitGeneration(hand.generation(),
+                    Math.min(250, Math.max(0, deadline - System.currentTimeMillis())));
         }
         throw new IllegalStateException("youtube_first_result_not_found: " + query
                 + " (attempts=" + attempts
@@ -235,7 +267,7 @@ final class SystemActions {
         Notification n = new Notification.Builder(ctx, channel)
                 .setContentTitle("냥손 루틴")
                 .setContentText(text)
-                .setSmallIcon(android.R.drawable.ic_menu_compass)
+                .setSmallIcon(R.drawable.ic_stat_nyangson)
                 .setAutoCancel(true)
                 .build();
         nm.notify((int) (System.currentTimeMillis() % 100000), n);

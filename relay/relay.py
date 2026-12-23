@@ -57,9 +57,11 @@ import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs, quote
 
-VERSION = "0.8.0"
-ALLOWED_ACTIONS = {"snapshot", "tap", "type", "scroll", "wait",
-                   "wait_text", "back", "home", "open_app", "deep_link", "batch",
+VERSION = "0.9.0"
+ALLOWED_ACTIONS = {"snapshot", "tap", "type", "search", "tap_best",
+                   "scroll_find_tap", "scroll", "wait",
+                   "wait_text", "wait_package", "back", "home", "open_app",
+                   "deep_link", "batch",
                    "wifi_on", "wifi_off", "bluetooth_on", "bluetooth_off",
                    "dnd_on", "dnd_off", "volume_set", "brightness_set",
                    "flashlight_on", "flashlight_off", "youtube_play", "notify",
@@ -87,7 +89,9 @@ def _now() -> float:
 class Store:
     def __init__(self, path: str):
         self.path = path
-        self.lock = threading.Lock()
+        # RLock+Condition: 폴링 sleep 없이 작업/판단 도착 순간 깨운다.
+        self.lock = threading.RLock()
+        self.cond = threading.Condition(self.lock)
         self.data = {"pairs": {}, "tasks": {}, "checkpoints": {}}
         if os.path.exists(path):
             try:
@@ -283,7 +287,7 @@ class Relay:
             steps = payload.get("steps")
             if not isinstance(steps, list) or not steps:
                 return "batch_needs_steps"
-            if len(steps) > 20:
+            if len(steps) > 50:
                 return "batch_too_many_steps"
             if sum(1 for st in steps if isinstance(st, dict)
                    and st.get("action") == "snapshot") > 2:
@@ -323,6 +327,43 @@ class Relay:
                 return "value_required"
             if len(value) > 2000:
                 return "value_too_long"
+        elif action == "search":
+            if payload.get("is_password"):
+                return "danger_blocked_password_field"
+            label = " ".join(str(payload.get(k, "")) for k in
+                             ("label", "target", "content_description", "hint"))
+            if any(w in label.lower() for w in DANGER_WORDS):
+                return "danger_blocked"
+            value = payload.get("value", payload.get("query", ""))
+            if not isinstance(value, str) or not value.strip():
+                return "search_needs_value"
+            if len(value) > 2000:
+                return "value_too_long"
+        elif action in ("tap_best", "scroll_find_tap"):
+            query = " ".join(str(payload.get(k, "")) for k in
+                             ("query", "label", "text", "target"))
+            if not query.strip():
+                return "tap_best_needs_query"
+            if any(w in query.lower() for w in DANGER_WORDS):
+                return "danger_blocked"
+            try:
+                max_scrolls = int(payload.get("max_scrolls", 8))
+            except (TypeError, ValueError):
+                return "bad_max_scrolls"
+            if not 0 <= max_scrolls <= 20:
+                return "bad_max_scrolls"
+            if str(payload.get("direction", "down")).lower() not in (
+                    "down", "up", "left", "right"):
+                return "bad_direction"
+        elif action == "wait_package":
+            pkg = str(payload.get("package") or payload.get("pkg")
+                      or payload.get("target_package") or "")
+            if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+", pkg):
+                return "bad_package"
+        elif action == "snapshot":
+            if str(payload.get("mode", "full")) not in (
+                    "full", "compact", "touchable", "diff", "summary"):
+                return "bad_snapshot_mode"
         elif action == "scroll":
             if str(payload.get("direction", "down")).lower() not in (
                     "down", "up", "left", "right"):
@@ -438,6 +479,7 @@ class Relay:
                 "action": action,
                 "payload": payload,
                 "target_package": body.get("target_package"),
+                "observe": body.get("observe") or payload.get("observe"),
                 "allowed_actions": sorted(ALLOWED_ACTIONS),
                 "idempotency_key": idem,
                 "status": "queued",
@@ -449,6 +491,7 @@ class Relay:
             }
             self.store.data["tasks"][task["id"]] = task
             self.store.save_locked()
+            self.store.cond.notify_all()  # 폰 롱폴링 즉시 깨움
             return self._public(task), None
 
     def _expire_locked(self, task):
@@ -459,8 +502,8 @@ class Relay:
 
     def task_next(self, pair, timeout):
         deadline = _now() + timeout
-        while True:
-            with self.store.lock:
+        with self.store.cond:
+            while True:
                 changed = False
                 candidate = None
                 for task in sorted(self.store.data["tasks"].values(),
@@ -479,9 +522,10 @@ class Relay:
                     return self._public(candidate)
                 if changed:
                     self.store.save_locked()
-            if _now() >= deadline:
-                return None
-            time.sleep(0.2)
+                left = deadline - _now()
+                if left <= 0:
+                    return None
+                self.store.cond.wait(left)  # sleep 폴링 없음
 
     def task_result(self, pair, task_id, body):
         with self.store.lock:
@@ -498,6 +542,7 @@ class Relay:
             task["result"] = body.get("result")
             task["completed_at"] = _now()
             self.store.save_locked()
+            self.store.cond.notify_all()  # Muse 결과 롱폴링 즉시 깨움
             return self._public(task), None
 
     def _purge_result_locked(self, task):
@@ -518,24 +563,32 @@ class Relay:
                 changed = self._purge_result_locked(task) or changed
         return changed
 
-    def task_get(self, pair, task_id):
-        with self.store.lock:
-            task = self.store.data["tasks"].get(task_id)
-            if not task or task["pair_id"] != pair["pair_id"]:
-                return None, (404, "task_not_found")
-            self._expire_locked(task)
-            public = self._public(task)
-            # Once Muse has read a completed result, purge the screen
-            # content from the relay; only status metadata remains.
-            if task["status"] in ("done", "failed"):
-                self._purge_result_locked(task)
-            self.store.save_locked()
-            return public, None
+    def task_get(self, pair, task_id, timeout=0):
+        """timeout>0이면 완료까지 롱폴링한다(Muse 쪽 폴링 왕복 제거)."""
+        deadline = _now() + max(0.0, timeout)
+        with self.store.cond:
+            while True:
+                task = self.store.data["tasks"].get(task_id)
+                if not task or task["pair_id"] != pair["pair_id"]:
+                    return None, (404, "task_not_found")
+                self._expire_locked(task)
+                if task["status"] in ("done", "failed", "expired"):
+                    public = self._public(task)
+                    if task["status"] in ("done", "failed"):
+                        self._purge_result_locked(task)
+                    self.store.save_locked()
+                    return public, None
+                left = deadline - _now()
+                if left <= 0:
+                    self.store.save_locked()
+                    return self._public(task), None
+                self.store.cond.wait(left)
 
     @staticmethod
     def _public(task):
         return {k: task.get(k) for k in (
-            "id", "action", "payload", "target_package", "allowed_actions",
+            "id", "action", "payload", "target_package", "observe",
+            "allowed_actions",
             "idempotency_key", "status", "result", "result_purged", "created_at",
             "expires_at", "delivered_at", "completed_at")}
 
@@ -550,14 +603,25 @@ class Relay:
         with self.store.lock:
             self.store.data.setdefault("checkpoints", {})[cp["id"]] = cp
             self.store.save_locked()
+            self.store.cond.notify_all()
         return {k: cp[k] for k in ("id", "routine_id", "question", "status", "created_at")}
 
-    def checkpoint_list(self, pair):
-        with self.store.lock:
-            return [{k: cp.get(k) for k in ("id", "routine_id", "question", "snapshot",
-                                             "status", "created_at")}
-                    for cp in self.store.data.get("checkpoints", {}).values()
-                    if cp["pair_id"] == pair["pair_id"] and cp["status"] == "pending"]
+    def checkpoint_list(self, pair, timeout=0):
+        deadline = _now() + max(0.0, timeout)
+        with self.store.cond:
+            while True:
+                pending = [{k: cp.get(k) for k in ("id", "routine_id", "question",
+                                                     "snapshot", "status",
+                                                     "created_at")}
+                           for cp in self.store.data.get("checkpoints", {}).values()
+                           if cp["pair_id"] == pair["pair_id"]
+                           and cp["status"] == "pending"]
+                if pending:
+                    return pending
+                left = deadline - _now()
+                if left <= 0:
+                    return pending
+                self.store.cond.wait(left)
 
     def checkpoint_decide(self, pair, cp_id, body):
         decision = str(body.get("decision", ""))
@@ -581,19 +645,28 @@ class Relay:
             cp["branch_steps"] = branch if decision == "branch" else None
             cp["snapshot"] = None  # screen content does not linger
             self.store.save_locked()
+            self.store.cond.notify_all()  # 폰 판단 롱폴링 즉시 깨움
             return {"id": cp_id, "status": "decided", "decision": decision}, None
 
-    def checkpoint_get_device(self, pair, cp_id):
-        with self.store.lock:
-            cp = self.store.data.get("checkpoints", {}).get(cp_id)
-            if not cp or cp["pair_id"] != pair["pair_id"]:
-                return None, (404, "checkpoint_not_found")
-            out = {"id": cp_id, "status": cp["status"], "decision": cp["decision"],
-                   "branch_steps": cp["branch_steps"]}
-            if cp["status"] == "decided":
-                del self.store.data["checkpoints"][cp_id]
-                self.store.save_locked()
-            return out, None
+    def checkpoint_get_device(self, pair, cp_id, timeout=0):
+        deadline = _now() + max(0.0, timeout)
+        with self.store.cond:
+            while True:
+                cp = self.store.data.get("checkpoints", {}).get(cp_id)
+                if not cp or cp["pair_id"] != pair["pair_id"]:
+                    return None, (404, "checkpoint_not_found")
+                if cp["status"] == "decided":
+                    out = {"id": cp_id, "status": cp["status"],
+                           "decision": cp["decision"],
+                           "branch_steps": cp["branch_steps"]}
+                    del self.store.data["checkpoints"][cp_id]
+                    self.store.save_locked()
+                    return out, None
+                left = deadline - _now()
+                if left <= 0:
+                    return {"id": cp_id, "status": cp["status"],
+                            "decision": None, "branch_steps": None}, None
+                self.store.cond.wait(left)
 
     def health(self):
         with self.store.lock:
@@ -610,7 +683,15 @@ class Relay:
                         "result_ttl_seconds": self.result_ttl,
                         "allowed_actions": sorted(ALLOWED_ACTIONS),
                         "routines": True, "checkpoints": True,
-                        "rendezvous_pointer": True}}
+                        "rendezvous_pointer": True,
+                        "speed": {"event_wait": True,
+                                  "act_and_observe": True,
+                                  "snapshot_modes": ["full", "compact",
+                                                     "touchable", "diff",
+                                                     "summary"],
+                                  "second_cue_tap_best": True,
+                                  "search_one_shot": True,
+                                  "condition_long_poll": True}}}
 
 
 def make_handler(relay: Relay):
@@ -661,22 +742,29 @@ def make_handler(relay: Relay):
                     timeout = 5.0
                 task = relay.task_next(pair, max(0.0, min(timeout, 10.0)))
                 return self._send(204) if task is None else self._send(200, task)
+            qs = parse_qs(parsed.query)
+            try:
+                timeout = max(0.0, min(float(qs.get("timeout", ["0"])[0]), 10.0))
+            except ValueError:
+                timeout = 0.0
             if path == "/checkpoints":
                 pair = relay.pair_for_muse(self._token())
                 if not pair:
                     return self._send(401, {"error": "bad_muse_token"})
-                return self._send(200, {"checkpoints": relay.checkpoint_list(pair)})
+                return self._send(200, {"checkpoints":
+                                        relay.checkpoint_list(pair, timeout)})
             if path.startswith("/checkpoints/"):
                 pair = relay.pair_for_device(self._token())
                 if not pair:
                     return self._send(401, {"error": "bad_device_token"})
-                cp, err = relay.checkpoint_get_device(pair, path[len("/checkpoints/"):])
+                cp, err = relay.checkpoint_get_device(
+                    pair, path[len("/checkpoints/"):], timeout)
                 return self._send(err[0], {"error": err[1]}) if err else self._send(200, cp)
             if path.startswith("/tasks/"):
                 pair = relay.pair_for_muse(self._token())
                 if not pair:
                     return self._send(401, {"error": "bad_muse_token"})
-                task, err = relay.task_get(pair, path[len("/tasks/"):])
+                task, err = relay.task_get(pair, path[len("/tasks/"):], timeout)
                 return self._send(err[0], {"error": err[1]}) if err else self._send(200, task)
             return self._send(404, {"error": "not_found"})
 

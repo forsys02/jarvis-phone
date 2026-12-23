@@ -6,6 +6,7 @@ import json
 import os
 import tempfile
 import threading
+import time
 import unittest
 import urllib.error
 import urllib.request
@@ -326,6 +327,77 @@ class RelayTest(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(pointer2["seq"], 2)
         self.assertEqual(pointer2["pair_id"], created["pair_id"])
+
+    def test_speed_actions_and_guards(self):
+        created, _ = self.pair()
+        muse = created["muse_token"]
+        ok_bodies = [
+            {"action": "search", "payload": {"value": "뉴스공장"}},
+            {"action": "tap_best", "payload": {"query": "소불고기 700g"}},
+            {"action": "scroll_find_tap",
+             "payload": {"query": "소불고기", "max_scrolls": 8}},
+            {"action": "wait_package", "payload": {"package": "com.example.app"}},
+            {"action": "snapshot", "payload": {"mode": "diff"}},
+            {"action": "snapshot", "payload": {"mode": "touchable"}},
+            {"action": "batch", "observe": "compact", "payload": {"steps": [
+                {"action": "search", "payload": {"value": "안녕",
+                                                 "expect_text": "결과"}},
+                {"action": "tap_best", "payload": {"query": "안녕",
+                                                   "if_package": "com.example"}}]}},
+        ]
+        for body in ok_bodies:
+            status, task = call(self.base, "POST", "/tasks", body, token=muse)
+            self.assertEqual(status, 201, body)
+        self.assertEqual(task["observe"], "compact")
+        bad = [
+            ({"action": "search", "payload": {"value": "x",
+                                              "label": "비밀번호"}}, 403),
+            ({"action": "tap_best", "payload": {"query": "구매하기"}}, 403),
+            ({"action": "scroll_find_tap",
+              "payload": {"query": "x", "max_scrolls": 99}}, 400),
+            ({"action": "snapshot", "payload": {"mode": "raw"}}, 400),
+            ({"action": "wait_package", "payload": {"package": "nope"}}, 400),
+        ]
+        for body, want in bad:
+            status, _ = call(self.base, "POST", "/tasks", body, token=muse)
+            self.assertEqual(status, want, body)
+
+    def test_condition_long_poll_wakes_immediately(self):
+        created, claimed = self.pair()
+        muse, device = created["muse_token"], claimed["device_token"]
+        # 폰 롱폴링이 걸린 상태에서 작업을 넣으면 sleep 없이 바로 깬다.
+        result = {}
+
+        def poll():
+            result["r"] = call(self.base, "GET", "/tasks/next?timeout=10",
+                               token=device)
+
+        t = threading.Thread(target=poll)
+        started = time.time()
+        t.start()
+        time.sleep(0.3)
+        _, task = call(self.base, "POST", "/tasks",
+                       {"action": "snapshot"}, token=muse)
+        t.join(timeout=5)
+        self.assertLess(time.time() - started, 3)
+        self.assertEqual(result["r"][1]["id"], task["id"])
+        # Muse 결과 롱폴링도 완료 순간 깬다.
+        result2 = {}
+
+        def get_task():
+            result2["r"] = call(
+                self.base, "GET", "/tasks/%s?timeout=10" % task["id"],
+                token=muse)
+
+        t2 = threading.Thread(target=get_task)
+        started = time.time()
+        t2.start()
+        time.sleep(0.3)
+        call(self.base, "POST", "/tasks/%s/result" % task["id"],
+             {"ok": True, "result": {"nodes": 1}}, token=device)
+        t2.join(timeout=5)
+        self.assertLess(time.time() - started, 3)
+        self.assertEqual(result2["r"][1]["status"], "done")
 
 
 if __name__ == "__main__":

@@ -219,7 +219,7 @@ final class RelayClient {
 
     /** 판단이 왔으면 {status:decided, decision, branch_steps}, 아직이면 pending. */
     JSONObject pollCheckpoint(String cpId) throws Exception {
-        String path = "/checkpoints/" + URLEncoder.encode(cpId, "UTF-8");
+        String path = "/checkpoints/" + URLEncoder.encode(cpId, "UTF-8") + "?timeout=5";
         HttpURLConnection conn = open(base + path, "GET");
         int status = conn.getResponseCode();
         String body = readBody(conn, status);
@@ -245,7 +245,8 @@ final class RelayClient {
         if (bearer != null && !bearer.isEmpty()) {
             conn.setRequestProperty("Authorization", "Bearer " + bearer);
         }
-        conn.setRequestProperty("X-Nyangson-Version", "0.8.0");
+        conn.setRequestProperty("X-Nyangson-Version", "0.9.0");
+        conn.setRequestProperty("Connection", "keep-alive");
         return conn;
     }
 

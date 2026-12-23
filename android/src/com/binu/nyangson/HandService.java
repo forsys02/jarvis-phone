@@ -14,7 +14,16 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
@@ -27,6 +36,53 @@ public class HandService extends AccessibilityService {
     static volatile HandService instance;
 
     static final int MAX_NODES = 200;
+
+    // 속도 코어: 접근성 이벤트 generation. 고정 sleep 대신 화면이 실제로
+    // 바뀐 순간 깨어나고, snapshot 세대/해시로 낡은 탭을 막는다.
+    private final AtomicLong generation = new AtomicLong(0);
+    private final Object eventLock = new Object();
+    private volatile long lastEventAtMs = System.currentTimeMillis();
+    private volatile String lastEventPackage = "";
+    private Map<String, String> lastSnapshotKeys = new HashMap<>();
+    private AccessibilityNodeInfo cachedEditable;
+    private String cachedEditableTarget = "";
+    private String cachedEditablePackage = "";
+
+    long generation() { return generation.get(); }
+
+    /** since 이후 이벤트가 오면 즉시, 아니면 timeout까지만 기다린다. */
+    boolean awaitGeneration(long since, long timeoutMs) {
+        long deadline = System.currentTimeMillis() + Math.max(0, timeoutMs);
+        synchronized (eventLock) {
+            while (generation.get() == since) {
+                long left = deadline - System.currentTimeMillis();
+                if (left <= 0) return false;
+                try { eventLock.wait(left); }
+                catch (InterruptedException e) { Thread.currentThread().interrupt(); return false; }
+            }
+            return true;
+        }
+    }
+
+    /**
+     * 액션 뒤 안정화: 이벤트가 오면 조용해질 때까지(quietMs)만 기다리고,
+     * 이벤트가 아예 없으면 maxMs를 다 채우지 않고 짧게 끊는다.
+     * 고정 settle sleep의 대체물이다.
+     */
+    long awaitQuiet(long since, long maxMs, long quietMs) {
+        long started = System.currentTimeMillis();
+        long deadline = started + Math.max(0, maxMs);
+        if (!awaitGeneration(since, Math.min(maxMs, 180))) {
+            return System.currentTimeMillis() - started;
+        }
+        while (System.currentTimeMillis() < deadline) {
+            long quietFor = System.currentTimeMillis() - lastEventAtMs;
+            if (quietFor >= quietMs) break;
+            awaitGeneration(generation.get(),
+                    Math.min(quietMs - quietFor, deadline - System.currentTimeMillis()));
+        }
+        return System.currentTimeMillis() - started;
+    }
 
     /** 이 텍스트를 가진 것은 절대 누르지 않는다. */
     private static final String[] DANGER = {
@@ -59,7 +115,20 @@ public class HandService extends AccessibilityService {
 
     @Override
     public void onAccessibilityEvent(AccessibilityEvent event) {
-        // 단계1은 폴링+스냅샷 방식이라 이벤트로 할 일이 없다.
+        int type = event.getEventType();
+        if (type == AccessibilityEvent.TYPE_VIEW_CLICKED
+                || type == AccessibilityEvent.TYPE_VIEW_FOCUSED
+                || type == AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED
+                || type == AccessibilityEvent.TYPE_VIEW_SCROLLED
+                || type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+                || type == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
+                || type == AccessibilityEvent.TYPE_WINDOWS_CHANGED) {
+            generation.incrementAndGet();
+            lastEventAtMs = System.currentTimeMillis();
+            CharSequence pkg = event.getPackageName();
+            if (pkg != null) lastEventPackage = pkg.toString();
+            synchronized (eventLock) { eventLock.notifyAll(); }
+        }
     }
 
     @Override
@@ -82,35 +151,69 @@ public class HandService extends AccessibilityService {
     // ---------- snapshot ----------
 
     JSONObject snapshot() throws Exception {
+        return snapshot("full", MAX_NODES);
+    }
+
+    /**
+     * snapshot 모드 (속도: 필요한 만큼만 읽어 토큰·왕복을 줄인다):
+     *  full     최대 200노드 전체
+     *  compact  클릭/입력/포커스/짧은 라벨 중심 최대 80
+     *  touchable 누를 수 있는 것만 최대 150 (좌표·라벨·역할)
+     *  summary  설치 모드 요약과 동일 규칙
+     *  diff     직전 snapshot과 달라진 노드만 (없으면 compact 전체)
+     * 절단은 BFS 순서가 아니라 우선순위(포커스/입력>클릭>스크롤>텍스트)로
+     * 고른 뒤 화면 위치 순으로 정렬한다. 하단 버튼이 밀려나지 않는다.
+     * 모든 모드에 generation/screen_hash/captured_at/touchable이 붙는다.
+     */
+    JSONObject snapshot(String mode, int maxNodes) throws Exception {
+        String m = mode == null ? "full" : mode.trim().toLowerCase(Locale.ROOT);
+        if ("summary".equals(m)) return snapshotSummary();
+        if (!m.equals("full") && !m.equals("compact")
+                && !m.equals("touchable") && !m.equals("diff")) {
+            throw new IllegalArgumentException("bad_snapshot_mode: " + mode);
+        }
+        int cap = maxNodes > 0 ? Math.min(maxNodes, 300)
+                : ("compact".equals(m) || "diff".equals(m) ? 80
+                        : "touchable".equals(m) ? 150 : MAX_NODES);
+        int textCap = "full".equals(m) ? 200 : 80;
         AccessibilityNodeInfo root = getRootInActiveWindow();
         JSONObject out = new JSONObject();
+        out.put("mode", m);
+        out.put("generation", generation.get());
+        out.put("captured_at", System.currentTimeMillis());
         if (root == null) {
             out.put("pkg", JSONObject.NULL);
             out.put("nodes", new JSONArray());
+            out.put("touchable", new JSONArray());
             out.put("error", "no_active_window");
             return out;
         }
         out.put("pkg", String.valueOf(root.getPackageName()));
-        JSONArray nodes = new JSONArray();
+        List<JSONObject> candidates = new ArrayList<>();
+        List<Integer> priorities = new ArrayList<>();
         ArrayDeque<AccessibilityNodeInfo> queue = new ArrayDeque<>();
         queue.add(root);
-        boolean truncated = false;
+        StringBuilder hashSeed = new StringBuilder();
         while (!queue.isEmpty()) {
             AccessibilityNodeInfo n = queue.poll();
-            if (nodes.length() >= MAX_NODES) {
-                truncated = true;
-                n.recycle();
-                continue;
-            }
             String text = str(n.getText());
             String desc = str(n.getContentDescription());
-            // 비밀번호 칸은 text뿐 아니라 desc/hint까지 내용을 절대 내보내지 않는다.
             if (n.isPassword()) { text = "***"; desc = "***"; }
-            text = maskSensitive(truncate(text, 200));
-            desc = maskSensitive(truncate(desc, 200));
+            text = maskSensitive(truncate(text, textCap));
+            desc = maskSensitive(truncate(desc, textCap));
             Rect b = new Rect();
             n.getBoundsInScreen(b);
-            boolean interesting = !text.isEmpty() || !desc.isEmpty() || n.isClickable();
+            boolean editable = isEditable(n);
+            boolean touchableNode = n.isClickable() || editable || n.isScrollable();
+            boolean interesting;
+            if ("touchable".equals(m)) interesting = touchableNode;
+            else if ("compact".equals(m) || "diff".equals(m)) {
+                interesting = touchableNode || n.isFocused()
+                        || (!text.isEmpty() && text.length() <= 80)
+                        || (!desc.isEmpty() && desc.length() <= 80);
+            } else {
+                interesting = !text.isEmpty() || !desc.isEmpty() || n.isClickable();
+            }
             if (interesting && b.width() > 0 && b.height() > 0) {
                 JSONObject o = new JSONObject();
                 o.put("text", text);
@@ -119,13 +222,27 @@ public class HandService extends AccessibilityService {
                 o.put("bounds", new JSONArray().put(b.left).put(b.top).put(b.right).put(b.bottom));
                 o.put("clickable", n.isClickable());
                 o.put("enabled", n.isEnabled());
-                if (isEditable(n)) o.put("editable", true);
+                if (editable) o.put("editable", true);
                 if (n.isScrollable()) o.put("scrollable", true);
                 if (n.isFocused()) o.put("focused", true);
-                String hint = n.isPassword() ? "***" : maskSensitive(truncate(str(n.getHintText()), 200));
+                if (n.isChecked()) o.put("checked", true);
+                String hint = n.isPassword() ? "***"
+                        : maskSensitive(truncate(str(n.getHintText()), textCap));
                 if (!hint.isEmpty()) o.put("hint", hint);
                 if (n.isPassword()) o.put("password", true);
-                nodes.put(o);
+                int priority = 0;
+                if (n.isFocused()) priority += 100;
+                if (editable) priority += 90;
+                if (n.isClickable()) priority += 80;
+                if (n.isScrollable()) priority += 60;
+                if (!text.isEmpty() || !desc.isEmpty()) priority += 30;
+                if (n.isEnabled()) priority += 10;
+                // 화면 아래쪽 확인/다음 버튼이 절단에서 살아남게 가산.
+                priority += Math.min(15, Math.max(0, b.top) / 200);
+                candidates.add(o);
+                priorities.add(priority);
+                hashSeed.append(text).append('|').append(desc).append('|')
+                        .append(b.left).append(',').append(b.top).append(';');
             }
             for (int i = 0; i < n.getChildCount(); i++) {
                 AccessibilityNodeInfo child = n.getChild(i);
@@ -133,8 +250,80 @@ public class HandService extends AccessibilityService {
             }
             n.recycle();
         }
+        int total = candidates.size();
+        List<Integer> order = new ArrayList<>();
+        for (int i = 0; i < total; i++) order.add(i);
+        Collections.sort(order, new Comparator<Integer>() {
+            @Override public int compare(Integer a, Integer b2) {
+                return priorities.get(b2) - priorities.get(a);
+            }
+        });
+        Set<Integer> keep = new HashSet<>(order.subList(0, Math.min(cap, total)));
+        List<JSONObject> kept = new ArrayList<>();
+        for (int i = 0; i < total; i++) {
+            if (keep.contains(i)) kept.add(candidates.get(i));
+        }
+        Collections.sort(kept, new Comparator<JSONObject>() {
+            @Override public int compare(JSONObject a, JSONObject b2) {
+                JSONArray ba = a.optJSONArray("bounds");
+                JSONArray bb = b2.optJSONArray("bounds");
+                int ta = ba == null ? 0 : ba.optInt(1), tb = bb == null ? 0 : bb.optInt(1);
+                if (ta != tb) return ta - tb;
+                int la = ba == null ? 0 : ba.optInt(0), lb = bb == null ? 0 : bb.optInt(0);
+                return la - lb;
+            }
+        });
+        JSONArray nodes = new JSONArray();
+        JSONArray touchable = new JSONArray();
+        Map<String, String> keys = new HashMap<>();
+        for (int i = 0; i < kept.size(); i++) {
+            JSONObject o = kept.get(i);
+            o.put("i", i);
+            String key = o.optString("cls") + "|" + o.optString("text") + "|"
+                    + o.optString("desc") + "|" + String.valueOf(o.optJSONArray("bounds"));
+            keys.put(key, o.toString());
+            if ("diff".equals(m)) {
+                String prev = lastSnapshotKeys.get(key);
+                if (prev != null && prev.equals(o.toString())) continue;
+            }
+            nodes.put(o);
+            if ((o.optBoolean("clickable") || o.optBoolean("editable")
+                    || o.optBoolean("scrollable")) && touchable.length() < 150) {
+                JSONObject t = new JSONObject();
+                t.put("i", i);
+                String label = o.optString("text");
+                if (label.isEmpty()) label = o.optString("desc");
+                if (label.isEmpty()) label = o.optString("hint");
+                t.put("label", label);
+                t.put("role", o.optBoolean("editable") ? "editable"
+                        : o.optBoolean("scrollable") && !o.optBoolean("clickable")
+                                ? "scrollable" : "clickable");
+                t.put("bounds", o.optJSONArray("bounds"));
+                JSONArray bb = o.optJSONArray("bounds");
+                if (bb != null) {
+                    t.put("center", new JSONArray()
+                            .put((bb.optInt(0) + bb.optInt(2)) / 2)
+                            .put((bb.optInt(1) + bb.optInt(3)) / 2));
+                }
+                t.put("enabled", o.optBoolean("enabled", true));
+                touchable.put(t);
+            }
+        }
+        if ("diff".equals(m)) {
+            JSONArray removed = new JSONArray();
+            for (String key : lastSnapshotKeys.keySet()) {
+                if (!keys.containsKey(key) && removed.length() < 80) removed.put(key);
+            }
+            out.put("removed", removed);
+            out.put("diff_base", lastSnapshotKeys.isEmpty() ? "none" : "previous");
+        }
+        lastSnapshotKeys = keys;
         out.put("nodes", nodes);
-        out.put("truncated", truncated);
+        out.put("touchable", touchable);
+        out.put("total_interesting", total);
+        out.put("truncated", total > cap);
+        out.put("screen_hash", Integer.toHexString(hashSeed.toString().hashCode()));
+        out.put("interpretation_order", "structure_first_screenshot_fallback");
         return out;
     }
 
@@ -146,6 +335,7 @@ public class HandService extends AccessibilityService {
         AccessibilityNodeInfo root = getRootInActiveWindow();
         JSONObject out = new JSONObject();
         out.put("mode", "summary");
+        out.put("generation", generation.get());
         out.put("captured_at", System.currentTimeMillis());
         if (root == null) {
             out.put("pkg", JSONObject.NULL);
@@ -234,14 +424,22 @@ public class HandService extends AccessibilityService {
         }
         Rect b = new Rect();
         found.getBoundsInScreen(b);
-        boolean clicked = clickNodeOrAncestor(found);
+        boolean offscreen = b.width() <= 0 || b.height() <= 0;
+        String method = clickNodeOrAncestor(found);
         found.recycle();
         root.recycle();
-        if (!clicked) clicked = dispatchTap(b.centerX(), b.centerY());
+        boolean clicked = method != null;
+        if (!clicked && !offscreen) {
+            clicked = dispatchTap(b.centerX(), b.centerY());
+            method = "gesture";
+        }
         JSONObject out = new JSONObject();
         out.put("tapped_text", matched);
         out.put("x", b.centerX());
         out.put("y", b.centerY());
+        out.put("method", method == null ? "none" : method);
+        out.put("offscreen", offscreen);
+        out.put("generation", generation.get());
         out.put("ok", clicked);
         if (!clicked) throw new IllegalStateException("tap_failed: " + query);
         return out;
@@ -254,6 +452,17 @@ public class HandService extends AccessibilityService {
      * 결과가 아직 안 떴으면 not_found를 던져 호출자가 짧게 폴링하게 한다.
      */
     JSONObject tapVideoResult(String query) throws Exception {
+        return tapBest(query);
+    }
+
+    /**
+     * 두 번째 큐(second-cue) 후보 점수 탭: snapshot을 Muse에게 보내 판단
+     * 왕복을 하지 않고 폰 안에서 후보를 점수 매겨 바로 누른다.
+     * 편집칸(검색창 오인)·비밀번호·헤더·위험 라벨 제외, 전체 토큰 일치·
+     * 가격/평점/리뷰 신호·클릭 가능·카드 면적·위쪽 위치를 가산한다.
+     * 제목이 가려진(- - -) 상품도 desc의 옵션/가격 신호로 잡힌다.
+     */
+    JSONObject tapBest(String query) throws Exception {
         if (query == null || query.trim().isEmpty()) {
             throw new IllegalArgumentException("query required");
         }
@@ -281,10 +490,12 @@ public class HandService extends AccessibilityService {
                 String desc = str(n.getContentDescription());
                 String label = text.isEmpty() ? desc : text;
                 boolean candidate = !n.isPassword() && !isEditable(n) && n.isEnabled()
-                        && b.width() > rootBounds.width() / 3 && b.height() > 0
+                        && b.width() > rootBounds.width() / 4 && b.height() > 0
                         && b.top >= headerCut
-                        && (text.contains(key) || desc.contains(key))
-                        && !isDangerous(label);
+                        && (text.contains(key) || desc.contains(key)
+                                || (hasPriceSignal(text + " " + desc)
+                                        && anyToken(text + " " + desc, tokens)))
+                        && !isDangerous(label) && !isDangerous(desc);
                 if (candidate) {
                     int score = 50;
                     boolean all = true;
@@ -292,6 +503,10 @@ public class HandService extends AccessibilityService {
                         if (!text.contains(t) && !desc.contains(t)) all = false;
                     }
                     if (all) score += 40;
+                    if (text.equals(query.trim()) || desc.equals(query.trim())) score += 30;
+                    if (hasPriceSignal(text + " " + desc)) score += 15;
+                    if ((text + desc).contains("★") || (text + desc).contains("리뷰")
+                            || (text + desc).contains("평점")) score += 8;
                     if (n.isClickable()) score += 20;
                     score += (int) Math.min(20, (long) b.width() * b.height() / 100_000L);
                     score -= Math.max(0, b.top - headerCut) / 60; // 위쪽 결과 우선
@@ -310,20 +525,67 @@ public class HandService extends AccessibilityService {
                 n.recycle();
             }
             if (best == null) throw new IllegalStateException("not_found: " + key);
-            boolean clicked = clickNodeOrAncestor(best);
+            String method = clickNodeOrAncestor(best);
             best.recycle();
-            if (!clicked) clicked = dispatchTap(bestBounds.centerX(), bestBounds.centerY());
+            boolean clicked = method != null;
+            if (!clicked) {
+                clicked = dispatchTap(bestBounds.centerX(), bestBounds.centerY());
+                method = "gesture";
+            }
             if (!clicked) throw new IllegalStateException("tap_failed: " + query);
             JSONObject out = new JSONObject();
             out.put("tapped_text", bestLabel);
             out.put("x", bestBounds.centerX());
             out.put("y", bestBounds.centerY());
             out.put("score", bestScore);
+            out.put("method", method);
+            out.put("generation", generation.get());
             out.put("ok", true);
             return out;
         } finally {
             root.recycle();
         }
+    }
+
+    private static boolean hasPriceSignal(String s) {
+        return s != null && s.matches(".*\\d{1,3}(,\\d{3})+\\s*원.*");
+    }
+
+    private static boolean anyToken(String s, String[] tokens) {
+        for (String t : tokens) if (!t.isEmpty() && s.contains(t)) return true;
+        return false;
+    }
+
+    /**
+     * 스크롤 탐색을 폰 안에서 끝낸다: 후보 점수 탭 시도 → 없으면 스크롤 →
+     * 이벤트로 화면 변화 확인 → 재시도. Muse 왕복 없이 최대 maxScrolls회.
+     * 화면이 더 안 바뀌면(끝 도달) 즉시 멈춘다. 실패해도 재탭하지 않는다.
+     */
+    JSONObject scrollFindTap(String query, int maxScrolls, String direction)
+            throws Exception {
+        int cap = Math.max(0, Math.min(maxScrolls, 20));
+        String dir = direction == null || direction.trim().isEmpty()
+                ? "down" : direction.trim();
+        long started = System.currentTimeMillis();
+        for (int attempt = 0; attempt <= cap; attempt++) {
+            try {
+                JSONObject tapped = tapBest(query);
+                tapped.put("scrolls", attempt);
+                tapped.put("elapsed_ms", System.currentTimeMillis() - started);
+                return tapped;
+            } catch (IllegalStateException e) {
+                if (e.getMessage() == null || !e.getMessage().startsWith("not_found")) {
+                    throw e;
+                }
+                if (attempt == cap) break;
+            }
+            long before = generation.get();
+            scroll(dir, "");
+            // 고정 대기 금지: 스크롤 이벤트가 오면 바로, 안 오면 짧게 끊는다.
+            awaitQuiet(before, 700, 60);
+        }
+        throw new IllegalStateException("scroll_find_not_found: " + query
+                + " (scrolls=" + cap + ")");
     }
 
     JSONObject tapXy(int x, int y) throws Exception {
@@ -352,16 +614,44 @@ public class HandService extends AccessibilityService {
      * 비밀번호 칸과 위험 라벨(비밀번호/인증번호 등) 칸은 절대 쓰지 않는다.
      */
     JSONObject typeText(String value, String target, boolean clear) throws Exception {
+        return typeText(value, target, clear, false);
+    }
+
+    /**
+     * 검색 한큐: 잔제는 SET_TEXT 교체로 지우고(재클릭 없음) 바로 입력한 뒤
+     * submit이면 IME 엔터 → 검색 버튼 순으로 제출까지 한 호출에서 끝낸다.
+     * 같은 입력칸 연속 입력은 캐시한 노드를 재사용해 탐색을 건너뛴다.
+     */
+    JSONObject searchText(String value, String target) throws Exception {
+        return typeText(value, target, true, true);
+    }
+
+    synchronized JSONObject typeText(String value, String target, boolean clear,
+                                     boolean submit) throws Exception {
         if (value == null) value = "";
         if (value.length() > 2000) throw new IllegalArgumentException("value_too_long");
         if (value.isEmpty() && !clear) throw new IllegalArgumentException("value_required");
         if (target != null && isDangerous(target)) {
             throw new SecurityException("danger_guard: " + target);
         }
-        AccessibilityNodeInfo root = getRootInActiveWindow();
-        if (root == null) throw new IllegalStateException("no_active_window");
-        AccessibilityNodeInfo field = findEditable(root, target == null ? "" : target.trim());
-        root.recycle();
+        String targetKey = target == null ? "" : target.trim();
+        AccessibilityNodeInfo field = null;
+        String curPkg = currentPackage();
+        if (cachedEditable != null && targetKey.equals(cachedEditableTarget)
+                && curPkg != null && curPkg.equals(cachedEditablePackage)) {
+            try {
+                if (cachedEditable.refresh() && isEditable(cachedEditable)
+                        && !cachedEditable.isPassword()) {
+                    field = AccessibilityNodeInfo.obtain(cachedEditable);
+                }
+            } catch (Exception ignored) {}
+        }
+        if (field == null) {
+            AccessibilityNodeInfo root = getRootInActiveWindow();
+            if (root == null) throw new IllegalStateException("no_active_window");
+            field = findEditable(root, targetKey);
+            root.recycle();
+        }
         if (field == null) throw new IllegalStateException("editable_not_found"
                 + (target == null || target.isEmpty() ? "" : ": " + target));
         try {
@@ -390,6 +680,12 @@ public class HandService extends AccessibilityService {
                     || (!value.isEmpty() && after.contains(value));
             if (!verified) throw new IllegalStateException("type_verify_failed");
 
+            if (cachedEditable != null) cachedEditable.recycle();
+            cachedEditable = AccessibilityNodeInfo.obtain(field);
+            cachedEditableTarget = targetKey;
+            cachedEditablePackage = curPkg == null ? "" : curPkg;
+            String submitMethod = null;
+            if (submit) submitMethod = submitSearch(field);
             Rect b = new Rect();
             field.getBoundsInScreen(b);
             JSONObject out = new JSONObject();
@@ -397,12 +693,32 @@ public class HandService extends AccessibilityService {
             out.put("typed_chars", value.length());
             out.put("mode", clear ? "replace" : "append");
             out.put("verified", true);
+            if (submit) out.put("submit_method", submitMethod == null ? "none" : submitMethod);
+            out.put("generation", generation.get());
             out.put("field_cls", shortClass(str(field.getClassName())));
             out.put("bounds", new JSONArray().put(b.left).put(b.top).put(b.right).put(b.bottom));
             return out;
         } finally {
             field.recycle();
         }
+    }
+
+    /** IME 엔터 우선, 안 되면 검색 버튼 탭. 둘 다 안 되면 null(입력은 완료). */
+    private String submitSearch(AccessibilityNodeInfo field) {
+        try {
+            if (android.os.Build.VERSION.SDK_INT >= 30
+                    && field.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.getId())) {
+                return "ime_enter";
+            }
+        } catch (Exception ignored) {}
+        String[] labels = {"검색", "Search", "찾기", "이동", "Go"};
+        for (String label : labels) {
+            try {
+                tapText(label, true);
+                return "tap:" + label;
+            } catch (Exception ignored) {}
+        }
+        return null;
     }
 
     private static boolean isEditable(AccessibilityNodeInfo n) {
@@ -463,7 +779,7 @@ public class HandService extends AccessibilityService {
         Path path = new Path();
         path.moveTo(x, y);
         GestureDescription gesture = new GestureDescription.Builder()
-                .addStroke(new GestureDescription.StrokeDescription(path, 0, 60))
+                .addStroke(new GestureDescription.StrokeDescription(path, 0, 40))
                 .build();
         final CountDownLatch latch = new CountDownLatch(1);
         final boolean[] ok = {false};
@@ -476,26 +792,42 @@ public class HandService extends AccessibilityService {
         return ok[0];
     }
 
-    private boolean clickNodeOrAncestor(AccessibilityNodeInfo node) {
+    /**
+     * 스크롤 없는 Invoke: 화면 밖 노드도 ACTION_CLICK를 먼저 시도하고,
+     * 안 되면 ACTION_SHOW_ON_SCREEN 후 다시 클릭한다. 제스처는 최후 폴백.
+     * 반환값은 성공 방법(invoke/show_on_screen), 실패면 null.
+     */
+    private String clickNodeOrAncestor(AccessibilityNodeInfo node) {
         AccessibilityNodeInfo cur = AccessibilityNodeInfo.obtain(node);
         for (int depth = 0; depth < 6 && cur != null; depth++) {
             if (cur.isClickable() && cur.isEnabled()) {
-                boolean ok = cur.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+                if (cur.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                    cur.recycle();
+                    return "invoke";
+                }
+                try {
+                    if (cur.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SHOW_ON_SCREEN.getId())
+                            && cur.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                        cur.recycle();
+                        return "show_on_screen";
+                    }
+                } catch (Exception ignored) {}
                 cur.recycle();
-                return ok;
+                return null;
             }
             AccessibilityNodeInfo parent = cur.getParent();
             cur.recycle();
             cur = parent;
         }
         if (cur != null) cur.recycle();
-        return false;
+        return null;
     }
 
     private AccessibilityNodeInfo findByText(AccessibilityNodeInfo root, String query, boolean exact) {
         ArrayDeque<AccessibilityNodeInfo> queue = new ArrayDeque<>();
         queue.add(AccessibilityNodeInfo.obtain(root));
-        AccessibilityNodeInfo partial = null;
+        AccessibilityNodeInfo best = null;
+        int bestScore = Integer.MIN_VALUE;
         while (!queue.isEmpty()) {
             AccessibilityNodeInfo n = queue.poll();
             String text = n.isPassword() ? "" : str(n.getText());
@@ -503,17 +835,22 @@ public class HandService extends AccessibilityService {
             boolean hit = exact
                     ? (text.equals(query) || desc.equals(query))
                     : (text.contains(query) || desc.contains(query));
-            if (hit && n.isEnabled()) {
+            if (hit && n.isEnabled() && !n.isPassword()) {
                 Rect b = new Rect();
                 n.getBoundsInScreen(b);
-                if (b.width() > 0 && b.height() > 0) {
-                    // 정확히 일치하는 쪽을 부분 일치보다 우선한다.
-                    if (text.equals(query) || desc.equals(query)) {
-                        drain(queue);
-                        if (partial != null) partial.recycle();
-                        return n;
-                    }
-                    if (partial == null) partial = AccessibilityNodeInfo.obtain(n);
+                boolean visible = b.width() > 0 && b.height() > 0;
+                int score = 0;
+                if (text.equals(query) || desc.equals(query)) score += 100;
+                if (n.isClickable()) score += 40;
+                if (visible) score += 30;
+                if (isEditable(n)) score -= 50; // 검색창을 결과로 오인 금지
+                // 같은 점수면 작은(버튼다운) 쪽 우선.
+                score -= (int) Math.min(20, (long) Math.max(0, b.width())
+                        * Math.max(0, b.height()) / 200_000L);
+                if (score > bestScore) {
+                    if (best != null) best.recycle();
+                    best = AccessibilityNodeInfo.obtain(n);
+                    bestScore = score;
                 }
             }
             for (int i = 0; i < n.getChildCount(); i++) {
@@ -522,7 +859,7 @@ public class HandService extends AccessibilityService {
             }
             n.recycle();
         }
-        return partial;
+        return best;
     }
 
     private String dangerTextAt(AccessibilityNodeInfo root, int x, int y) {
@@ -637,7 +974,7 @@ public class HandService extends AccessibilityService {
         path.moveTo(x1, y1);
         path.lineTo(x2, y2);
         GestureDescription gesture = new GestureDescription.Builder()
-                .addStroke(new GestureDescription.StrokeDescription(path, 0, 350))
+                .addStroke(new GestureDescription.StrokeDescription(path, 0, 250))
                 .build();
         final CountDownLatch latch = new CountDownLatch(1);
         final boolean[] ok = {false};
@@ -695,13 +1032,38 @@ public class HandService extends AccessibilityService {
     }
 
     boolean hasText(String query) {
+        return hasText(query, false);
+    }
+
+    boolean hasText(String query, boolean exact) {
         AccessibilityNodeInfo root = getRootInActiveWindow();
         if (root == null) return false;
-        AccessibilityNodeInfo found = findByText(root, query, false);
+        AccessibilityNodeInfo found = findByText(root, query, exact);
         boolean ok = found != null;
         if (found != null) found.recycle();
         root.recycle();
         return ok;
+    }
+
+    /** 이벤트 기반 wait_text: 화면이 바뀔 때마다 즉시 재검사한다. */
+    boolean waitText(String query, boolean exact, long timeoutMs) {
+        long deadline = System.currentTimeMillis() + Math.max(0, timeoutMs);
+        while (true) {
+            if (hasText(query, exact)) return true;
+            long left = deadline - System.currentTimeMillis();
+            if (left <= 0) return false;
+            awaitGeneration(generation.get(), Math.min(left, 250));
+        }
+    }
+
+    boolean waitPackage(String pkg, long timeoutMs) {
+        long deadline = System.currentTimeMillis() + Math.max(0, timeoutMs);
+        while (true) {
+            if (pkg != null && pkg.equals(currentPackage())) return true;
+            long left = deadline - System.currentTimeMillis();
+            if (left <= 0) return false;
+            awaitGeneration(generation.get(), Math.min(left, 250));
+        }
     }
 
     private static String str(CharSequence cs) {
