@@ -2,7 +2,7 @@
 
 기능 카탈로그: `GET /health`의 `capabilities`에 화면/시스템/루틴/page2 부스터 액션·payload·제한·속도 규칙·가드·미지원이 전부 들어 있다. 관제 Muse는 작업 전 이걸 읽는다.
 
-현재 릴레이 버전 — 릴레이 **0.10.6** · 관제 공간 안내 **0.10.10** · 프로토콜 **1.0** (`versions.json` 원본, `tools/sync_versions.py` 전파. health로 공간 업데이트 버튼에 제공)
+현재 릴레이 버전 — 릴레이 **0.10.7** · 관제 공간 안내 **0.10.11** · 프로토콜 **1.0** (`versions.json` 원본, `tools/sync_versions.py` 전파. health로 공간 업데이트 버튼에 제공)
 
 Muse ↔ 폰(APK) 사이 작업 큐. 폰이 밖으로 폴링하는 아웃바운드 방식이라
 폰에 인바운드 포트를 열지 않는다. Python 표준 라이브러리만 쓴다.
@@ -190,8 +190,18 @@ VM 교체로 프로세스가 사라졌다 다시 떠도 `relay_data.json`(홈 �
 옛 파일 그대로 두고 `health.autoupdate.last_result`에 이유를 남긴다.
 배포본은 저장소 `docs/relay.py`이며 `tools/sync_versions.py`가
 `relay/relay.py`에서 복사하고 해시를 MANIFEST에 기록한다(직접 수정 금지).
-자동 업데이트가 없는 옛 릴레이(0.10.3 이하)는 최초 1회만 수동 교체가
-필요하고, 그 뒤로는 자동이다.
+자동 업데이트가 없는 옛 릴레이(0.10.3 이하)는 한 줄로 끌어올린다:
+
+```bash
+curl -fsSL https://forsys02.github.io/jarvis-phone/bootstrap_relay.py -o /tmp/bootstrap_relay.py
+python3 /tmp/bootstrap_relay.py --relay-url <현재 공개 릴레이 주소>
+```
+
+부트스트랩은 돌고 있는 relay.py를 찾아 해시·`--check` 검증 후 백업·교체·
+같은 명령/환경으로 재시작하고, health `relay_version`이 MANIFEST와
+일치할 때만 성공한다(실패 시 롤백, `relay_data.json`은 안 건드림).
+설치·업데이트 완료 조건은 이 일치 실측 + 공개 주소가 퀵터널 임시 주소가
+아닌 고정 주소이고 `fixed_relay.py ensure`가 부팅+1분마다 도는 것이다.
 
 폰 앱 버전은 냥손이 폴링·결과·체크포인트·페어링마다 실제 설치
 versionName을 `X-Nyangson-Version` 헤더로 보고한다. 릴레이는 이를
