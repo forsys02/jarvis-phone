@@ -72,7 +72,7 @@ from urllib.error import URLError
 from urllib.parse import urlparse, parse_qs, quote, urljoin
 from urllib.request import ProxyHandler, Request, build_opener, urlopen
 
-VERSION = "0.10.5"
+VERSION = "0.10.6"
 BLUEPRINT_VERSION = "0.10.10"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
 SPACE_VERSION = BLUEPRINT_VERSION  # 같은 값의 별칭
 PROTOCOL_VERSION = "1.0"  # APK-릴레이 규약. 메이저가 다르면 호환 불가
@@ -971,14 +971,23 @@ def _fetch_bytes(url, max_bytes, timeout=15):
             data = resp.read(max_bytes + 1)
     except URLError:
         # 낡은 프록시 환경변수로 실패했을 수 있다: 시스템 설정을 새로
-        # 읽어 한 번만 다시 시도한다.
-        proxies = _proxies_from_etc_environment()
-        if not proxies:
-            raise
-        opener = build_opener(ProxyHandler(proxies))
-        req = Request(url, headers={"User-Agent": "nyangson-relay-autoupdate"})
-        with opener.open(req, timeout=timeout) as resp:
-            data = resp.read(max_bytes + 1)
+        # 읽어 다시 시도하고, 그래도 안 되면 프록시 없이 직접 시도한다.
+        # 어느 경로든 HTTPS+해시 검증을 거치므로 안전 규칙은 그대로다.
+        last_exc = None
+        for proxies in (_proxies_from_etc_environment(), {}):
+            if proxies is None:
+                continue
+            try:
+                opener = build_opener(ProxyHandler(proxies))
+                req = Request(url, headers={
+                    "User-Agent": "nyangson-relay-autoupdate"})
+                with opener.open(req, timeout=timeout) as resp:
+                    data = resp.read(max_bytes + 1)
+                break
+            except URLError as exc:
+                last_exc = exc
+        else:
+            raise last_exc
     if len(data) > max_bytes:
         raise ValueError("too_large")
     return data
@@ -1036,7 +1045,9 @@ class SelfUpdater:
             manifest = json.loads(self.fetch(self.manifest_url, 64 * 1024)
                                   .decode("utf-8"))
         except Exception as exc:  # 네트워크/JSON 실패는 조용히 다음 주기
-            return self._record("check_failed:" + type(exc).__name__)
+            reason = str(getattr(exc, "reason", exc))[:80]
+            return self._record("check_failed:%s:%s"
+                                % (type(exc).__name__, reason))
         new_version = str(manifest.get("relay_version") or "")
         new_t, cur_t = _version_tuple(new_version), _version_tuple(VERSION)
         if not new_t or not cur_t:

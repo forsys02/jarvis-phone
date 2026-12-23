@@ -7,9 +7,9 @@
   "version": "0.10.6",
   "apk_version": "0.10.6",
   "apk_version_code": 19,
-  "relay_version": "0.10.5",
+  "relay_version": "0.10.6",
   "space_version": "0.10.10",
   "protocol_version": "1.0",
   "relay_url": "relay.py",
-  "relay_sha256": "21cd6fe379da5edf1876e4e0195b4829f7f4ef5dd5567e0301e2285fce418d73"
+  "relay_sha256": "a15a01dbf455cf940a4f3b4f458222364daae10c3b373d908a547dacfcaa6b40"
 }

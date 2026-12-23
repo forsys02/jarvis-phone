@@ -72,7 +72,7 @@ class RelayTest(unittest.TestCase):
         status, body = call(self.base, "GET", "/health")
         self.assertEqual(status, 200)
         self.assertTrue(body["ok"])
-        self.assertEqual(body["version"], "0.10.5")
+        self.assertEqual(body["version"], "0.10.6")
         self.assertEqual(body["blueprint_version"], "0.10.10")
         self.assertEqual(body["space_prompt_version"], "0.10.10")
         self.assertTrue(body["update_manifest_url"].endswith("/MANIFEST.json"))
