@@ -15,6 +15,14 @@ Env:
   RELAY_PUBLIC_URL      public HTTPS relay URL; used to build one-tap pairing_link
   RELAY_RESULT_TTL      seconds a completed result is kept before purge
                         (default 3600; also purged once Muse reads it)
+  RELAY_AUTOUPDATE      1 (default) = relay updates itself from the
+                        MANIFEST (newer relay_version only, same protocol
+                        major, SHA-256 verified, idle only, backup +
+                        self-check + restart). 0 disables.
+  RELAY_AUTOUPDATE_INTERVAL  seconds between checks (default 21600)
+  RELAY_AUTOUPDATE_INITIAL_DELAY  seconds after boot before first
+                        check (default 20)
+  RELAY_UPDATE_MANIFEST_URL  MANIFEST to follow (default: official Pages)
   RELAY_RENDEZVOUS_URL  fixed HTTPS URL of the signed rendezvous pointer
                         file (e.g. a GitHub Pages JSON). Included in the
                         pairing link so the phone can find the relay again
@@ -23,6 +31,9 @@ Env:
 
 API (JSON, Authorization: Bearer <token>):
   GET  /health                     -> {ok, version, capabilities, ...counts}
+  GET  /status                     -> device last-seen/online + autoupdate
+                                      state (admin only: loopback or
+                                      RELAY_ADMIN_TOKEN, never public)
   POST /pair/new {relay_url?, rendezvous_url?}
                                    -> {pair_id, code, muse_token, expires_at,
                                        pairing_link, pairing_text}  (one-tap pairing)
@@ -51,14 +62,18 @@ import json
 import os
 import re
 import secrets
+import subprocess
+import sys
 import threading
 import time
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import urlparse, parse_qs, quote
+from urllib.error import URLError
+from urllib.parse import urlparse, parse_qs, quote, urljoin
+from urllib.request import Request, urlopen
 
-VERSION = "0.10.3"
-BLUEPRINT_VERSION = "0.10.9"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
+VERSION = "0.10.4"
+BLUEPRINT_VERSION = "0.10.10"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
 SPACE_VERSION = BLUEPRINT_VERSION  # 같은 값의 별칭
 PROTOCOL_VERSION = "1.0"  # APK-릴레이 규약. 메이저가 다르면 호환 불가
 UPDATE_MANIFEST_URL = os.environ.get(
@@ -144,7 +159,9 @@ CAPABILITIES = {
     "connection": {
         "pairing": "pairing_link 한 번 탭/복사로 자동 연결, URL·코드 따로 입력 없음",
         "rendezvous": "VM 리셋·터널 주소 변경 시 서명 포인터 검증 후 재페어링 없이 주소만 교체",
-        "update_check": "구성요소별 대조: 앱 표시 버전 vs MANIFEST apk_version, health relay_version vs MANIFEST relay_version, 공간 안내 버전 vs MANIFEST space_version(다를 때만 공간 갱신), protocol_version 메이저 다르면 호환 불가 경고. 숫자 동일 여부는 보지 않는다",
+        "update_check": "구성요소별 대조: 앱 표시 버전 vs MANIFEST apk_version, health relay_version vs MANIFEST relay_version, 공간 안내 버전 vs MANIFEST space_version. 숫자 동일 여부는 보지 않는다. 관제는 열 때와 보이는 동안 30초마다 health+MANIFEST를 다시 읽어 저장 기록이 아니라 지금 값을 보여주고, 조회 실패 시 기록 시각을 붙여 흐리게 표시한다",
+        "autoupdate": "릴레이가 스스로 업데이트한다(Muse 신경 불필요): 부팅 20초 뒤와 6시간마다 MANIFEST 확인, relay_version이 더 새것이고 프로토콜 메이저가 같을 때만, relay_sha256 검증+구문/--check 통과+작업 큐·체크포인트가 비었을 때만 백업 후 원자 교체하고 재시작한다. 실패하면 옛 파일 그대로. RELAY_AUTOUPDATE=0으로 끌 수 있다. 자동 업데이트가 없는 옛 릴레이(0.10.3 이하)는 최초 1회만 수동 교체가 필요하다",
+        "status": "GET /status(관리자 전용: 루프백 또는 RELAY_ADMIN_TOKEN) = 폰별 마지막 접속·온라인(90초 이내 폴링)·APK 보고 버전·자동 업데이트 상태. 공개 health에는 온라인 폰 수와 자동 업데이트 상태만 집계로 나간다. 관제 상태 카드는 이 값을 실시간으로 읽고 옛 저장 기록을 현재값처럼 보여주지 않는다",
         "onboarding": "접근성 마법사(제한된 설정 허용)→배터리 예외→페어링, 앱 화면 실제 버전 표시",
     },
     "page2_booster": {
@@ -227,6 +244,10 @@ class Relay:
         self.claim_max_failures = claim_max_failures
         self.claim_window = claim_window
         self._claim_failures = {}  # client_ip -> [failure timestamps]
+        self._seen_saved_at = {}   # pair_id -> last persisted last_seen_at
+        self.autoupdate_state = {"enabled": False, "last_check_at": None,
+                                 "last_result": "not_started",
+                                 "pending_version": None}
 
     def admin_ok(self, token, client_ip):
         """Pairing-code issuance is admin-only: Bearer RELAY_ADMIN_TOKEN if
@@ -306,7 +327,7 @@ class Relay:
     def _claim_failed(self, client_ip):
         self._claim_failures.setdefault(client_ip, []).append(_now())
 
-    def pair_claim(self, code, device, client_ip="unknown"):
+    def pair_claim(self, code, device, client_ip="unknown", apk_version=None):
         if not code or not device:
             return None, (400, "code_and_device_required")
         if self._claim_rate_limited(client_ip):
@@ -327,6 +348,9 @@ class Relay:
                 pair["device_token_hash"] = _hash(device_token)
                 pair["device"] = str(device)[:128]
                 pair["claimed_at"] = _now()
+                pair["last_seen_at"] = _now()
+                if apk_version:
+                    pair["apk_version"] = str(apk_version)[:32]
                 self.store.save_locked()
                 self._claim_failures.pop(client_ip, None)
                 return {"pair_id": pair["pair_id"],
@@ -806,6 +830,67 @@ class Relay:
                             "decision": None, "branch_steps": None}, None
                 self.store.cond.wait(left)
 
+    # ---- live device status (관제 상태 카드 실시간화) -------------------
+    ONLINE_WINDOW = 90  # 폰 롱폴링 10초+재시도 백오프 최대 30초를 덮는다
+
+    def touch_device(self, pair, apk_version=None):
+        """폰이 닿을 때마다 마지막 접속을 기록한다. 디스크 저장은 15초에
+        한 번으로 묶어 폴링마다 파일을 쓰지 않는다."""
+        now = _now()
+        with self.store.lock:
+            pair["last_seen_at"] = now
+            changed = False
+            if apk_version and str(apk_version)[:32] != pair.get("apk_version"):
+                pair["apk_version"] = str(apk_version)[:32]
+                changed = True
+            if changed or now - self._seen_saved_at.get(pair["pair_id"], 0) >= 15:
+                self._seen_saved_at[pair["pair_id"]] = now
+                self.store.save_locked()
+
+    def _devices_locked(self):
+        now = _now()
+        devices = []
+        for pair in self.store.data["pairs"].values():
+            if not pair.get("device_token_hash"):
+                continue
+            seen = pair.get("last_seen_at")
+            devices.append({
+                "device": pair.get("device"),
+                "claimed_at": pair.get("claimed_at"),
+                "last_seen_at": seen,
+                "online": bool(seen and now - seen <= self.ONLINE_WINDOW),
+                "apk_version": pair.get("apk_version"),
+            })
+        devices.sort(key=lambda d: d["last_seen_at"] or 0, reverse=True)
+        return devices
+
+    def status(self):
+        """관리자 전용 상세 상태. 공개 health에는 집계만 나간다."""
+        with self.store.lock:
+            devices = self._devices_locked()
+            tasks = self.store.data["tasks"].values()
+            return {"ok": True, "relay_version": VERSION,
+                    "space_version": BLUEPRINT_VERSION,
+                    "protocol_version": PROTOCOL_VERSION,
+                    "checked_at": _now(),
+                    "pairs": len(self.store.data["pairs"]),
+                    "devices": devices,
+                    "online": sum(1 for d in devices if d["online"]),
+                    "queued": sum(1 for t in tasks if t["status"] == "queued"),
+                    "autoupdate": dict(self.autoupdate_state)}
+
+    def is_idle(self):
+        """자동 업데이트를 적용해도 되는 때: 실행 중/대기 작업과 판단 대기
+        체크포인트가 없을 때만."""
+        with self.store.lock:
+            now = _now()
+            for task in self.store.data["tasks"].values():
+                if task["status"] in ("queued", "delivered") \
+                        and now <= task.get("expires_at", 0):
+                    return False
+            return not any(cp.get("status") == "pending"
+                           for cp in self.store.data.get("checkpoints", {}).values())
+
     def health(self):
         with self.store.lock:
             if self._purge_old_results_locked():
@@ -823,6 +908,9 @@ class Relay:
                     "update_manifest_url": UPDATE_MANIFEST_URL,
                     "capabilities": CAPABILITIES,
                     "pairs": len(self.store.data["pairs"]),
+                    "online": sum(1 for d in self._devices_locked() if d["online"]),
+                    "checked_at": _now(),
+                    "autoupdate": dict(self.autoupdate_state),
                     "queued": sum(1 for t in tasks if t["status"] == "queued"),
                     "safeguards": {
                         "pair_new_admin_only": True,
@@ -833,6 +921,8 @@ class Relay:
                         "routines": True, "checkpoints": True,
                         "rendezvous_pointer": True,
                         "page2_booster": True,
+                        "self_autoupdate": True,
+                        "live_device_status": True,
                         "speed": {"event_wait": True,
                                   "act_and_observe": True,
                                   "snapshot_modes": ["full", "compact",
@@ -841,6 +931,156 @@ class Relay:
                                   "second_cue_tap_best": True,
                                   "search_one_shot": True,
                                   "condition_long_poll": True}}}
+
+
+
+def _version_tuple(v):
+    try:
+        return tuple(int(x) for x in str(v).strip().split("."))
+    except ValueError:
+        return None
+
+
+def _fetch_bytes(url, max_bytes, timeout=15):
+    req = Request(url, headers={"User-Agent": "nyangson-relay-autoupdate"})
+    with urlopen(req, timeout=timeout) as resp:
+        data = resp.read(max_bytes + 1)
+    if len(data) > max_bytes:
+        raise ValueError("too_large")
+    return data
+
+
+class SelfUpdater:
+    """릴레이 자체 업데이트 — Muse가 신경 쓰지 않아도 최신으로 붙는다.
+
+    안전 규칙(하나라도 어긋나면 옛 파일 그대로 두고 다음 주기에 재시도):
+    - MANIFEST relay_version이 지금보다 새것일 때만 (다운그레이드·같은
+      버전 해시 교체 없음)
+    - protocol_version 메이저가 같을 때만 (호환 불가면 자동 적용 금지)
+    - relay_url은 MANIFEST와 같은 호스트의 HTTPS(루프백 http만 예외)
+    - 내려받은 파일 SHA-256이 MANIFEST relay_sha256과 일치
+    - 파일 안 VERSION이 MANIFEST relay_version과 일치, 구문 검사와
+      `relay.py --check` 실행 검사를 통과
+    - 작업 큐·체크포인트가 비었을 때만 적용 (바쁘면 60초 뒤 재시도)
+    - 백업(.bak-<옛버전>)을 남기고 원자 교체 후 프로세스 재시작.
+      재시작이 실패하면 백업으로 되돌린다.
+    """
+
+    def __init__(self, relay, manifest_url=None, interval=21600,
+                 initial_delay=20, target_path=None, fetch=None,
+                 restart=None):
+        self.relay = relay
+        self.manifest_url = manifest_url or UPDATE_MANIFEST_URL
+        self.interval = max(60, int(interval))
+        self.initial_delay = max(0, int(initial_delay))
+        self.target_path = os.path.abspath(target_path or __file__)
+        self.fetch = fetch or _fetch_bytes
+        self.restart = restart or self._exec_restart
+        self._stop = threading.Event()
+
+    def _exec_restart(self):
+        os.execv(sys.executable,
+                 [sys.executable, self.target_path] + sys.argv[1:])
+
+    def _record(self, result, pending=None):
+        self.relay.autoupdate_state.update({
+            "enabled": True, "last_check_at": _now(),
+            "last_result": result, "pending_version": pending})
+        return result
+
+    @staticmethod
+    def _url_allowed(url, manifest_url):
+        u, m = urlparse(url), urlparse(manifest_url)
+        if u.hostname != m.hostname:
+            return False
+        if u.scheme == "https":
+            return True
+        return u.scheme == "http" and u.hostname in ("127.0.0.1", "localhost", "::1")
+
+    def check_once(self):
+        try:
+            manifest = json.loads(self.fetch(self.manifest_url, 64 * 1024)
+                                  .decode("utf-8"))
+        except Exception as exc:  # 네트워크/JSON 실패는 조용히 다음 주기
+            return self._record("check_failed:" + type(exc).__name__)
+        new_version = str(manifest.get("relay_version") or "")
+        new_t, cur_t = _version_tuple(new_version), _version_tuple(VERSION)
+        if not new_t or not cur_t:
+            return self._record("bad_manifest_version")
+        if new_t <= cur_t:
+            return self._record("up_to_date")
+        proto = str(manifest.get("protocol_version") or "")
+        if not proto or proto.split(".")[0] != PROTOCOL_VERSION.split(".")[0]:
+            return self._record("protocol_major_mismatch", new_version)
+        relay_url = urljoin(self.manifest_url,
+                            str(manifest.get("relay_url") or ""))
+        want_hash = str(manifest.get("relay_sha256") or "").lower()
+        if not re.fullmatch(r"[0-9a-f]{64}", want_hash) \
+                or not self._url_allowed(relay_url, self.manifest_url):
+            return self._record("bad_manifest_relay_url_or_hash", new_version)
+        if not self.relay.is_idle():
+            return self._record("deferred_busy", new_version)
+        try:
+            data = self.fetch(relay_url, 2 * 1024 * 1024)
+        except Exception as exc:
+            return self._record("download_failed:" + type(exc).__name__,
+                                new_version)
+        if hashlib.sha256(data).hexdigest() != want_hash:
+            return self._record("hash_mismatch", new_version)
+        try:
+            source = data.decode("utf-8")
+            compile(source, self.target_path, "exec")
+        except (UnicodeDecodeError, SyntaxError):
+            return self._record("bad_source", new_version)
+        m = re.search(r'^VERSION = "([^"]+)"', source, re.M)
+        if not m or m.group(1) != new_version:
+            return self._record("version_mismatch", new_version)
+        tmp = self.target_path + ".update-tmp"
+        backup = "%s.bak-%s" % (self.target_path, VERSION)
+        try:
+            with open(tmp, "wb") as f:
+                f.write(data)
+            out = subprocess.run([sys.executable, tmp, "--check"],
+                                 capture_output=True, text=True, timeout=15)
+            checked = json.loads(out.stdout or "{}")
+            if out.returncode != 0 or checked.get("relay_version") != new_version:
+                return self._record("self_check_failed", new_version)
+            with open(self.target_path, "rb") as f:
+                old = f.read()
+            with open(backup, "wb") as f:
+                f.write(old)
+            os.replace(tmp, self.target_path)
+        except Exception as exc:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            return self._record("apply_failed:" + type(exc).__name__,
+                                new_version)
+        self._record("updated_to_" + new_version)
+        try:
+            self.restart()  # 성공하면 돌아오지 않는다
+        except Exception:
+            try:  # 재시작 실패: 백업으로 되돌리고 옛 버전으로 계속
+                os.replace(backup, self.target_path)
+            except OSError:
+                pass
+            return self._record("restart_failed_rolled_back", new_version)
+        return "updated_to_" + new_version
+
+    def run_forever(self):
+        if self._stop.wait(self.initial_delay):
+            return
+        while not self._stop.is_set():
+            result = self.check_once()
+            wait = 60 if result == "deferred_busy" else self.interval
+            if self._stop.wait(wait):
+                return
+
+    def start(self):
+        self.relay.autoupdate_state["enabled"] = True
+        threading.Thread(target=self.run_forever, daemon=True,
+                         name="relay-autoupdate").start()
 
 
 def make_handler(relay: Relay):
@@ -880,10 +1120,15 @@ def make_handler(relay: Relay):
             path = parsed.path.rstrip("/") or "/"
             if path == "/health":
                 return self._send(200, relay.health())
+            if path == "/status":
+                if not relay.admin_ok(self._token(), self.client_address[0]):
+                    return self._send(403, {"error": "admin_only"})
+                return self._send(200, relay.status())
             if path == "/tasks/next":
                 pair = relay.pair_for_device(self._token())
                 if not pair:
                     return self._send(401, {"error": "bad_device_token"})
+                relay.touch_device(pair, self.headers.get("X-Nyangson-Version"))
                 qs = parse_qs(parsed.query)
                 try:
                     timeout = float(qs.get("timeout", ["5"])[0])
@@ -906,6 +1151,7 @@ def make_handler(relay: Relay):
                 pair = relay.pair_for_device(self._token())
                 if not pair:
                     return self._send(401, {"error": "bad_device_token"})
+                relay.touch_device(pair, self.headers.get("X-Nyangson-Version"))
                 cp, err = relay.checkpoint_get_device(
                     pair, path[len("/checkpoints/"):], timeout)
                 return self._send(err[0], {"error": err[1]}) if err else self._send(200, cp)
@@ -935,13 +1181,16 @@ def make_handler(relay: Relay):
                     body.get("relay_url"), body.get("pair_id"))
                 return self._send(err[0], {"error": err[1]}) if err else self._send(200, pointer)
             if path == "/pair/claim":
-                result, err = relay.pair_claim(body.get("code"), body.get("device"),
-                                               self.client_address[0])
+                result, err = relay.pair_claim(
+                    body.get("code"), body.get("device"),
+                    self.client_address[0],
+                    self.headers.get("X-Nyangson-Version"))
                 return self._send(err[0], {"error": err[1]}) if err else self._send(200, result)
             if path == "/checkpoints":
                 pair = relay.pair_for_device(self._token())
                 if not pair:
                     return self._send(401, {"error": "bad_device_token"})
+                relay.touch_device(pair, self.headers.get("X-Nyangson-Version"))
                 return self._send(201, relay.checkpoint_create(pair, body))
             if path.startswith("/checkpoints/") and path.endswith("/decision"):
                 pair = relay.pair_for_muse(self._token())
@@ -960,6 +1209,7 @@ def make_handler(relay: Relay):
                 pair = relay.pair_for_device(self._token())
                 if not pair:
                     return self._send(401, {"error": "bad_device_token"})
+                relay.touch_device(pair, self.headers.get("X-Nyangson-Version"))
                 task_id = path[len("/tasks/"):-len("/result")]
                 task, err = relay.task_result(pair, task_id, body)
                 return self._send(err[0], {"error": err[1]}) if err else self._send(200, task)
@@ -969,6 +1219,13 @@ def make_handler(relay: Relay):
 
 
 def main():
+    if "--check" in sys.argv[1:]:
+        # 자동 업데이트 적용 전 실행 검사: 서버를 띄우지 않고 버전만 보고.
+        print(json.dumps({"ok": True, "version": VERSION,
+                          "relay_version": VERSION,
+                          "space_version": BLUEPRINT_VERSION,
+                          "protocol_version": PROTOCOL_VERSION}))
+        return
     port = int(os.environ.get("RELAY_PORT", "8787"))
     host = os.environ.get("RELAY_HOST", "127.0.0.1")
     data = os.environ.get("RELAY_DATA", "relay_data.json")
@@ -978,6 +1235,12 @@ def main():
                   admin_token=os.environ.get("RELAY_ADMIN_TOKEN"),
                   result_ttl=int(os.environ.get("RELAY_RESULT_TTL", "3600")))
     server = ThreadingHTTPServer((host, port), make_handler(relay))
+    if os.environ.get("RELAY_AUTOUPDATE", "1") != "0":
+        SelfUpdater(
+            relay,
+            interval=int(os.environ.get("RELAY_AUTOUPDATE_INTERVAL", "21600")),
+            initial_delay=int(os.environ.get(
+                "RELAY_AUTOUPDATE_INITIAL_DELAY", "20"))).start()
     print(f"jarvis relay {VERSION} listening on {host}:{port} data={data}", flush=True)
     server.serve_forever()
 

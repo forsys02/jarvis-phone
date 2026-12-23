@@ -89,7 +89,8 @@ public class RelayService extends Service {
                         break;
                     }
                     RelayClient client = new RelayClient(
-                            Config.relayUrl(this), Config.deviceToken(this));
+                            Config.relayUrl(this), Config.deviceToken(this),
+                            Config.appVersion(this));
                     setStatus("대기 중 (릴레이 폴링)");
                     JSONObject task = client.pollTask();
                     failures = 0;

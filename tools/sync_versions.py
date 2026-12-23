@@ -16,12 +16,15 @@ APK나 릴레이만 바뀌었다고 공간을 다시 만들지 않는다.
   python3 tools/sync_versions.py show            # 현재 구성요소 버전 표시
 
 전파 대상: relay/relay.py 상수, relay/test_relay.py 기대값,
+docs/relay.py(릴레이 자동 업데이트 배포본 복사본)+MANIFEST relay_url·
+relay_sha256,
 android/AndroidManifest.xml, docs/MANIFEST.json(sha256은 보존),
 docs/index.html·install.html APK 링크/폴백, README·blueprint·
 android/README·relay/README의 현재 버전 줄과 APK 파일명.
 과거 이력에 적힌 옛 버전 표기는 건드리지 않는다.
 """
 import argparse
+import hashlib
 import json
 import re
 import sys
@@ -143,7 +146,18 @@ class Sync:
                 (r'nyangson-[0-9][^"\s<]*\.apk', apk_file),
                 (r"(textContent = 'APK 버전 )[^']*(')", r'\g<1>%s\g<2>' % self.apk),
             ])
-        # MANIFEST: 구성요소별 최신 버전 게시판. sha256/notes는 보존.
+        # 릴레이 자동 업데이트 배포본: relay/relay.py를 docs/relay.py로
+        # 복사해 Pages로 서빙하고, 해시를 MANIFEST에 박는다. 릴레이는
+        # 이 해시가 일치할 때만 스스로 교체한다. docs/relay.py는 생성
+        # 파일이라 직접 고치지 않는다.
+        relay_bytes = (ROOT / "relay/relay.py").read_bytes()
+        relay_sha = hashlib.sha256(relay_bytes).hexdigest()
+        dist = ROOT / "docs/relay.py"
+        if not dist.exists() or dist.read_bytes() != relay_bytes:
+            self.changed.append("docs/relay.py")
+            if not self.check:
+                dist.write_bytes(relay_bytes)
+        # MANIFEST: 구성요소별 최신 버전 게시판. APK sha256/notes는 보존.
         mpath = ROOT / "docs/MANIFEST.json"
         manifest = json.loads(mpath.read_text(encoding="utf-8"))
         before = json.dumps(manifest, sort_keys=True)
@@ -155,6 +169,8 @@ class Sync:
             "space_version": self.space,
             "protocol_version": self.protocol,
             "apk_url": apk_file,
+            "relay_url": "relay.py",
+            "relay_sha256": relay_sha,
         })
         if json.dumps(manifest, sort_keys=True) != before:
             self.changed.append("docs/MANIFEST.json")

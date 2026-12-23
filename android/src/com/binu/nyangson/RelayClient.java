@@ -37,10 +37,12 @@ final class RelayClient {
 
     private final String base;
     private final String deviceToken;
+    private final String appVersion;
 
-    RelayClient(String relayUrl, String deviceToken) {
+    RelayClient(String relayUrl, String deviceToken, String appVersion) {
         this.base = normalize(relayUrl);
         this.deviceToken = deviceToken == null ? "" : deviceToken.trim();
+        this.appVersion = appVersion == null ? "" : appVersion.trim();
     }
 
     private static String normalize(String relayUrl) {
@@ -76,11 +78,13 @@ final class RelayClient {
      * 페어링 코드 1회 교환. 반환값 device_token만 호출자가 저장하고,
      * 코드 자체는 저장하지 않는다.
      */
-    static ClaimResult claim(String relayUrl, String code, String device) throws Exception {
+    static ClaimResult claim(String relayUrl, String code, String device,
+                             String appVersion) throws Exception {
         JSONObject payload = new JSONObject();
         payload.put("code", code.trim());
         payload.put("device", device);
-        HttpURLConnection conn = openRaw(normalize(relayUrl) + "/pair/claim", "POST", null);
+        HttpURLConnection conn = openRaw(normalize(relayUrl) + "/pair/claim",
+                "POST", null, appVersion);
         writeJson(conn, payload);
         int status = conn.getResponseCode();
         String body = readBody(conn, status);
@@ -108,7 +112,8 @@ final class RelayClient {
         if (pointerUrl == null || !pointerUrl.startsWith("https://")) {
             throw new IllegalStateException("rendezvous_url_must_be_https");
         }
-        HttpURLConnection conn = openRaw(pointerUrl, "GET", null);
+        // 랑데부 포인터 호스트에는 토큰도 앱 버전도 보내지 않는다.
+        HttpURLConnection conn = openRaw(pointerUrl, "GET", null, null);
         int status = conn.getResponseCode();
         String body = readBody(conn, status);
         conn.disconnect();
@@ -233,10 +238,11 @@ final class RelayClient {
     }
 
     private HttpURLConnection open(String url, String method) throws Exception {
-        return openRaw(url, method, deviceToken);
+        return openRaw(url, method, deviceToken, appVersion);
     }
 
-    private static HttpURLConnection openRaw(String url, String method, String bearer)
+    private static HttpURLConnection openRaw(String url, String method, String bearer,
+                                             String appVersion)
             throws Exception {
         HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
         conn.setRequestMethod(method);
@@ -245,7 +251,10 @@ final class RelayClient {
         if (bearer != null && !bearer.isEmpty()) {
             conn.setRequestProperty("Authorization", "Bearer " + bearer);
         }
-        conn.setRequestProperty("X-Nyangson-Version", "0.9.1");
+        if (appVersion != null && !appVersion.trim().isEmpty()) {
+            // 실제 설치 버전 보고: 관제가 MANIFEST apk_version과 자동 대조한다.
+            conn.setRequestProperty("X-Nyangson-Version", appVersion.trim());
+        }
         conn.setRequestProperty("Connection", "keep-alive");
         return conn;
     }

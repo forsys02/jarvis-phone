@@ -98,6 +98,18 @@ final class Config {
         prefs(c).edit().putString(KEY_LAST_STATUS, s).apply();
     }
 
+    /** 설치된 패키지의 실제 versionName. 릴레이 보고·관제 자동 대조용.
+     *  하드코딩하면 업데이트 뒤에도 옛 버전으로 보고돼 관제가 틀린다. */
+    static String appVersion(Context c) {
+        try {
+            String v = c.getPackageManager()
+                    .getPackageInfo(c.getPackageName(), 0).versionName;
+            return v == null ? "" : v.trim();
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
     static String lastStatus(Context c) {
         return prefs(c).getString(KEY_LAST_STATUS, "아직 연결 안 함");
     }

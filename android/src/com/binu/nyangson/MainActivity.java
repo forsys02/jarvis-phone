@@ -525,7 +525,8 @@ public class MainActivity extends Activity {
         String device = deviceName();
         new Thread(() -> {
             try {
-                RelayClient.ClaimResult claimed = RelayClient.claim(url, code, device);
+                RelayClient.ClaimResult claimed = RelayClient.claim(url, code, device,
+                        Config.appVersion(this));
                 Config.savePairing(this, url, claimed.deviceToken, claimed.pairId,
                         claimed.rendezvousUrl != null
                                 ? claimed.rendezvousUrl : pendingRendezvousUrl);

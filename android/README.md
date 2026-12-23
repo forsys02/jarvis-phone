@@ -1,4 +1,4 @@
-# 냥손 (Nyangson) 0.10.5 — 자비스 폰 단계1
+# 냥손 (Nyangson) 0.10.6 — 자비스 폰 단계1
 
 설계: `~/workspace/proactivity/jarvis-phone-only-design-20261223.md` 단계1
 (페어링 + snapshot + 승인된 탭/직접입력/검색한큐/두번째큐/스크롤/배치 + 시스템/루틴 + page2 부스터). page2 내장 ADB 의존성(libadb-android/spake2/BouncyCastle 최소 부분)은 빌드 시 버전+SHA-256 고정으로 내려받아 검증한다(저장소 미포함). Java 단일 패키지
@@ -7,7 +7,7 @@
 ## 빌드
 
 ```sh
-./build.sh   # 출력: ../dist/nyangson-0.10.5.apk + ../docs/ 복사 + MANIFEST sha256 갱신
+./build.sh   # 출력: ../dist/nyangson-0.10.6.apk + ../docs/ 복사 + MANIFEST sha256 갱신
 ```
 
 - SDK `~/android-tools/sdk` (build-tools 36, platforms android-37.0), JDK `~/android-tools/jdk`

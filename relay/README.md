@@ -2,7 +2,7 @@
 
 기능 카탈로그: `GET /health`의 `capabilities`에 화면/시스템/루틴/page2 부스터 액션·payload·제한·속도 규칙·가드·미지원이 전부 들어 있다. 관제 Muse는 작업 전 이걸 읽는다.
 
-현재 릴레이 버전 — 릴레이 **0.10.3** · 관제 공간 안내 **0.10.9** · 프로토콜 **1.0** (`versions.json` 원본, `tools/sync_versions.py` 전파. health로 공간 업데이트 버튼에 제공)
+현재 릴레이 버전 — 릴레이 **0.10.4** · 관제 공간 안내 **0.10.10** · 프로토콜 **1.0** (`versions.json` 원본, `tools/sync_versions.py` 전파. health로 공간 업데이트 버튼에 제공)
 
 Muse ↔ 폰(APK) 사이 작업 큐. 폰이 밖으로 폴링하는 아웃바운드 방식이라
 폰에 인바운드 포트를 열지 않는다. Python 표준 라이브러리만 쓴다.
@@ -28,6 +28,10 @@ RELAY_PORT=8787 RELAY_DATA=./relay_data.json python3 relay.py
 | `RELAY_RESULT_TTL` | `3600` | 완료 결과 보관 상한(초). Muse가 읽으면 즉시 삭제 |
 | `RELAY_PUBLIC_URL` | (없음) | 공개 HTTPS 릴레이 주소 (pairing_link 기본값) |
 | `RELAY_RENDEZVOUS_URL` | (없음) | 고정 랑데부 포인터 URL. pairing_link에 포함돼 폰 자동 재연결을 켠다 |
+| `RELAY_AUTOUPDATE` | `1` | 릴레이 자체 업데이트. `0`이면 끈다 |
+| `RELAY_AUTOUPDATE_INTERVAL` | `21600` | 자동 업데이트 확인 주기(초) |
+| `RELAY_AUTOUPDATE_INITIAL_DELAY` | `20` | 부팅 후 첫 확인까지(초) |
+| `RELAY_UPDATE_MANIFEST_URL` | 공식 Pages MANIFEST | 자동 업데이트가 따를 MANIFEST |
 
 ## API
 
@@ -35,7 +39,8 @@ RELAY_PORT=8787 RELAY_DATA=./relay_data.json python3 relay.py
 
 | 메서드/경로 | 주체 | 설명 |
 |---|---|---|
-| `GET /health` | - | `{ok, version(=relay_version), relay_version, blueprint_version(=space_version), space_prompt_version, space_version, protocol_version, components, update_manifest_url, pairs, queued}` — 공간 업데이트 버튼이 MANIFEST 구성요소별 필드와 대조. 공간 갱신 안내는 space_version이 다를 때만 |
+| `GET /health` | - | 버전 구성요소·`online`(최근 90초 폴링 폰 수)·`autoupdate` 상태·`update_manifest_url`·`pairs`·`queued`·capabilities. 관제가 열 때+30초마다 다시 읽어 실시간 표시 |
+| `GET /status` | 관리자 | 폰별 마지막 접속·온라인·보고된 앱 버전(`X-Nyangson-Version` 실제 설치 버전)·자동 업데이트 상태. 루프백 또는 RELAY_ADMIN_TOKEN 전용, 공개 금지 |
 | `POST /pair/new {relay_url, rendezvous_url}` | Muse/공간 | `{pair_id, code, muse_token, expires_at, pairing_link, pairing_text}` 발급. 관리자 전용(루프백 또는 RELAY_ADMIN_TOKEN), 공개 금지. 사용자에게는 URL·코드 따로 주지 말고 pairing_link 하나를 탭 링크+복사 가능한 코드블록/복사 버튼으로 준다 |
 | `POST /pair/claim` | 폰 | `{code, device}` → `{pair_id, device_token, device, rendezvous_url}`. 코드는 1회용·만료, 같은 IP 10분 10회 실패 시 429 |
 | `POST /rendezvous/pointer {relay_url, pair_id?}` | Muse | 서명된 랑데부 포인터 JSON 발급. 관리자 전용(루프백 또는 RELAY_ADMIN_TOKEN), 공개 금지. `tools/rendezvous_pointer.py`가 이걸 호출해 파일로 쓴다 |
@@ -173,3 +178,23 @@ VM 교체로 프로세스가 사라졌다 다시 떠도 `relay_data.json`(홈 �
 | `adb_shell` | `{command}` | 화이트리스트만 (id/getprop/settings/input 숫자 등) |
 | `wireless_debug_on/off` | - | 권한 부여 후 직접 토글, 없으면 화면 열고 사람 게이트 |
 | `tailscale_on/off` | - | 공개 자동화 인텐트 후 VPN 활성 검증 |
+
+## 자체 업데이트·앱 버전 자동 확인
+
+릴레이는 Muse가 신경 쓰지 않아도 최신으로 붙는다. 부팅 20초 뒤와
+6시간마다 MANIFEST를 확인해, `relay_version`이 더 새것이고 프로토콜
+메이저가 같으며 `relay_sha256` 검증·구문 검사·`relay.py --check` 실행
+검사를 통과하고 작업 큐·체크포인트가 비었을 때만 백업
+(`relay.py.bak-<옛버전>`) 후 원자 교체하고 스스로 재시작한다. 바쁘면
+60초 뒤 재시도하고, 해시 불일치·프로토콜 메이저 변경·다운로드 실패면
+옛 파일 그대로 두고 `health.autoupdate.last_result`에 이유를 남긴다.
+배포본은 저장소 `docs/relay.py`이며 `tools/sync_versions.py`가
+`relay/relay.py`에서 복사하고 해시를 MANIFEST에 기록한다(직접 수정 금지).
+자동 업데이트가 없는 옛 릴레이(0.10.3 이하)는 최초 1회만 수동 교체가
+필요하고, 그 뒤로는 자동이다.
+
+폰 앱 버전은 냥손이 폴링·결과·체크포인트·페어링마다 실제 설치
+versionName을 `X-Nyangson-Version` 헤더로 보고한다. 릴레이는 이를
+마지막 접속 시각과 함께 기록하고, 관제는 `GET /status`의 앱 버전을
+MANIFEST `apk_version`과 자동 대조해 옛것일 때만 다운로드 버튼을
+펼친다(설치 확인은 본인 직접).

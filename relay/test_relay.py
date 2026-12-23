@@ -72,12 +72,12 @@ class RelayTest(unittest.TestCase):
         status, body = call(self.base, "GET", "/health")
         self.assertEqual(status, 200)
         self.assertTrue(body["ok"])
-        self.assertEqual(body["version"], "0.10.3")
-        self.assertEqual(body["blueprint_version"], "0.10.9")
-        self.assertEqual(body["space_prompt_version"], "0.10.9")
+        self.assertEqual(body["version"], "0.10.4")
+        self.assertEqual(body["blueprint_version"], "0.10.10")
+        self.assertEqual(body["space_prompt_version"], "0.10.10")
         self.assertTrue(body["update_manifest_url"].endswith("/MANIFEST.json"))
         cap = body["capabilities"]
-        self.assertEqual(cap["catalog_version"], "0.10.9")
+        self.assertEqual(cap["catalog_version"], "0.10.10")
         for group in ("screen", "system", "routines"):
             self.assertIn(group, cap)
         self.assertIn("search", cap["screen"])
@@ -454,6 +454,139 @@ class RelayTest(unittest.TestCase):
         self.assertIn("page2_booster", cap)
         self.assertNotIn("내부 ADB", cap["not_supported"])
         self.assertTrue(health["safeguards"]["page2_booster"])
+
+
+
+class AutoUpdateTest(unittest.TestCase):
+    """릴레이 자체 업데이트: Muse 없이 최신으로 붙되, 안전 규칙을 지킨다."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.data = os.path.join(self.tmp.name, "relay_data.json")
+        self.relay = relay_mod.Relay(self.data)
+        self.target = os.path.join(self.tmp.name, "relay.py")
+        with open(self.target, "w", encoding="utf-8") as f:
+            f.write('VERSION = "%s"\n' % relay_mod.VERSION)
+        self.new_source = (
+            'VERSION = "9.9.9"\n'
+            'import json, sys\n'
+            'if "--check" in sys.argv:\n'
+            '    print(json.dumps({"ok": True, "relay_version": VERSION}))\n'
+        ).encode("utf-8")
+        self.restarted = []
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def updater(self, manifest, payload=None):
+        files = {"https://example.test/MANIFEST.json":
+                 json.dumps(manifest).encode("utf-8"),
+                 "https://example.test/relay.py":
+                 self.new_source if payload is None else payload}
+        return relay_mod.SelfUpdater(
+            self.relay, manifest_url="https://example.test/MANIFEST.json",
+            target_path=self.target,
+            fetch=lambda url, max_bytes: files[url],
+            restart=lambda: self.restarted.append(True))
+
+    def manifest(self, **over):
+        m = {"relay_version": "9.9.9",
+             "protocol_version": relay_mod.PROTOCOL_VERSION,
+             "relay_url": "relay.py",
+             "relay_sha256": hashlib.sha256(self.new_source).hexdigest()}
+        m.update(over)
+        return m
+
+    def target_text(self):
+        with open(self.target, encoding="utf-8") as f:
+            return f.read()
+
+    def test_up_to_date_and_downgrade_do_nothing(self):
+        for v in (relay_mod.VERSION, "0.0.1"):
+            up = self.updater(self.manifest(relay_version=v))
+            self.assertEqual(up.check_once(), "up_to_date")
+        self.assertEqual(self.restarted, [])
+        self.assertIn(relay_mod.VERSION, self.target_text())
+
+    def test_protocol_major_mismatch_not_applied(self):
+        up = self.updater(self.manifest(protocol_version="2.0"))
+        self.assertEqual(up.check_once(), "protocol_major_mismatch")
+        self.assertIn(relay_mod.VERSION, self.target_text())
+
+    def test_hash_mismatch_not_applied(self):
+        up = self.updater(self.manifest(relay_sha256="0" * 64))
+        self.assertEqual(up.check_once(), "hash_mismatch")
+        self.assertIn(relay_mod.VERSION, self.target_text())
+
+    def test_other_host_relay_url_rejected(self):
+        up = self.updater(self.manifest(
+            relay_url="https://evil.test/relay.py"))
+        self.assertEqual(up.check_once(), "bad_manifest_relay_url_or_hash")
+
+    def test_busy_defers_until_idle(self):
+        created = self.relay.pair_new()
+        claimed, err = self.relay.pair_claim(created["code"], "phone")
+        self.assertIsNone(err)
+        pair = self.relay.pair_for_muse(created["muse_token"])
+        task, err = self.relay.task_create(pair, {"action": "snapshot"})
+        self.assertIsNone(err)
+        self.assertFalse(self.relay.is_idle())
+        up = self.updater(self.manifest())
+        self.assertEqual(up.check_once(), "deferred_busy")
+        self.assertIn(relay_mod.VERSION, self.target_text())
+        # 작업이 끝나면 다음 확인에서 적용된다.
+        device_pair = self.relay.pair_for_device(claimed["device_token"])
+        self.relay.task_result(device_pair, task["id"],
+                               {"ok": True, "result": {}})
+        self.assertTrue(self.relay.is_idle())
+        self.assertEqual(up.check_once(), "updated_to_9.9.9")
+
+    def test_apply_backs_up_and_restarts(self):
+        up = self.updater(self.manifest())
+        self.assertEqual(up.check_once(), "updated_to_9.9.9")
+        self.assertIn('VERSION = "9.9.9"', self.target_text())
+        backup = "%s.bak-%s" % (self.target, relay_mod.VERSION)
+        with open(backup, encoding="utf-8") as f:
+            self.assertIn(relay_mod.VERSION, f.read())
+        self.assertEqual(self.restarted, [True])
+        self.assertEqual(self.relay.autoupdate_state["last_result"],
+                         "updated_to_9.9.9")
+
+    def test_restart_failure_rolls_back(self):
+        files = {"https://example.test/MANIFEST.json":
+                 json.dumps(self.manifest()).encode("utf-8"),
+                 "https://example.test/relay.py": self.new_source}
+        def boom():
+            raise OSError("exec failed")
+        up = relay_mod.SelfUpdater(
+            self.relay, manifest_url="https://example.test/MANIFEST.json",
+            target_path=self.target,
+            fetch=lambda url, max_bytes: files[url], restart=boom)
+        self.assertEqual(up.check_once(), "restart_failed_rolled_back")
+        self.assertIn(relay_mod.VERSION, self.target_text())
+
+
+class LiveStatusTest(unittest.TestCase):
+    def test_touch_device_online_and_health_aggregate(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            relay = relay_mod.Relay(os.path.join(tmp, "relay_data.json"))
+            created = relay.pair_new()
+            claimed, err = relay.pair_claim(created["code"], "test-phone")
+            self.assertIsNone(err)
+            pair = relay.pair_for_device(claimed["device_token"])
+            relay.touch_device(pair, "0.10.5")
+            status = relay.status()
+            self.assertEqual(status["online"], 1)
+            self.assertEqual(status["devices"][0]["device"], "test-phone")
+            self.assertEqual(status["devices"][0]["apk_version"], "0.10.5")
+            self.assertTrue(status["devices"][0]["online"])
+            health = relay.health()
+            self.assertEqual(health["online"], 1)
+            self.assertIn("autoupdate", health)
+            self.assertNotIn("devices", health)  # 상세는 관리자 전용
+            # 오래 안 닿은 폰은 온라인이 아니다.
+            pair["last_seen_at"] = time.time() - 3600
+            self.assertEqual(relay.status()["online"], 0)
 
 
 if __name__ == "__main__":

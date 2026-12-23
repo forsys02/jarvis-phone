@@ -733,7 +733,8 @@ final class JobExecutor {
             if ("continue".equals(onTimeout)) return out.put("ok", true);
             throw new IllegalStateException("checkpoint_no_relay_stop");
         }
-        RelayClient client = new RelayClient(Config.relayUrl(ctx), Config.deviceToken(ctx));
+        RelayClient client = new RelayClient(Config.relayUrl(ctx), Config.deviceToken(ctx),
+                Config.appVersion(ctx));
         JSONObject snapshot = hand == null ? null : (InstallMode.active(ctx) ? hand.snapshotSummary() : hand.snapshot("compact", 0));
         String cpId = client.postCheckpoint(routineId, question, snapshot);
         out.put("checkpoint_id", cpId);
