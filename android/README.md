@@ -1,4 +1,4 @@
-# 냥손 (Nyangson) 0.4.0 — 자비스 폰 단계1
+# 냥손 (Nyangson) 0.5.0 — 자비스 폰 단계1
 
 설계: `~/workspace/proactivity/jarvis-phone-only-design-20261223.md` 단계1
 (페어링 + snapshot + 승인된 탭/입력/스크롤/배치). 외부 의존성 0, Java 단일 패키지
@@ -7,7 +7,7 @@
 ## 빌드
 
 ```sh
-./build.sh   # 출력: ../dist/nyangson-0.4.0.apk + ../docs/ 복사 + MANIFEST sha256 갱신
+./build.sh   # 출력: ../dist/nyangson-0.5.0.apk + ../docs/ 복사 + MANIFEST sha256 갱신
 ```
 
 - SDK `~/android-tools/sdk` (build-tools 36, platforms android-37.0), JDK `~/android-tools/jdk`
@@ -21,7 +21,7 @@
 
 | 파일 | 역할 |
 |---|---|
-| `MainActivity` | 온보딩 체크리스트(접근성/배터리 예외/연결), 릴레이 URL+페어링 코드 입력, 연결/중지, 상태 표시 |
+| `MainActivity` | 온보딩 체크리스트+접근성 마법사(1단계 켜보기→2단계 앱 정보 ⋮ 제한된 설정 허용→3단계 다시 열기, 자동 ✅ 감지), 한 번에 페어링 링크, 연결/중지, 상태 표시 |
 | `HandService` | AccessibilityService. snapshot(최대 200노드, 비밀번호 마스킹), tap_text, tap_xy(dispatchGesture), type_text(입력칸 지정/붙이기/교체, 비밀번호 칸 차단), scroll(노드/스와이프 폴백), deep_link(위험 스킴 차단), back/home, open_app, wait/wait_text |
 | `JobExecutor` | 릴레이 액션(snapshot/tap/type/scroll/wait/wait_text/back/home/open_app/deep_link/batch)을 내부 steps로 변환·실행. 창 가드(target_package 불일치 즉시 중단), 만료 검사 |
 | `RelayService` | 포그라운드 서비스+상시 알림(중지 버튼), 폴링 루프 |
@@ -75,10 +75,10 @@ POST {relay}/tasks/{id}/result      Authorization: Bearer <device_token>
 
 ## 설치 후 순서 (사용자)
 
-1. APK 설치 → "알 수 없는 앱 설치 허용" → (Android 13+) 앱 정보 ⋮ → 제한된 설정 허용
-2. 냥손 실행 → 1번 버튼으로 접근성에서 냥손 켜기
-3. 2번 버튼으로 배터리 최적화 예외
-4. 릴레이 URL + 공간에 뜬 페어링 코드 입력 → 연결 시작 (코드는 저장 안 함, 기기 토큰만 저장)
+1. APK 설치 → "알 수 없는 앱 설치 허용"
+2. 냥손 실행 → 접근성 마법사 1단계 접근성에서 냥손 켜보기(“제한된 설정” 팝업 정상) → 2단계 앱 정보 바로 열기 ⋮ 제한된 설정 허용 → 3단계 접근성 다시 열어 켜기 → 배터리 예외 → 페어링
+3. 접근성 켜짐 ✅ 확인 후 배터리 최적화 예외
+4. 마지막에 한 번에 연결 링크 탭/복사 버튼으로 페어링 (URL·코드 따로 입력 없음, 코드는 저장 안 함)
 5. 이후 안 쳐다봐도 됨. 중지는 앱 버튼 또는 상시 알림의 중지 버튼.
 | `RoutineStore`/`RoutineScheduler`/`RoutineReceiver` | 루틴 폰 저장, AlarmManager 예약(정확 알람 폴백 표시), 재부팅·시간대 복구, 감사 로그 |
 | `RoutineManager` | routine_create/list/delete/set_enabled/run 처리, 예시 루틴(08:00 와이파이 끄기, 09:00 오늘자 뉴스공장) |

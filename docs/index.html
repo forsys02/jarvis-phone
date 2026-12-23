@@ -73,7 +73,7 @@
     <ul>
       <li>저장소: <a href="https://github.com/forsys02/jarvis-phone">github.com/forsys02/jarvis-phone</a></li>
       <li>앱 소스: 저장소의 <code>android/</code> · 릴레이 소스: <code>relay/relay.py</code></li>
-      <li>APK 파일: <code>docs/nyangson-0.4.0.apk</code> · 버전·SHA-256 해시: <code>docs/MANIFEST.json</code></li>
+      <li>APK 파일: <code>docs/nyangson-0.5.0.apk</code> · 버전·SHA-256 해시: <code>docs/MANIFEST.json</code></li>
       <li>설치 페이지 소스: <code>docs/index.html</code>, <code>docs/install.html</code></li>
     </ul>
     <h3>APK 안전검사는 처음 1회, 그다음 설치</h3>
@@ -108,6 +108,7 @@
 E2E 한계도 처음에 말해줘: 현재 단계1은 E2E 암호화가 아니어서 릴레이 VM과, 제3자 터널을 쓰면 TLS를 종료하는 터널 제공자가 작업·결과 내용을 볼 수 있는 위치야. 그래서 민감정보를 payload에 넣지 말고, 장기 사용은 내 도메인 고정 주소를 기본으로 해줘.
 키워드 가드 한계도 말해줘: 구매·결제 차단은 라벨 키워드+승인 카드+대상 앱 확인이라 아이콘만 있는 버튼·다른 표현·이미지 버튼까지 절대 보장하지 않아. 실행 전 대상 앱과 누를 라벨을 보여주고, 화면을 보면서 중지할 수 있게 해줘.
 재현 검증도 해줘: MANIFEST 해시, 서명, 패키지·권한을 대조하고, 가능하면 소스 재빌드본과 배포본의 dex/리소스/매니페스트 해시를 비교해줘. 전체 APK 바이트 동일성까지 보장 못 하면 그 한계만 말해줘.
+접근성 안내 순서를 지켜줘: 페어링 링크를 먼저 발급하지 말고, 접근성 켜기 → 배터리 최적화 예외 → 페어링 순서로 안내해줘. “제한된 설정”은 고장이 아니라 안드로이드 13+에서 스토어 밖 설치 앱에 뜨는 정상 절차라고 먼저 말해줘. 냥손 앱 안 마법사 버튼 순서대로 1단계 접근성에서 냥손 켜보기(제한 팝업 뜨면 정상) → 2단계 냥손 앱 정보 바로 열기에서 ⋮ → 제한된 설정 허용(지문/PIN) → 3단계 접근성 다시 열어 냥손 켜기까지 끌고 가줘. ⋮ 메뉴가 안 보이면 1단계에서 냥손 토글을 먼저 한 번 눌러보라고 말해줘. 기기별 수동 경로는 레드미/MIUI·HyperOS 설정 → 앱 → 앱 관리 → 냥손 → ⋮, 삼성 설정 → 애플리케이션 → 냥손 → ⋮ 이야. 접근성이 켜진 것을 확인한 뒤에야 페어링 링크를 발급해줘(코드 만료 방지).
 1) 릴레이를 공용 서버가 아니라 너의 VM(내 Muse VM) 홈 폴더 아래에 설치하고, 폰이 닿을 HTTPS URL과 health를 확인해줘. VM 교체 후 다시 띄우는 법도 기록해줘.
 사용자가 입력해야 하는 값은 절대 눈으로 보고 치게 하지 마: 페어링은 URL과 코드를 따로 주지 말고 릴레이 POST /pair/new 에 relay_url(공개 HTTPS 주소)을 넣어 받은 pairing_link 하나만 줘. 채팅에서는 탭하면 냥손이 바로 연결되는 링크로, 동시에 복사 가능한 코드블록 한 줄로도 보여줘. 공간에서는 큰 연결 버튼(링크)+복사 버튼+같은 링크의 QR로 보여줘. 사용자는 링크 탭, 또는 복사 후 냥손에서 ‘복사한 페어링 링크로 한 번에 연결’ 버튼 한 번이면 끝나야 해. 부탁 문구·릴레이 URL 등 다른 사용자 입력값도 전부 복사 버튼/코드블록으로 제공해.
 2) 자비스 공간(관제판)을 만들어서 한 번에 연결 버튼(페어링 링크+복사 버튼+QR), 작업 승인 카드, 진행/결과 표시를 넣어줘.
@@ -119,7 +120,7 @@ E2E 한계도 처음에 말해줘: 현재 단계1은 E2E 암호화가 아니어�
   </div>
 
   <div class="card">
-    <a id="installBtn" class="big-btn" href="nyangson-0.4.0.apk">냥손 설치하기 (APK 다운로드)</a>
+    <a id="installBtn" class="big-btn" href="nyangson-0.5.0.apk">냥손 설치하기 (APK 다운로드)</a>
     <p class="meta" id="manifestMeta">버전 정보를 불러오는 중…</p>
     <p class="meta">자세한 단계 안내는 <a href="install.html">설치 안내 페이지</a>를 보세요.</p>
   </div>
@@ -128,9 +129,8 @@ E2E 한계도 처음에 말해줘: 현재 단계1은 E2E 암호화가 아니어�
     <h2>설치 순서 한눈에</h2>
     <ol>
       <li>위 버튼으로 APK를 받아 설치합니다. (“알 수 없는 앱 설치 허용”을 물으면 이 브라우저에 허용)</li>
-      <li>냥손을 열고 접근성을 켜려 하면 “제한된 설정”이 막을 수 있어요.
-          설정 → 앱 → 냥손 → ⋮ → <b>제한된 설정 허용</b> 후 다시 접근성에서 켭니다.</li>
-      <li>내 Muse가 자기 VM에 릴레이를 설치합니다. Muse 채팅/자비스 공간에서 <b>한 번에 연결 링크</b>를 탭하거나 복사해 냥손 버튼 한 번으로 연결합니다. URL·코드를 따로 입력하지 않습니다.</li>
+      <li>냥손 앱 안 <b>접근성 켜기 마법사</b>를 따라갑니다: 1단계 접근성에서 냥손 켜보기(“제한된 설정” 팝업은 정상) → 2단계 냥손 앱 정보 바로 열기에서 ⋮ → <b>제한된 설정 허용</b>(지문/PIN) → 3단계 접근성 다시 열어 냥손 켜기. ⋮가 안 보이면 1단계에서 냥손 토글을 먼저 한 번 눌러보세요.</li>
+      <li>배터리 최적화 예외를 확인한 뒤에야 페어링합니다. 내 Muse가 자기 VM에 릴레이를 설치합니다. Muse 채팅/자비스 공간에서 <b>한 번에 연결 링크</b>를 탭하거나 복사해 냥손 버튼 한 번으로 연결합니다. URL·코드를 따로 입력하지 않습니다.</li>
       <li>첫 명령 예시: Muse에게 “메모장 열어서 안녕 써줘”라고 말해보세요.</li>
     </ol>
   </div>
@@ -154,7 +154,7 @@ E2E 한계도 처음에 말해줘: 현재 단계1은 E2E 암호화가 아니어�
     if (m.notes) meta += ' · ' + m.notes;
     document.getElementById('manifestMeta').textContent = meta;
   }).catch(() => {
-    document.getElementById('manifestMeta').textContent = '버전 0.4.0';
+    document.getElementById('manifestMeta').textContent = '버전 0.5.0';
   });
   document.getElementById('copyBtn').addEventListener('click', function () {
     var text = document.getElementById('promptText').textContent.trim();

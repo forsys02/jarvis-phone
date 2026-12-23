@@ -46,7 +46,7 @@ import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs, quote
 
-VERSION = "0.4.0"
+VERSION = "0.5.0"
 ALLOWED_ACTIONS = {"snapshot", "tap", "type", "scroll", "wait",
                    "wait_text", "back", "home", "open_app", "deep_link", "batch",
                    "wifi_on", "wifi_off", "bluetooth_on", "bluetooth_off",

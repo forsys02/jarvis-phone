@@ -26,7 +26,7 @@ PC 없이 내 Muse와 안드로이드 핸드폰만으로, 화면 읽기·승인 
 
 - 저장소: https://github.com/forsys02/jarvis-phone
 - 앱 소스: `android/` · 릴레이 소스: `relay/relay.py`
-- APK 파일: `docs/nyangson-0.4.0.apk` · 버전·SHA-256 해시: `docs/MANIFEST.json`
+- APK 파일: `docs/nyangson-0.5.0.apk` · 버전·SHA-256 해시: `docs/MANIFEST.json`
 - 설치 페이지 소스: `docs/index.html`, `docs/install.html`
 
 APK 안전검사는 설치 전 처음 1회 합니다. Muse가 위 소스 위치의 앱·릴레이 코드, APK 권한, `MANIFEST.json`의 버전·해시가 설명과 맞는지 확인해 사용자에게 설명하고, 통과 후 사용자 승인을 받아 설치 안내로 넘어갑니다. 같은 버전·같은 해시인 동안에는 단계마다 검사를 처음부터 다시 하며 멈추지 않고, 버전이나 해시가 바뀌면 그때 다시 1회 검사합니다. 설명과 다르거나 확인할 수 없으면 설치하지 않고 멈춥니다.
@@ -42,8 +42,8 @@ E2E 한계도 처음에 말해줘: 현재 단계1은 E2E 암호화가 아니어�
 키워드 가드 한계도 말해줘: 구매·결제 차단은 라벨 키워드+승인 카드+대상 앱 확인이라 아이콘만 있는 버튼·다른 표현·이미지 버튼까지 절대 보장하지 않아. 실행 전 대상 앱과 누를 라벨을 보여주고, 화면을 보면서 중지할 수 있게 해줘.
 재현 검증도 해줘: MANIFEST 해시, 서명, 패키지·권한을 대조하고, 가능하면 소스 재빌드본과 배포본의 dex/리소스/매니페스트 해시를 비교해줘. 전체 APK 바이트 동일성까지 보장 못 하면 그 한계만 말해줘.
 
-1) APK 다운로드·설치, 제한된 설정 허용, 접근성 켜기,
-   배터리 최적화 예외까지 한 단계씩 안내해줘. 내가 막히는 화면을 말하면 그 지점부터 풀어줘.
+1) APK 다운로드·설치 뒤에는 접근성 켜기 → 배터리 최적화 예외 → 페어링 순서로 안내해줘. 접근성 안내 순서를 지켜줘: 페어링 링크를 먼저 발급하지 말고, 접근성 켜기 → 배터리 최적화 예외 → 페어링 순서로 안내해줘. “제한된 설정”은 고장이 아니라 안드로이드 13+에서 스토어 밖 설치 앱에 뜨는 정상 절차라고 먼저 말해줘. 냥손 앱 안 마법사 버튼 순서대로 1단계 접근성에서 냥손 켜보기(제한 팝업 뜨면 정상) → 2단계 냥손 앱 정보 바로 열기에서 ⋮ → 제한된 설정 허용(지문/PIN) → 3단계 접근성 다시 열어 냥손 켜기까지 끌고 가줘. ⋮ 메뉴가 안 보이면 1단계에서 냥손 토글을 먼저 한 번 눌러보라고 말해줘. 기기별 수동 경로는 레드미/MIUI·HyperOS 설정 → 앱 → 앱 관리 → 냥손 → ⋮, 삼성 설정 → 애플리케이션 → 냥손 → ⋮ 이야. 접근성이 켜진 것을 확인한 뒤에야 페어링 링크를 발급해줘(코드 만료 방지).
+   내가 막히는 화면을 말하면 그 지점부터 풀어줘.
 2) 릴레이를 공용 서버가 아니라 너의 VM(내 Muse VM)에 설치해줘. 홈 폴더 아래에 두고,
    VM이 교체돼도 다시 띄울 수 있게 실행법과 데이터 위치를 기록해줘. 폰이 닿을 수 있는
    HTTPS 릴레이 URL을 준비하고 health가 정상인지 확인해줘.
@@ -61,7 +61,7 @@ E2E 한계도 처음에 말해줘: 현재 단계1은 E2E 암호화가 아니어�
 
 연결 후 첫 명령 예시는 Muse에게 “메모장 열어서 안녕 써줘”라고 말해보는 것입니다. 메모장을 여는 승인 탭과 화면 읽기로 연결을 확인한 뒤, 텍스트 입력 액션(`type`)으로 “안녕”까지 실제로 써집니다. 비밀번호 칸에는 입력하지 않습니다.
 
-직접 설치하려면 [`docs/install.html`](docs/install.html) 안내를 따라 APK([`docs/nyangson-0.4.0.apk`](docs/nyangson-0.4.0.apk), 버전·SHA-256은 [`docs/MANIFEST.json`](docs/MANIFEST.json))를 받으면 됩니다. 안드로이드 8 이상(minSdk 26) 전용입니다.
+직접 설치하려면 [`docs/install.html`](docs/install.html) 안내를 따라 APK([`docs/nyangson-0.5.0.apk`](docs/nyangson-0.5.0.apk), 버전·SHA-256은 [`docs/MANIFEST.json`](docs/MANIFEST.json))를 받으면 됩니다. 안드로이드 8 이상(minSdk 26) 전용입니다.
 
 ## 구조 — 뇌 / 관제판 / 손 / 신경
 
@@ -149,8 +149,8 @@ Gradle 없이 수동 빌드합니다. JDK와 Android SDK(build-tools, platforms)
 ```bash
 cd android
 ./build.sh
-# 출력: ../dist/nyangson-0.4.0.apk
-#       ../docs/nyangson-0.4.0.apk 복사 (GitHub Pages에서 바로 받게)
+# 출력: ../dist/nyangson-0.5.0.apk
+#       ../docs/nyangson-0.5.0.apk 복사 (GitHub Pages에서 바로 받게)
 #       ../docs/MANIFEST.json sha256 갱신
 ```
 
@@ -163,12 +163,12 @@ cd android
 배포본을 설치하기 전에 최소한 아래를 대조합니다.
 
 ```bash
-python3 tools/verify_apk.py docs/nyangson-0.4.0.apk --manifest docs/MANIFEST.json
+python3 tools/verify_apk.py docs/nyangson-0.5.0.apk --manifest docs/MANIFEST.json
 # 소스를 다시 빌드했다면 배포본과 내용 해시 비교(서명 파일·zip 타임스탬프 제외)
-python3 tools/verify_apk.py docs/nyangson-0.4.0.apk --manifest docs/MANIFEST.json --compare dist/nyangson-0.4.0.apk
-apksigner verify --print-certs docs/nyangson-0.4.0.apk
-aapt2 dump badging docs/nyangson-0.4.0.apk
-aapt2 dump permissions docs/nyangson-0.4.0.apk
+python3 tools/verify_apk.py docs/nyangson-0.5.0.apk --manifest docs/MANIFEST.json --compare dist/nyangson-0.5.0.apk
+apksigner verify --print-certs docs/nyangson-0.5.0.apk
+aapt2 dump badging docs/nyangson-0.5.0.apk
+aapt2 dump permissions docs/nyangson-0.5.0.apk
 ```
 
 `tools/verify_apk.py`는 MANIFEST SHA-256 일치와 APK 내부 항목(dex·리소스·AndroidManifest 등)의 내용 해시를 비교합니다. 서명 파일과 zip 타임스탬프 차이는 제외하므로, 전체 APK 바이트가 완전히 같은 재현 빌드까지 보장하지는 않습니다. 항목 해시가 다르면 어떤 항목이 다른지 출력하고 실패로 끝납니다.

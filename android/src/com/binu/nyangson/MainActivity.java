@@ -28,6 +28,7 @@ import android.widget.TextView;
 public class MainActivity extends Activity {
 
     private TextView checklist;
+    private TextView wizardGuide;
     private TextView routineList;
     private TextView status;
     private EditText pairInput;
@@ -61,7 +62,8 @@ public class MainActivity extends Activity {
         root.addView(title);
 
         TextView intro = new TextView(this);
-        intro.setText("아래 3개만 켜고 연결하면 끝. 그 뒤로는 이 화면을 안 봐도 돼요.\n"
+        intro.setText("순서는 접근성 켜기 → 배터리 예외 → 페어링입니다. 어려운 접근성부터 끝내고 연결은 마지막에 해요.\n"
+                + "“제한된 설정” 팝업은 고장이 아니라 안드로이드 13+에서 스토어 밖 설치 앱에 뜨는 정상 절차예요.\n"
                 + "구매·결제·삭제·송금·비밀번호는 냥손이 누르지 않습니다.");
         intro.setPadding(0, dp(8), 0, dp(16));
         root.addView(intro);
@@ -70,12 +72,35 @@ public class MainActivity extends Activity {
         checklist.setTextSize(16);
         root.addView(checklist);
 
-        root.addView(button("1. 접근성 설정 열기 (냥손 켜기)", v ->
+        TextView wizardLabel = new TextView(this);
+        wizardLabel.setText("접근성 켜기 마법사 (제한된 설정 풀기)");
+        wizardLabel.setTextSize(16);
+        wizardLabel.setPadding(0, dp(12), 0, dp(4));
+        root.addView(wizardLabel);
+
+        wizardGuide = new TextView(this);
+        root.addView(wizardGuide);
+
+        root.addView(button("1단계: 접근성에서 냥손 켜보기", v ->
                 startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))));
-        root.addView(button("2. 배터리 최적화 예외 요청", v -> requestBatteryExemption()));
+        root.addView(button("2단계: 냥손 앱 정보 바로 열기 (⋮ 제한된 설정 허용)", v ->
+                openAppInfo()));
+        root.addView(button("3단계: 접근성 다시 열기 (냥손 켜기)", v ->
+                startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))));
+
+        TextView wizardHint = new TextView(this);
+        wizardHint.setText("1단계에서 “제한된 설정” 팝업이 뜨면 정상이에요. 확인을 누르고 냥손으로 돌아와 2단계 버튼을 누르세요.\n"
+                + "2단계 화면 오른쪽 위 ⋮ → “제한된 설정 허용” → 지문/PIN 확인 후, 3단계에서 냥손을 켜세요.\n"
+                + "⋮ 메뉴가 안 보이면 1단계에서 냥손 토글을 먼저 한 번 눌러본 뒤 다시 2단계로 오세요.\n"
+                + "기기별 수동 경로: 레드미/MIUI·HyperOS는 설정 → 앱 → 앱 관리 → 냥손 → ⋮, "
+                + "삼성은 설정 → 애플리케이션 → 냥손 → ⋮ 입니다.");
+        wizardHint.setPadding(0, dp(8), 0, 0);
+        root.addView(wizardHint);
+
+        root.addView(button("4. 배터리 최적화 예외 요청", v -> requestBatteryExemption()));
 
         TextView relayLabel = new TextView(this);
-        relayLabel.setText("3. 한 번에 연결 (URL·코드 따로 입력 안 함)");
+        relayLabel.setText("5. 한 번에 연결 (접근성 켠 뒤, URL·코드 따로 입력 안 함)");
         relayLabel.setTextSize(16);
         relayLabel.setPadding(0, dp(16), 0, dp(4));
         root.addView(relayLabel);
@@ -340,6 +365,11 @@ public class MainActivity extends Activity {
                 (a11y ? "✅" : "⬜") + " 접근성 켜짐\n"
                         + (battery ? "✅" : "⬜") + " 배터리 최적화 예외\n"
                         + (connected ? "✅" : "⬜") + " 릴레이 연결 중");
+        if (wizardGuide != null) {
+            wizardGuide.setText(a11y
+                    ? "✅ 접근성이 켜졌어요. 이제 배터리 예외를 확인하고, 마지막에 페어링 링크로 연결하세요."
+                    : "아직 접근성이 꺼져 있어요. 1단계에서 냥손을 켜보고, “제한된 설정”이 뜨면 2단계 앱 정보에서 ⋮ → 제한된 설정 허용 후 3단계로 돌아오세요.");
+        }
         status.setText("상태: " + (connected ? RelayService.statusText : Config.lastStatus(this)));
     }
 
@@ -359,6 +389,13 @@ public class MainActivity extends Activity {
     private boolean isBatteryExempt() {
         PowerManager pm = getSystemService(PowerManager.class);
         return pm.isIgnoringBatteryOptimizations(getPackageName());
+    }
+
+    /** 설정 메뉴를 찾아 헤매지 않게 냥손 앱 정보 화면으로 바로 보낸다. */
+    private void openAppInfo() {
+        Intent i = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.parse("package:" + getPackageName()));
+        startActivity(i);
     }
 
     private void requestBatteryExemption() {
