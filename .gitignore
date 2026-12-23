@@ -1,0 +1,16 @@
+# Android 빌드 중간 산출물
+android/build/
+dist/*.idsig
+
+# 릴레이 런타임 데이터 (토큰 해시 포함 — 커밋 금지)
+relay/relay_data.json
+relay/relay_data.json.tmp
+relay_data.json
+relay_data.json.tmp
+
+__pycache__/
+*.pyc
+
+# 주의: android/nyangson.keystore 는 업데이트 서명 유지 위해 의도적으로 포함한다.
+# 기본 비밀번호는 비밀이 아니다 (README "소스 빌드법" 참고).
+# dist/nyangson-0.1.0.apk 와 docs/nyangson-0.1.0.apk 도 배포용으로 포함한다.

@@ -1,0 +1,83 @@
+# 냥손 (Nyangson) 0.1.0 — 자비스 폰 단계1
+
+설계: `~/workspace/proactivity/jarvis-phone-only-design-20261223.md` 단계1
+(페어링 + 읽기 전용 snapshot + 승인 후 탭). 외부 의존성 0, Java 단일 패키지
+`com.binu.nyangson`, Gradle 없이 수동 빌드.
+
+## 빌드
+
+```sh
+./build.sh   # 출력: ../dist/nyangson-0.1.0.apk + ../docs/ 복사 + MANIFEST sha256 갱신
+```
+
+- SDK `~/android-tools/sdk` (build-tools 36, platforms android-37.0), JDK `~/android-tools/jdk`
+- 파이프라인: aapt2 → javac → d8 → zipalign → apksigner
+- keystore가 없으면 `nyangson.keystore`를 생성한다. **스크립트 기본 비밀번호
+  (`nyangson-dev`)는 실제 비밀이 아니다** — 사이드로드 개발용이다. 정식 배포
+  전에는 자기 키스토어와 비밀번호로 교체하고, 키 분실 = 업데이트 불가이므로
+  백업할 것. `NYANGSON_KS_PASS` 환경변수로 덮을 수 있다.
+
+## 구성
+
+| 파일 | 역할 |
+|---|---|
+| `MainActivity` | 온보딩 체크리스트(접근성/배터리 예외/연결), 릴레이 URL+페어링 코드 입력, 연결/중지, 상태 표시 |
+| `HandService` | AccessibilityService. snapshot(최대 200노드, 비밀번호 마스킹), tap_text, tap_xy(dispatchGesture), back/home, open_app, wait/wait_text |
+| `JobExecutor` | 릴레이 단일 액션(snapshot/tap)을 내부 steps 1개로 변환·실행. 창 가드(target_package 불일치 즉시 중단), 만료 검사 |
+| `RelayService` | 포그라운드 서비스+상시 알림(중지 버튼), 폴링 루프 |
+| `RelayClient` | 아웃바운드 HTTP 클라이언트. 페어링 claim, Bearer 롱폴링, 결과 POST (org.json) |
+
+## 안전 가드 (풀 수 없게 고정)
+
+- 위험 텍스트(구매/결제/삭제/송금/비밀번호/인증번호/이체/출금/주문하기 등)는
+  tap_text 요청 자체와 매칭된 노드, tap_xy 좌표 아래 노드까지 검사해 거부.
+  `allow_dangerous` 같은 우회 스위치 없음.
+- 비밀번호 칸은 snapshot에서 `***`로 마스킹, 텍스트 검색 대상에서도 제외.
+- 창 가드: 작업에 `target_package`가 있으면 현재 앱이 일치해야 한다.
+  사용자가 앱을 바꾸면 즉시 중단.
+- 릴레이로 받는 액션은 `snapshot`/`tap`뿐이다. `payload.steps` 다단계 봉투나
+  back/home/open_app 같은 내부 액션은 릴레이 경로로 받지 않는다.
+- 단계1 제외: 스크린샷(canTakeScreenshot 없음), 텍스트 입력, ADB, 음성.
+
+## 릴레이 규약 (relay/relay.py와 동일)
+
+폰은 밖으로만 연결한다(인바운드 포트 없음). 릴레이 주소는 앱에서 입력.
+페어링 코드는 1회용이라 저장하지 않고, claim으로 받은 `device_token`만
+SharedPreferences에 저장한다. 이후 요청은 전부 Bearer 인증이다.
+
+```
+POST {relay}/pair/claim   {"code":"123456", "device":"<제조사 모델명>"}
+  -> {"pair_id":..., "device_token":..., "device":...}
+GET  {relay}/tasks/next?timeout=5   Authorization: Bearer <device_token>
+  -> 204                              작업 없음 (3초 뒤 재폴링)
+  -> {"id":..., "action":"snapshot|tap", "payload":{...},
+      "target_package":"com.example"(선택), "allowed_actions":[...],
+      "expires_at":epoch_seconds, ...}
+POST {relay}/tasks/{id}/result      Authorization: Bearer <device_token>
+  {"ok":true, "result":{...}}  또는  {"ok":false, "error":"...", "result":{"error":"...", ...}}
+```
+
+작업 변환(APK 내부): 릴레이는 `steps` 배열을 검증하지 않으므로 받지 않고,
+단일 액션을 steps 1개로 바꾼다.
+
+| 릴레이 task | 내부 step |
+|---|---|
+| `action:"snapshot"` | `{"action":"snapshot"}` |
+| `action:"tap"`, `payload.label`/`text`/`target`/`content_description` | `{"action":"tap_text","text":라벨,"exact":payload.exact}` |
+| `action:"tap"`, `payload.x`/`payload.y` | `{"action":"tap_xy","x":x,"y":y}` |
+
+`expires_at`은 릴레이 epoch 초를 내부 epoch ms로 바꿔 만료를 검사한다.
+결과 `result.steps[]`에 단계별 결과가, 실패 시 `result.error`에 사유가 들어간다
+(예: `SecurityException: danger_guard: 결제`, `guard_mismatch: ...`).
+기기 토큰이 401로 거부되면 폴링을 멈추고 새 페어링 코드를 요구한다.
+
+주의: `usesCleartextTraffic=true`라 http 릴레이도 붙는다(LAN 테스트용).
+실사용 릴레이는 https를 쓸 것.
+
+## 설치 후 순서 (사용자)
+
+1. APK 설치 → "알 수 없는 앱 설치 허용" → (Android 13+) 앱 정보 ⋮ → 제한된 설정 허용
+2. 냥손 실행 → 1번 버튼으로 접근성에서 냥손 켜기
+3. 2번 버튼으로 배터리 최적화 예외
+4. 릴레이 URL + 공간에 뜬 페어링 코드 입력 → 연결 시작 (코드는 저장 안 함, 기기 토큰만 저장)
+5. 이후 안 쳐다봐도 됨. 중지는 앱 버튼 또는 상시 알림의 중지 버튼.

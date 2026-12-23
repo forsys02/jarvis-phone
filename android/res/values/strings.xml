@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">냥손</string>
+    <string name="accessibility_desc">승인한 작업을 대신 눌러주는 자비스 손. 구매·결제·삭제·송금·비밀번호는 누르지 않습니다.</string>
+</resources>

@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>냥손 — 폰+Muse 자비스 (단계1)</title>
+<style>
+  :root{--bg:#fdfcfa;--card:#fff;--ink:#22252b;--muted:#6b7280;--line:#e7e2d9;--accent:#e86a2c;--accent-ink:#fff}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font-family:system-ui,-apple-system,"Segoe UI",sans-serif;line-height:1.65}
+  main{max-width:720px;margin:0 auto;padding:28px 18px 64px}
+  h1{font-size:30px;margin:8px 0 6px}
+  .sub{color:var(--muted);margin:0 0 22px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:20px;margin:14px 0}
+  .big-btn{display:block;text-align:center;background:var(--accent);color:var(--accent-ink);
+    font-size:21px;font-weight:700;padding:18px 16px;border-radius:14px;text-decoration:none}
+  .big-btn:active{opacity:.85}
+  .meta{color:var(--muted);font-size:14px;text-align:center;margin-top:10px;word-break:break-all}
+  ol{padding-left:22px} li{margin:8px 0}
+  .copy-btn{width:100%;padding:14px;font-size:16px;font-weight:600;border:1px solid var(--line);
+    border-radius:12px;background:#fff8f2;cursor:pointer}
+  pre{white-space:pre-wrap;background:#faf7f1;border:1px solid var(--line);border-radius:12px;padding:14px;font-size:14px}
+  .warn{background:#fff4e5;border-color:#f2d5a7}
+  a{color:var(--accent)}
+</style>
+</head>
+<body>
+<main>
+  <h1>🐾 냥손 — 폰+Muse 자비스</h1>
+  <p class="sub">PC 없이, 내 Muse와 핸드폰만으로. 단계1은 <b>페어링 + 화면 읽기 + 승인 후 탭 1회</b>까지예요.
+  구매·결제·삭제·비밀번호 입력은 어떤 경우에도 자동으로 하지 않습니다.</p>
+
+  <div class="card">
+    <a id="installBtn" class="big-btn" href="nyangson-0.1.0.apk">냥손 설치하기 (APK 다운로드)</a>
+    <p class="meta" id="manifestMeta">버전 정보를 불러오는 중…</p>
+    <p class="meta">자세한 단계 안내는 <a href="install.html">설치 안내 페이지</a>를 보세요.</p>
+  </div>
+
+  <div class="card">
+    <h2>설치 순서 한눈에</h2>
+    <ol>
+      <li>위 버튼으로 APK를 받아 설치합니다. (“알 수 없는 앱 설치 허용”을 물으면 이 브라우저에 허용)</li>
+      <li>냥손을 열고 접근성을 켜려 하면 “제한된 설정”이 막을 수 있어요.
+          설정 → 앱 → 냥손 → ⋮ → <b>제한된 설정 허용</b> 후 다시 접근성에서 켭니다.</li>
+      <li>Muse 채팅/자비스 공간에서 <b>페어링 코드 6자리</b>를 받아 냥손에 입력합니다.</li>
+      <li>첫 테스트: Muse에게 “계산기 열어서 화면 읽어줘”라고 말해보세요.</li>
+    </ol>
+  </div>
+
+  <div class="card">
+    <h2>Muse에게 이렇게 말하세요</h2>
+    <pre id="promptText">냥손(자비스 폰) 단계1을 시작하고 싶어.
+1) 자비스 공간(관제판)을 만들어서 페어링 코드 발급 버튼, 작업 승인 카드, 진행/결과 표시를 넣어줘.
+2) 릴레이에서 페어링 코드를 발급해 이 채팅과 공간에 보여줘. 내가 냥손 앱에 코드를 입력할게.
+3) 연결되면 첫 작업으로 지금 폰 화면을 읽는 snapshot 작업을 보내고, 결과를 요약해줘.
+4) 탭이 필요한 작업은 실행 전에 무엇을 누를지 승인 카드로 먼저 보여주고, 내가 승인한 뒤에만 보내줘.
+구매·결제·삭제·송금·비밀번호 입력은 절대 자동으로 하지 마.</pre>
+    <button class="copy-btn" id="copyBtn" type="button">프롬프트 복사하기</button>
+  </div>
+
+  <div class="card warn">
+    <h2>안전 약속</h2>
+    <ul>
+      <li>접근성을 끄면 냥손은 즉시 무력화됩니다. 그게 킬 스위치예요.</li>
+      <li>작업은 대상 앱·허용 액션·만료 시간이 박힌 허가증으로만 움직입니다.</li>
+      <li>비밀번호/인증 화면은 읽지도, 누르지도 않습니다. 그 구간은 항상 본인 몫이에요.</li>
+      <li>안드로이드 전용입니다 (iOS는 접근성 서비스 상당물이 없어요).</li>
+    </ul>
+  </div>
+</main>
+<script>
+  // MANIFEST.json의 apk_url을 설치 버튼에 반영 (실패하면 상대경로 기본값 유지)
+  fetch('MANIFEST.json').then(r => r.json()).then(m => {
+    if (m.apk_url) document.getElementById('installBtn').href = m.apk_url;
+    var meta = '버전 ' + (m.version || '?');
+    if (m.sha256) meta += ' · SHA-256 ' + m.sha256;
+    if (m.notes) meta += ' · ' + m.notes;
+    document.getElementById('manifestMeta').textContent = meta;
+  }).catch(() => {
+    document.getElementById('manifestMeta').textContent = '버전 0.1.0';
+  });
+  document.getElementById('copyBtn').addEventListener('click', function () {
+    var text = document.getElementById('promptText').textContent.trim();
+    var btn = this;
+    function done(){ btn.textContent = '복사됐어요 ✓ Muse 채팅에 붙여넣으세요'; }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(done).catch(() => fallback());
+    } else fallback();
+    function fallback(){
+      var ta = document.createElement('textarea');
+      ta.value = text; document.body.appendChild(ta); ta.select();
+      try { document.execCommand('copy'); done(); } catch(e) {}
+      ta.remove();
+    }
+  });
+</script>
+</body>
+</html>

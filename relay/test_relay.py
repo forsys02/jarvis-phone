@@ -1,0 +1,133 @@
+#!/usr/bin/env python3
+"""Round-trip test: real HTTP server, pairing -> task -> result."""
+import json
+import os
+import tempfile
+import threading
+import unittest
+import urllib.error
+import urllib.request
+from http.server import ThreadingHTTPServer
+
+import relay as relay_mod
+
+
+def call(base, method, path, body=None, token=None):
+    req = urllib.request.Request(base + path, method=method)
+    data = None
+    if body is not None:
+        data = json.dumps(body).encode("utf-8")
+        req.add_header("Content-Type", "application/json")
+    if token:
+        req.add_header("Authorization", "Bearer " + token)
+    try:
+        with urllib.request.urlopen(req, data=data, timeout=10) as resp:
+            raw = resp.read()
+            return resp.status, json.loads(raw) if raw else None
+    except urllib.error.HTTPError as e:
+        raw = e.read()
+        return e.code, json.loads(raw) if raw else None
+
+
+class RelayTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.data = os.path.join(cls.tmp.name, "relay_data.json")
+        cls.relay = relay_mod.Relay(cls.data, pair_ttl=600, task_ttl=600)
+        cls.server = ThreadingHTTPServer(("127.0.0.1", 0),
+                                         relay_mod.make_handler(cls.relay))
+        cls.base = "http://127.0.0.1:%d" % cls.server.server_address[1]
+        cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
+        cls.thread.start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.shutdown()
+        cls.tmp.cleanup()
+
+    def pair(self):
+        status, created = call(self.base, "POST", "/pair/new", {})
+        self.assertEqual(status, 201)
+        self.assertRegex(created["code"], r"^\d{6}$")
+        status, claimed = call(self.base, "POST", "/pair/claim",
+                               {"code": created["code"], "device": "test-phone"})
+        self.assertEqual(status, 200)
+        return created, claimed
+
+    def test_health(self):
+        status, body = call(self.base, "GET", "/health")
+        self.assertEqual(status, 200)
+        self.assertTrue(body["ok"])
+
+    def test_pair_task_result_round_trip(self):
+        created, claimed = self.pair()
+        muse, device = created["muse_token"], claimed["device_token"]
+
+        status, task = call(self.base, "POST", "/tasks",
+                            {"action": "snapshot", "target_package": "com.example",
+                             "idempotency_key": "k1"}, token=muse)
+        self.assertEqual(status, 201)
+        self.assertEqual(task["status"], "queued")
+
+        # idempotent replay returns the same task, no duplicate
+        status, again = call(self.base, "POST", "/tasks",
+                             {"action": "snapshot", "idempotency_key": "k1"},
+                             token=muse)
+        self.assertEqual(again["id"], task["id"])
+
+        status, nxt = call(self.base, "GET", "/tasks/next?timeout=2", token=device)
+        self.assertEqual(status, 200)
+        self.assertEqual(nxt["id"], task["id"])
+        self.assertEqual(nxt["status"], "delivered")
+
+        status, done = call(self.base, "POST", "/tasks/%s/result" % task["id"],
+                            {"ok": True, "result": {"nodes": 3}}, token=device)
+        self.assertEqual(status, 200)
+        self.assertEqual(done["status"], "done")
+
+        status, fetched = call(self.base, "GET", "/tasks/" + task["id"], token=muse)
+        self.assertEqual(status, 200)
+        self.assertEqual(fetched["result"], {"nodes": 3})
+
+        # queue now empty -> 204 after short poll
+        status, empty = call(self.base, "GET", "/tasks/next?timeout=0", token=device)
+        self.assertEqual(status, 204)
+
+    def test_code_single_use_and_bad_tokens(self):
+        created, _ = self.pair()
+        status, _ = call(self.base, "POST", "/pair/claim",
+                         {"code": created["code"], "device": "second"})
+        self.assertEqual(status, 409)
+        status, _ = call(self.base, "POST", "/tasks",
+                         {"action": "snapshot"}, token="wrong")
+        self.assertEqual(status, 401)
+        status, _ = call(self.base, "GET", "/tasks/next?timeout=0", token="wrong")
+        self.assertEqual(status, 401)
+
+    def test_danger_guard(self):
+        created, _ = self.pair()
+        muse = created["muse_token"]
+        for payload in ({"label": "구매하기"}, {"label": "결제"}, {"is_password": True}):
+            status, body = call(self.base, "POST", "/tasks",
+                                {"action": "tap", "payload": payload}, token=muse)
+            self.assertEqual(status, 403, payload)
+        status, _ = call(self.base, "POST", "/tasks",
+                         {"action": "shell", "payload": {}}, token=muse)
+        self.assertEqual(status, 403)
+        status, task = call(self.base, "POST", "/tasks",
+                            {"action": "tap", "payload": {"label": "검색"}},
+                            token=muse)
+        self.assertEqual(status, 201)
+
+    def test_tokens_hashed_on_disk(self):
+        created, claimed = self.pair()
+        with open(self.data, encoding="utf-8") as f:
+            raw = f.read()
+        self.assertNotIn(created["muse_token"], raw)
+        self.assertNotIn(claimed["device_token"], raw)
+        self.assertNotIn('"%s"' % created["code"], raw)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

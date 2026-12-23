@@ -1,0 +1,223 @@
+package com.binu.nyangson;
+
+import android.app.Activity;
+import android.content.ComponentName;
+import android.content.Intent;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.PowerManager;
+import android.provider.Settings;
+import android.text.InputType;
+import android.view.ViewGroup;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+
+/**
+ * 설치 후 한 번만 보는 온보딩 화면. 체크리스트 3개 + 릴레이 연결 + 중지.
+ * 그 뒤로는 안 쳐다보는 도구라 단순하게 유지한다.
+ */
+public class MainActivity extends Activity {
+
+    private TextView checklist;
+    private TextView status;
+    private EditText urlInput;
+    private EditText codeInput;
+    private boolean pairingInProgress;
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final Runnable refresher = new Runnable() {
+        @Override public void run() {
+            refresh();
+            handler.postDelayed(this, 1000);
+        }
+    };
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        if (Build.VERSION.SDK_INT >= 33) {
+            requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 1);
+        }
+
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        int pad = dp(20);
+        root.setPadding(pad, pad, pad, pad);
+
+        TextView title = new TextView(this);
+        title.setText("냥손 — 자비스 손");
+        title.setTextSize(22);
+        root.addView(title);
+
+        TextView intro = new TextView(this);
+        intro.setText("아래 3개만 켜고 연결하면 끝. 그 뒤로는 이 화면을 안 봐도 돼요.\n"
+                + "구매·결제·삭제·송금·비밀번호는 냥손이 누르지 않습니다.");
+        intro.setPadding(0, dp(8), 0, dp(16));
+        root.addView(intro);
+
+        checklist = new TextView(this);
+        checklist.setTextSize(16);
+        root.addView(checklist);
+
+        root.addView(button("1. 접근성 설정 열기 (냥손 켜기)", v ->
+                startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))));
+        root.addView(button("2. 배터리 최적화 예외 요청", v -> requestBatteryExemption()));
+
+        TextView relayLabel = new TextView(this);
+        relayLabel.setText("3. 릴레이 연결");
+        relayLabel.setTextSize(16);
+        relayLabel.setPadding(0, dp(16), 0, dp(4));
+        root.addView(relayLabel);
+
+        urlInput = new EditText(this);
+        urlInput.setHint("릴레이 URL (예: https://relay.example.com)");
+        urlInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        urlInput.setSingleLine(true);
+        urlInput.setText(Config.relayUrl(this));
+        root.addView(urlInput);
+
+        codeInput = new EditText(this);
+        // 코드는 1회용이라 저장하지 않는다. 이미 페어링됐으면 비워둔 채 재연결한다.
+        codeInput.setHint(Config.configured(this)
+                ? "페어링 코드 (이미 연결됨 — 다시 연결할 때만 입력)"
+                : "페어링 코드 (공간에 뜬 6자리)");
+        codeInput.setSingleLine(true);
+        root.addView(codeInput);
+
+        root.addView(button("연결 시작", v -> connect()));
+        root.addView(button("중지", v -> {
+            RelayService.stop(this);
+            refresh();
+        }));
+
+        status = new TextView(this);
+        status.setPadding(0, dp(16), 0, 0);
+        root.addView(status);
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(root, new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        setContentView(scroll);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        handler.post(refresher);
+        // 연결을 원해둔 상태인데 서비스가 죽어 있으면 되살린다.
+        if (Config.configured(this) && Config.desiredOn(this) && !RelayService.running) {
+            RelayService.start(this);
+        }
+    }
+
+    @Override
+    protected void onPause() {
+        handler.removeCallbacks(refresher);
+        super.onPause();
+    }
+
+    private void connect() {
+        if (pairingInProgress) return;
+        String url = urlInput.getText().toString().trim();
+        String code = codeInput.getText().toString().trim();
+        if (url.isEmpty()) {
+            status.setText("릴레이 URL을 넣어주세요.");
+            return;
+        }
+        if (code.isEmpty()) {
+            // 저장된 기기 토큰으로 재연결. URL이 바뀌었으면 토큰이 안 맞으니 코드 필요.
+            if (Config.configured(this) && url.equals(Config.relayUrl(this))) {
+                RelayService.start(this);
+                refresh();
+            } else {
+                status.setText("페어링 코드를 넣어주세요.");
+            }
+            return;
+        }
+        pairingInProgress = true;
+        status.setText("상태: 페어링 중…");
+        RelayService.stop(this);
+        String device = deviceName();
+        new Thread(() -> {
+            try {
+                String token = RelayClient.claim(url, code, device);
+                Config.savePairing(this, url, token);
+                runOnUiThread(() -> {
+                    pairingInProgress = false;
+                    codeInput.setText("");
+                    RelayService.start(this);
+                    refresh();
+                });
+            } catch (Exception e) {
+                runOnUiThread(() -> {
+                    pairingInProgress = false;
+                    status.setText("페어링 실패: " + e.getMessage()
+                            + " (코드는 10분·1회용이에요)");
+                });
+            }
+        }, "nyangson-pair").start();
+    }
+
+    private static String deviceName() {
+        String maker = Build.MANUFACTURER == null ? "" : Build.MANUFACTURER.trim();
+        String model = Build.MODEL == null ? "" : Build.MODEL.trim();
+        String name = (maker + " " + model).trim();
+        return name.isEmpty() ? "android" : name;
+    }
+
+    private void refresh() {
+        boolean a11y = isAccessibilityEnabled();
+        boolean battery = isBatteryExempt();
+        boolean connected = RelayService.running;
+        checklist.setText(
+                (a11y ? "✅" : "⬜") + " 접근성 켜짐\n"
+                        + (battery ? "✅" : "⬜") + " 배터리 최적화 예외\n"
+                        + (connected ? "✅" : "⬜") + " 릴레이 연결 중");
+        status.setText("상태: " + (connected ? RelayService.statusText : Config.lastStatus(this)));
+    }
+
+    private boolean isAccessibilityEnabled() {
+        if (HandService.instance != null) return true;
+        String enabled = Settings.Secure.getString(
+                getContentResolver(), Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
+        if (enabled == null) return false;
+        ComponentName me = new ComponentName(this, HandService.class);
+        for (String part : enabled.split(":")) {
+            ComponentName cn = ComponentName.unflattenFromString(part);
+            if (me.equals(cn)) return true;
+        }
+        return false;
+    }
+
+    private boolean isBatteryExempt() {
+        PowerManager pm = getSystemService(PowerManager.class);
+        return pm.isIgnoringBatteryOptimizations(getPackageName());
+    }
+
+    private void requestBatteryExemption() {
+        if (isBatteryExempt()) return;
+        Intent i = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                Uri.parse("package:" + getPackageName()));
+        startActivity(i);
+    }
+
+    private Button button(String text, android.view.View.OnClickListener listener) {
+        Button b = new Button(this);
+        b.setText(text);
+        b.setOnClickListener(listener);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(8);
+        b.setLayoutParams(lp);
+        return b;
+    }
+
+    private int dp(int v) {
+        return (int) (v * getResources().getDisplayMetrics().density);
+    }
+}

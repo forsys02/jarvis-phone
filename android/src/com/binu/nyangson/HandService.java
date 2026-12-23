@@ -1,0 +1,312 @@
+package com.binu.nyangson;
+
+import android.accessibilityservice.AccessibilityService;
+import android.accessibilityservice.GestureDescription;
+import android.content.Intent;
+import android.graphics.Path;
+import android.graphics.Rect;
+import android.view.accessibility.AccessibilityEvent;
+import android.view.accessibility.AccessibilityNodeInfo;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.util.ArrayDeque;
+import java.util.Locale;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+
+/**
+ * 접근성 손. snapshot / tap_text / tap_xy / back / home / open_app / wait 실행.
+ * 위험 텍스트 가드는 풀 수 없게 고정한다 (allow_dangerous 같은 우회 없음).
+ */
+public class HandService extends AccessibilityService {
+
+    static volatile HandService instance;
+
+    static final int MAX_NODES = 200;
+
+    /** 이 텍스트를 가진 것은 절대 누르지 않는다. */
+    private static final String[] DANGER = {
+            "구매", "결제", "삭제", "송금", "비밀번호", "패스워드", "인증번호",
+            "이체", "출금", "주문하기", "바로구매", "탈퇴", "초기화",
+            "password", "passwd", "pay now", "purchase", "delete", "transfer"
+    };
+
+    static boolean isDangerous(String s) {
+        if (s == null) return false;
+        String low = s.toLowerCase(Locale.ROOT);
+        for (String d : DANGER) {
+            if (low.contains(d)) return true;
+        }
+        return false;
+    }
+
+    @Override
+    protected void onServiceConnected() {
+        instance = this;
+        // 접근성이 다시 켜졌고 사용자가 연결을 원해둔 상태면 릴레이도 되살린다.
+        if (Config.configured(this) && Config.desiredOn(this)) {
+            try {
+                RelayService.start(this);
+            } catch (Exception ignored) {
+                // 백그라운드 FGS 시작이 막히면 사용자가 앱을 열 때 다시 시작된다.
+            }
+        }
+    }
+
+    @Override
+    public void onAccessibilityEvent(AccessibilityEvent event) {
+        // 단계1은 폴링+스냅샷 방식이라 이벤트로 할 일이 없다.
+    }
+
+    @Override
+    public void onInterrupt() {}
+
+    @Override
+    public boolean onUnbind(Intent intent) {
+        if (instance == this) instance = null;
+        return super.onUnbind(intent);
+    }
+
+    String currentPackage() {
+        AccessibilityNodeInfo root = getRootInActiveWindow();
+        if (root == null) return null;
+        CharSequence p = root.getPackageName();
+        root.recycle();
+        return p == null ? null : p.toString();
+    }
+
+    // ---------- snapshot ----------
+
+    JSONObject snapshot() throws Exception {
+        AccessibilityNodeInfo root = getRootInActiveWindow();
+        JSONObject out = new JSONObject();
+        if (root == null) {
+            out.put("pkg", JSONObject.NULL);
+            out.put("nodes", new JSONArray());
+            out.put("error", "no_active_window");
+            return out;
+        }
+        out.put("pkg", String.valueOf(root.getPackageName()));
+        JSONArray nodes = new JSONArray();
+        ArrayDeque<AccessibilityNodeInfo> queue = new ArrayDeque<>();
+        queue.add(root);
+        boolean truncated = false;
+        while (!queue.isEmpty()) {
+            AccessibilityNodeInfo n = queue.poll();
+            if (nodes.length() >= MAX_NODES) {
+                truncated = true;
+                n.recycle();
+                continue;
+            }
+            String text = str(n.getText());
+            String desc = str(n.getContentDescription());
+            // 비밀번호 칸은 내용을 절대 내보내지 않는다.
+            if (n.isPassword()) text = "***";
+            Rect b = new Rect();
+            n.getBoundsInScreen(b);
+            boolean interesting = !text.isEmpty() || !desc.isEmpty() || n.isClickable();
+            if (interesting && b.width() > 0 && b.height() > 0) {
+                JSONObject o = new JSONObject();
+                o.put("text", text);
+                o.put("desc", desc);
+                o.put("cls", shortClass(str(n.getClassName())));
+                o.put("bounds", new JSONArray().put(b.left).put(b.top).put(b.right).put(b.bottom));
+                o.put("clickable", n.isClickable());
+                o.put("enabled", n.isEnabled());
+                if (n.isPassword()) o.put("password", true);
+                nodes.put(o);
+            }
+            for (int i = 0; i < n.getChildCount(); i++) {
+                AccessibilityNodeInfo child = n.getChild(i);
+                if (child != null) queue.add(child);
+            }
+            n.recycle();
+        }
+        out.put("nodes", nodes);
+        out.put("truncated", truncated);
+        return out;
+    }
+
+    // ---------- tap ----------
+
+    /** text/desc에 query가 든 노드를 찾아 누른다. exact면 전체 일치만. */
+    JSONObject tapText(String query, boolean exact) throws Exception {
+        if (query == null || query.isEmpty()) throw new IllegalArgumentException("text required");
+        if (isDangerous(query)) throw new SecurityException("danger_guard: " + query);
+        AccessibilityNodeInfo root = getRootInActiveWindow();
+        if (root == null) throw new IllegalStateException("no_active_window");
+        AccessibilityNodeInfo found = findByText(root, query, exact);
+        if (found == null) {
+            root.recycle();
+            throw new IllegalStateException("not_found: " + query);
+        }
+        String matched = str(found.getText());
+        if (matched.isEmpty()) matched = str(found.getContentDescription());
+        if (isDangerous(matched)) {
+            found.recycle();
+            root.recycle();
+            throw new SecurityException("danger_guard: " + matched);
+        }
+        Rect b = new Rect();
+        found.getBoundsInScreen(b);
+        boolean clicked = clickNodeOrAncestor(found);
+        found.recycle();
+        root.recycle();
+        if (!clicked) clicked = dispatchTap(b.centerX(), b.centerY());
+        JSONObject out = new JSONObject();
+        out.put("tapped_text", matched);
+        out.put("x", b.centerX());
+        out.put("y", b.centerY());
+        out.put("ok", clicked);
+        if (!clicked) throw new IllegalStateException("tap_failed: " + query);
+        return out;
+    }
+
+    JSONObject tapXy(int x, int y) throws Exception {
+        // 좌표 아래 노드의 글자가 위험하면 좌표 탭으로도 우회 못 한다.
+        AccessibilityNodeInfo root = getRootInActiveWindow();
+        if (root != null) {
+            String danger = dangerTextAt(root, x, y);
+            root.recycle();
+            if (danger != null) throw new SecurityException("danger_guard: " + danger);
+        }
+        if (!dispatchTap(x, y)) throw new IllegalStateException("tap_failed_xy");
+        JSONObject out = new JSONObject();
+        out.put("x", x);
+        out.put("y", y);
+        out.put("ok", true);
+        return out;
+    }
+
+    private boolean dispatchTap(int x, int y) throws Exception {
+        Path path = new Path();
+        path.moveTo(x, y);
+        GestureDescription gesture = new GestureDescription.Builder()
+                .addStroke(new GestureDescription.StrokeDescription(path, 0, 60))
+                .build();
+        final CountDownLatch latch = new CountDownLatch(1);
+        final boolean[] ok = {false};
+        boolean dispatched = dispatchGesture(gesture, new GestureResultCallback() {
+            @Override public void onCompleted(GestureDescription g) { ok[0] = true; latch.countDown(); }
+            @Override public void onCancelled(GestureDescription g) { latch.countDown(); }
+        }, null);
+        if (!dispatched) return false;
+        latch.await(3, TimeUnit.SECONDS);
+        return ok[0];
+    }
+
+    private boolean clickNodeOrAncestor(AccessibilityNodeInfo node) {
+        AccessibilityNodeInfo cur = AccessibilityNodeInfo.obtain(node);
+        for (int depth = 0; depth < 6 && cur != null; depth++) {
+            if (cur.isClickable() && cur.isEnabled()) {
+                boolean ok = cur.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+                cur.recycle();
+                return ok;
+            }
+            AccessibilityNodeInfo parent = cur.getParent();
+            cur.recycle();
+            cur = parent;
+        }
+        if (cur != null) cur.recycle();
+        return false;
+    }
+
+    private AccessibilityNodeInfo findByText(AccessibilityNodeInfo root, String query, boolean exact) {
+        ArrayDeque<AccessibilityNodeInfo> queue = new ArrayDeque<>();
+        queue.add(AccessibilityNodeInfo.obtain(root));
+        AccessibilityNodeInfo partial = null;
+        while (!queue.isEmpty()) {
+            AccessibilityNodeInfo n = queue.poll();
+            String text = n.isPassword() ? "" : str(n.getText());
+            String desc = str(n.getContentDescription());
+            boolean hit = exact
+                    ? (text.equals(query) || desc.equals(query))
+                    : (text.contains(query) || desc.contains(query));
+            if (hit && n.isEnabled()) {
+                Rect b = new Rect();
+                n.getBoundsInScreen(b);
+                if (b.width() > 0 && b.height() > 0) {
+                    // 정확히 일치하는 쪽을 부분 일치보다 우선한다.
+                    if (text.equals(query) || desc.equals(query)) {
+                        drain(queue);
+                        if (partial != null) partial.recycle();
+                        return n;
+                    }
+                    if (partial == null) partial = AccessibilityNodeInfo.obtain(n);
+                }
+            }
+            for (int i = 0; i < n.getChildCount(); i++) {
+                AccessibilityNodeInfo child = n.getChild(i);
+                if (child != null) queue.add(child);
+            }
+            n.recycle();
+        }
+        return partial;
+    }
+
+    private String dangerTextAt(AccessibilityNodeInfo root, int x, int y) {
+        ArrayDeque<AccessibilityNodeInfo> queue = new ArrayDeque<>();
+        queue.add(AccessibilityNodeInfo.obtain(root));
+        String found = null;
+        while (!queue.isEmpty()) {
+            AccessibilityNodeInfo n = queue.poll();
+            Rect b = new Rect();
+            n.getBoundsInScreen(b);
+            if (b.contains(x, y)) {
+                String text = n.isPassword() ? "" : str(n.getText());
+                String desc = str(n.getContentDescription());
+                if (isDangerous(text)) found = text;
+                else if (isDangerous(desc)) found = desc;
+                for (int i = 0; i < n.getChildCount(); i++) {
+                    AccessibilityNodeInfo child = n.getChild(i);
+                    if (child != null) queue.add(child);
+                }
+            }
+            n.recycle();
+        }
+        return found;
+    }
+
+    private void drain(ArrayDeque<AccessibilityNodeInfo> queue) {
+        while (!queue.isEmpty()) queue.poll().recycle();
+    }
+
+    // ---------- 기타 액션 ----------
+
+    boolean global(int action) {
+        return performGlobalAction(action);
+    }
+
+    JSONObject openApp(String pkg) throws Exception {
+        if (pkg == null || pkg.isEmpty()) throw new IllegalArgumentException("pkg required");
+        Intent intent = getPackageManager().getLaunchIntentForPackage(pkg);
+        if (intent == null) throw new IllegalStateException("app_not_found: " + pkg);
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
+        startActivity(intent);
+        JSONObject out = new JSONObject();
+        out.put("opened", pkg);
+        out.put("ok", true);
+        return out;
+    }
+
+    boolean hasText(String query) {
+        AccessibilityNodeInfo root = getRootInActiveWindow();
+        if (root == null) return false;
+        AccessibilityNodeInfo found = findByText(root, query, false);
+        boolean ok = found != null;
+        if (found != null) found.recycle();
+        root.recycle();
+        return ok;
+    }
+
+    private static String str(CharSequence cs) {
+        return cs == null ? "" : cs.toString().trim();
+    }
+
+    private static String shortClass(String cls) {
+        int i = cls.lastIndexOf('.');
+        return i >= 0 ? cls.substring(i + 1) : cls;
+    }
+}

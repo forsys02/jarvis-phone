@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>냥손 설치 안내 — 단계별</title>
+<style>
+  :root{--bg:#fdfcfa;--card:#fff;--ink:#22252b;--muted:#6b7280;--line:#e7e2d9;--accent:#e86a2c;--accent-ink:#fff}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font-family:system-ui,-apple-system,"Segoe UI",sans-serif;line-height:1.65}
+  main{max-width:720px;margin:0 auto;padding:28px 18px 64px}
+  h1{font-size:28px;margin:8px 0 6px}
+  .sub{color:var(--muted);margin:0 0 22px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:20px;margin:14px 0}
+  .step-num{display:inline-block;background:var(--accent);color:#fff;font-weight:700;
+    width:30px;height:30px;line-height:30px;text-align:center;border-radius:50%;margin-right:8px}
+  .big-btn{display:block;text-align:center;background:var(--accent);color:var(--accent-ink);
+    font-size:21px;font-weight:700;padding:18px 16px;border-radius:14px;text-decoration:none}
+  .meta{color:var(--muted);font-size:14px;text-align:center;margin-top:10px;word-break:break-all}
+  .copy-btn{width:100%;padding:14px;font-size:16px;font-weight:600;border:1px solid var(--line);
+    border-radius:12px;background:#fff8f2;cursor:pointer}
+  pre{white-space:pre-wrap;background:#faf7f1;border:1px solid var(--line);border-radius:12px;padding:14px;font-size:14px}
+  .tip{background:#f2f8f0;border-color:#cfe3c8}
+  .warn{background:#fff4e5;border-color:#f2d5a7}
+  code{background:#faf7f1;padding:1px 6px;border-radius:6px}
+  a{color:var(--accent)}
+</style>
+</head>
+<body>
+<main>
+  <h1>🐾 냥손 설치 안내</h1>
+  <p class="sub">처음 한 번만 아래 순서를 따라오면 됩니다. 막히는 화면이 나오면 그 단계 설명을 그대로 보세요.
+  안드로이드 11 이상 전용이에요.</p>
+
+  <div class="card">
+    <a id="installBtn" class="big-btn" href="nyangson-0.1.0.apk">냥손 설치하기 (APK 다운로드)</a>
+    <p class="meta" id="manifestMeta">버전 정보를 불러오는 중…</p>
+  </div>
+
+  <div class="card">
+    <h2><span class="step-num">1</span>알 수 없는 앱 설치 허용</h2>
+    <p>위 버튼으로 APK를 받으면 “알 수 없는 앱 설치” 경고가 뜰 수 있어요.
+    <b>설정</b>을 눌러 지금 쓰는 브라우저(크롬 등)에 <b>“이 출처 허용”</b>을 켜고,
+    뒤로 돌아와 <b>설치</b>를 누르세요. Play 프로텍트 경고가 뜨면 “무시하고 설치”를 선택합니다.</p>
+    <p>설치 확인 팝업은 항상 본인이 누르는 게 정상이에요. 냥손이 몰래 설치하지 않습니다.</p>
+  </div>
+
+  <div class="card">
+    <h2><span class="step-num">2</span>제한된 설정 허용 (안드로이드 13+)</h2>
+    <p>스토어 밖에서 설치한 앱은 접근성을 바로 켤 수 없게 막혀 있어요. 순서가 중요합니다:</p>
+    <ol>
+      <li>냥손을 열고 <b>접근성 켜기</b>를 눌러봅니다. “제한된 설정” 팝업이 뜨면 확인을 누르세요.</li>
+      <li><b>설정 → 앱 → 냥손</b>으로 갑니다.</li>
+      <li>오른쪽 위 <b>⋮ 메뉴 → 제한된 설정 허용</b>을 누르고 지문/PIN으로 확인합니다.</li>
+      <li>이제 다음 단계로 가면 접근성을 켤 수 있어요.</li>
+    </ol>
+  </div>
+
+  <div class="card">
+    <h2><span class="step-num">3</span>접근성 켜기</h2>
+    <p><b>설정 → 접근성 → 설치된 앱 → 냥손</b>을 켜세요. 냥손 첫 화면의 체크리스트가
+    접근성 상태를 스스로 판정해 보여줍니다. 꺼져 있으면 해당 설정 화면으로 바로 보내는 버튼이 떠요.</p>
+    <p>접근성을 끄면 냥손은 즉시 아무것도 못 하게 됩니다. 언제든 끌 수 있어요.</p>
+  </div>
+
+  <div class="card">
+    <h2><span class="step-num">4</span>배터리 최적화 예외 (삼성 등)</h2>
+    <p>오래 잠기면 시스템이 냥손을 얼려버릴 수 있어요.
+    <b>설정 → 앱 → 냥손 → 배터리 → 제한 없음</b>으로 바꿔두면 작업 중 끊기지 않습니다.</p>
+  </div>
+
+  <div class="card">
+    <h2><span class="step-num">5</span>페어링 — 내 Muse와 연결</h2>
+    <p>Muse 채팅이나 자비스 공간에서 <b>페어링 코드 6자리</b>를 발급받아 냥손 첫 화면에 입력하세요.
+    코드는 10분 안에 한 번만 쓸 수 있어요. 연결되면 “연결됨” 표시가 뜹니다.</p>
+    <p>아직 공간이 없다면 아래 프롬프트를 Muse에게 보내세요.</p>
+    <pre id="promptText">냥손(자비스 폰) 단계1을 시작하고 싶어.
+1) 자비스 공간(관제판)을 만들어서 페어링 코드 발급 버튼, 작업 승인 카드, 진행/결과 표시를 넣어줘.
+2) 릴레이에서 페어링 코드를 발급해 이 채팅과 공간에 보여줘. 내가 냥손 앱에 코드를 입력할게.
+3) 연결되면 첫 작업으로 지금 폰 화면을 읽는 snapshot 작업을 보내고, 결과를 요약해줘.
+4) 탭이 필요한 작업은 실행 전에 무엇을 누를지 승인 카드로 먼저 보여주고, 내가 승인한 뒤에만 보내줘.
+구매·결제·삭제·송금·비밀번호 입력은 절대 자동으로 하지 마.</pre>
+    <button class="copy-btn" id="copyBtn" type="button">프롬프트 복사하기</button>
+  </div>
+
+  <div class="card tip">
+    <h2><span class="step-num">6</span>첫 테스트</h2>
+    <p>Muse에게 <b>“계산기 열어서 화면 읽어줘”</b>라고 말해보세요.
+    화면을 읽어 요약해주면 성공이에요. 그다음엔 “○○ 앱에서 검색 버튼 눌러줘”처럼
+    탭 1회 작업을 승인 카드로 확인하고 맡겨보세요.</p>
+  </div>
+
+  <div class="card warn">
+    <h2>이건 자동으로 안 해요</h2>
+    <ul>
+      <li>구매·결제·삭제·송금·비밀번호/인증번호 입력 — 가드가 막고, 푸는 방법도 없습니다.</li>
+      <li>비밀번호/인증 화면 읽기·캡쳐.</li>
+      <li>화면이 꺼졌거나 잠긴 동안의 몰래 작업. 작업 중에는 상시 알림과 중지 버튼이 떠요.</li>
+    </ul>
+    <p><a href="index.html">← 소개 페이지로</a></p>
+  </div>
+</main>
+<script>
+  fetch('MANIFEST.json').then(r => r.json()).then(m => {
+    if (m.apk_url) document.getElementById('installBtn').href = m.apk_url;
+    var meta = '버전 ' + (m.version || '?');
+    if (m.sha256) meta += ' · SHA-256 ' + m.sha256;
+    document.getElementById('manifestMeta').textContent = meta;
+  }).catch(() => {
+    document.getElementById('manifestMeta').textContent = '버전 0.1.0';
+  });
+  document.getElementById('copyBtn').addEventListener('click', function () {
+    var text = document.getElementById('promptText').textContent.trim();
+    var btn = this;
+    function done(){ btn.textContent = '복사됐어요 ✓ Muse 채팅에 붙여넣으세요'; }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(done).catch(() => fallback());
+    } else fallback();
+    function fallback(){
+      var ta = document.createElement('textarea');
+      ta.value = text; document.body.appendChild(ta); ta.select();
+      try { document.execCommand('copy'); done(); } catch(e) {}
+      ta.remove();
+    }
+  });
+</script>
+</body>
+</html>

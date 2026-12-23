@@ -1,0 +1,369 @@
+#!/usr/bin/env python3
+"""Jarvis phone stage-1 relay: outbound-only task queue between Muse and phone.
+
+Stdlib only. The phone polls out; nothing connects into the phone.
+Tokens are stored only as SHA-256 hashes. State persists to a JSON file.
+
+Env:
+  RELAY_PORT            listen port (default 8787)
+  RELAY_HOST            listen host (default 127.0.0.1)
+  RELAY_DATA            JSON state file (default ./relay_data.json next to cwd)
+  RELAY_PAIR_TTL        pairing code lifetime seconds (default 600)
+  RELAY_TASK_TTL        default task lifetime seconds (default 600)
+
+API (JSON, Authorization: Bearer <token>):
+  GET  /health                     -> {ok, version, ...counts}
+  POST /pair/new                   -> {pair_id, code, muse_token, expires_at}
+  POST /pair/claim {code, device}  -> {pair_id, device_token, device}
+  POST /tasks          (muse)      -> task   (idempotency_key supported)
+  GET  /tasks/next     (device)    -> task | 204   (?timeout=5 long-poll, max 10)
+  POST /tasks/{id}/result (device) -> task
+  GET  /tasks/{id}     (muse)      -> task
+
+Stage-1 guard: only snapshot/tap actions; dangerous tap targets
+(purchase/payment/delete/transfer/password, Korean equivalents) are
+rejected at enqueue time and cannot be unlocked by any flag.
+"""
+import hashlib
+import hmac
+import json
+import os
+import secrets
+import threading
+import time
+import uuid
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlparse, parse_qs
+
+VERSION = "0.1.0"
+ALLOWED_ACTIONS = {"snapshot", "tap"}
+DANGER_WORDS = (
+    "구매", "결제", "삭제", "송금", "이체", "비밀번호", "인증번호",
+    "purchase", "payment", "pay now", "delete", "transfer", "password",
+    "checkout", "buy now",
+)
+MAX_BODY = 256 * 1024
+
+
+def _hash(value: str) -> str:
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+
+def _now() -> float:
+    return time.time()
+
+
+class Store:
+    def __init__(self, path: str):
+        self.path = path
+        self.lock = threading.Lock()
+        self.data = {"pairs": {}, "tasks": {}}
+        if os.path.exists(path):
+            try:
+                with open(path, "r", encoding="utf-8") as f:
+                    loaded = json.load(f)
+                if isinstance(loaded, dict):
+                    self.data["pairs"] = loaded.get("pairs", {})
+                    self.data["tasks"] = loaded.get("tasks", {})
+            except (OSError, ValueError):
+                pass  # corrupt state file: start empty rather than crash
+
+    def save_locked(self):
+        tmp = self.path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(self.data, f, ensure_ascii=False)
+        os.replace(tmp, self.path)
+
+
+class Relay:
+    def __init__(self, data_path: str, pair_ttl: int = 600, task_ttl: int = 600):
+        self.store = Store(data_path)
+        self.pair_ttl = pair_ttl
+        self.task_ttl = task_ttl
+
+    # ---- auth helpers -------------------------------------------------
+    def _pair_by_token(self, token, field):
+        if not token:
+            return None
+        digest = _hash(token)
+        for pair in self.store.data["pairs"].values():
+            stored = pair.get(field)
+            if stored and hmac.compare_digest(stored, digest):
+                return pair
+        return None
+
+    def pair_for_muse(self, token):
+        return self._pair_by_token(token, "muse_token_hash")
+
+    def pair_for_device(self, token):
+        return self._pair_by_token(token, "device_token_hash")
+
+    # ---- pairing ------------------------------------------------------
+    def pair_new(self):
+        code = "%06d" % secrets.randbelow(1_000_000)
+        muse_token = secrets.token_urlsafe(32)
+        pair_id = uuid.uuid4().hex
+        expires_at = _now() + self.pair_ttl
+        with self.store.lock:
+            self.store.data["pairs"][pair_id] = {
+                "pair_id": pair_id,
+                "code_hash": _hash(code),
+                "code_expires_at": expires_at,
+                "code_used": False,
+                "muse_token_hash": _hash(muse_token),
+                "device_token_hash": None,
+                "device": None,
+                "created_at": _now(),
+            }
+            self.store.save_locked()
+        return {"pair_id": pair_id, "code": code, "muse_token": muse_token,
+                "expires_at": expires_at}
+
+    def pair_claim(self, code, device):
+        if not code or not device:
+            return None, (400, "code_and_device_required")
+        digest = _hash(str(code))
+        with self.store.lock:
+            for pair in self.store.data["pairs"].values():
+                if not hmac.compare_digest(pair["code_hash"], digest):
+                    continue
+                if pair["code_used"]:
+                    return None, (409, "code_already_used")
+                if _now() > pair["code_expires_at"]:
+                    return None, (410, "code_expired")
+                device_token = secrets.token_urlsafe(32)
+                pair["code_used"] = True
+                pair["device_token_hash"] = _hash(device_token)
+                pair["device"] = str(device)[:128]
+                pair["claimed_at"] = _now()
+                self.store.save_locked()
+                return {"pair_id": pair["pair_id"],
+                        "device_token": device_token,
+                        "device": pair["device"]}, None
+        return None, (404, "code_not_found")
+
+    # ---- tasks --------------------------------------------------------
+    @staticmethod
+    def _danger_check(action, payload):
+        if action not in ALLOWED_ACTIONS:
+            return "action_not_allowed_stage1"
+        if action == "tap":
+            text = " ".join(str(payload.get(k, "")) for k in
+                            ("label", "text", "target", "content_description"))
+            low = text.lower()
+            if payload.get("is_password"):
+                return "danger_blocked_password_field"
+            if any(w in low for w in DANGER_WORDS):
+                return "danger_blocked"
+        return None
+
+    def task_create(self, pair, body):
+        action = str(body.get("action", "snapshot"))
+        payload = body.get("payload") or {}
+        if not isinstance(payload, dict):
+            return None, (400, "payload_must_be_object")
+        danger = self._danger_check(action, payload)
+        if danger:
+            return None, (403, danger)
+        idem = body.get("idempotency_key")
+        ttl = body.get("ttl_seconds", self.task_ttl)
+        try:
+            ttl = max(10, min(int(ttl), 3600))
+        except (TypeError, ValueError):
+            return None, (400, "bad_ttl_seconds")
+        with self.store.lock:
+            if idem:
+                for task in self.store.data["tasks"].values():
+                    if (task["pair_id"] == pair["pair_id"]
+                            and task.get("idempotency_key") == idem):
+                        return self._public(task), None  # idempotent replay
+            task = {
+                "id": uuid.uuid4().hex,
+                "pair_id": pair["pair_id"],
+                "action": action,
+                "payload": payload,
+                "target_package": body.get("target_package"),
+                "allowed_actions": sorted(ALLOWED_ACTIONS),
+                "idempotency_key": idem,
+                "status": "queued",
+                "result": None,
+                "created_at": _now(),
+                "expires_at": _now() + ttl,
+                "delivered_at": None,
+                "completed_at": None,
+            }
+            self.store.data["tasks"][task["id"]] = task
+            self.store.save_locked()
+            return self._public(task), None
+
+    def _expire_locked(self, task):
+        if task["status"] in ("queued", "delivered") and _now() > task["expires_at"]:
+            task["status"] = "expired"
+            return True
+        return False
+
+    def task_next(self, pair, timeout):
+        deadline = _now() + timeout
+        while True:
+            with self.store.lock:
+                changed = False
+                candidate = None
+                for task in sorted(self.store.data["tasks"].values(),
+                                   key=lambda t: t["created_at"]):
+                    if task["pair_id"] != pair["pair_id"]:
+                        continue
+                    if self._expire_locked(task):
+                        changed = True
+                        continue
+                    if task["status"] == "queued" and candidate is None:
+                        candidate = task
+                if candidate is not None:
+                    candidate["status"] = "delivered"
+                    candidate["delivered_at"] = _now()
+                    self.store.save_locked()
+                    return self._public(candidate)
+                if changed:
+                    self.store.save_locked()
+            if _now() >= deadline:
+                return None
+            time.sleep(0.2)
+
+    def task_result(self, pair, task_id, body):
+        with self.store.lock:
+            task = self.store.data["tasks"].get(task_id)
+            if not task or task["pair_id"] != pair["pair_id"]:
+                return None, (404, "task_not_found")
+            if self._expire_locked(task):
+                self.store.save_locked()
+                return None, (410, "task_expired")
+            if task["status"] in ("done", "failed"):
+                return self._public(task), None  # idempotent result replay
+            ok = body.get("ok", True)
+            task["status"] = "done" if ok else "failed"
+            task["result"] = body.get("result")
+            task["completed_at"] = _now()
+            self.store.save_locked()
+            return self._public(task), None
+
+    def task_get(self, pair, task_id):
+        with self.store.lock:
+            task = self.store.data["tasks"].get(task_id)
+            if not task or task["pair_id"] != pair["pair_id"]:
+                return None, (404, "task_not_found")
+            if self._expire_locked(task):
+                self.store.save_locked()
+            return self._public(task), None
+
+    @staticmethod
+    def _public(task):
+        return {k: task.get(k) for k in (
+            "id", "action", "payload", "target_package", "allowed_actions",
+            "idempotency_key", "status", "result", "created_at",
+            "expires_at", "delivered_at", "completed_at")}
+
+    def health(self):
+        with self.store.lock:
+            tasks = self.store.data["tasks"].values()
+            return {"ok": True, "version": VERSION,
+                    "pairs": len(self.store.data["pairs"]),
+                    "queued": sum(1 for t in tasks if t["status"] == "queued")}
+
+
+def make_handler(relay: Relay):
+    class Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, *args):
+            pass
+
+        def _send(self, status, obj=None):
+            body = b"" if obj is None else json.dumps(
+                obj, ensure_ascii=False).encode("utf-8")
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            if body:
+                self.wfile.write(body)
+
+        def _body(self):
+            length = int(self.headers.get("Content-Length") or 0)
+            if length > MAX_BODY:
+                return None
+            raw = self.rfile.read(length) if length else b"{}"
+            try:
+                parsed = json.loads(raw.decode("utf-8") or "{}")
+            except ValueError:
+                return None
+            return parsed if isinstance(parsed, dict) else None
+
+        def _token(self):
+            auth = self.headers.get("Authorization", "")
+            return auth[7:].strip() if auth.lower().startswith("bearer ") else None
+
+        def do_GET(self):
+            parsed = urlparse(self.path)
+            path = parsed.path.rstrip("/") or "/"
+            if path == "/health":
+                return self._send(200, relay.health())
+            if path == "/tasks/next":
+                pair = relay.pair_for_device(self._token())
+                if not pair:
+                    return self._send(401, {"error": "bad_device_token"})
+                qs = parse_qs(parsed.query)
+                try:
+                    timeout = float(qs.get("timeout", ["5"])[0])
+                except ValueError:
+                    timeout = 5.0
+                task = relay.task_next(pair, max(0.0, min(timeout, 10.0)))
+                return self._send(204) if task is None else self._send(200, task)
+            if path.startswith("/tasks/"):
+                pair = relay.pair_for_muse(self._token())
+                if not pair:
+                    return self._send(401, {"error": "bad_muse_token"})
+                task, err = relay.task_get(pair, path[len("/tasks/"):])
+                return self._send(err[0], {"error": err[1]}) if err else self._send(200, task)
+            return self._send(404, {"error": "not_found"})
+
+        def do_POST(self):
+            path = urlparse(self.path).path.rstrip("/") or "/"
+            body = self._body()
+            if body is None:
+                return self._send(400, {"error": "bad_json_or_too_large"})
+            if path == "/pair/new":
+                return self._send(201, relay.pair_new())
+            if path == "/pair/claim":
+                result, err = relay.pair_claim(body.get("code"), body.get("device"))
+                return self._send(err[0], {"error": err[1]}) if err else self._send(200, result)
+            if path == "/tasks":
+                pair = relay.pair_for_muse(self._token())
+                if not pair:
+                    return self._send(401, {"error": "bad_muse_token"})
+                task, err = relay.task_create(pair, body)
+                return self._send(err[0], {"error": err[1]}) if err else self._send(201, task)
+            if path.startswith("/tasks/") and path.endswith("/result"):
+                pair = relay.pair_for_device(self._token())
+                if not pair:
+                    return self._send(401, {"error": "bad_device_token"})
+                task_id = path[len("/tasks/"):-len("/result")]
+                task, err = relay.task_result(pair, task_id, body)
+                return self._send(err[0], {"error": err[1]}) if err else self._send(200, task)
+            return self._send(404, {"error": "not_found"})
+
+    return Handler
+
+
+def main():
+    port = int(os.environ.get("RELAY_PORT", "8787"))
+    host = os.environ.get("RELAY_HOST", "127.0.0.1")
+    data = os.environ.get("RELAY_DATA", "relay_data.json")
+    relay = Relay(data,
+                  pair_ttl=int(os.environ.get("RELAY_PAIR_TTL", "600")),
+                  task_ttl=int(os.environ.get("RELAY_TASK_TTL", "600")))
+    server = ThreadingHTTPServer((host, port), make_handler(relay))
+    print(f"jarvis relay {VERSION} listening on {host}:{port} data={data}", flush=True)
+    server.serve_forever()
+
+
+if __name__ == "__main__":
+    main()

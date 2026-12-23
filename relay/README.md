@@ -1,0 +1,72 @@
+# 자비스 폰 릴레이 (단계1)
+
+Muse ↔ 폰(APK) 사이 작업 큐. 폰이 밖으로 폴링하는 아웃바운드 방식이라
+폰에 인바운드 포트를 열지 않는다. Python 표준 라이브러리만 쓴다.
+
+## 실행
+
+```bash
+RELAY_PORT=8787 RELAY_DATA=./relay_data.json python3 relay.py
+```
+
+| 환경변수 | 기본값 | 뜻 |
+|---|---|---|
+| `RELAY_HOST` | `127.0.0.1` | 바인드 주소 (외부 공개 시 리버스 프록시 뒤에 둘 것) |
+| `RELAY_PORT` | `8787` | 포트 |
+| `RELAY_DATA` | `relay_data.json` | JSON 영속 파일 (토큰은 해시만 저장) |
+| `RELAY_PAIR_TTL` | `600` | 페어링 코드 유효 시간(초) |
+| `RELAY_TASK_TTL` | `600` | 작업 기본 만료(초) |
+
+## API
+
+인증은 `Authorization: Bearer <token>` 헤더.
+
+| 메서드/경로 | 주체 | 설명 |
+|---|---|---|
+| `GET /health` | - | `{ok, version, pairs, queued}` |
+| `POST /pair/new` | Muse/공간 | `{pair_id, code(6자리), muse_token, expires_at}` 발급 |
+| `POST /pair/claim` | 폰 | `{code, device}` → `{pair_id, device_token, device}`. 코드는 1회용·만료 |
+| `POST /tasks` | Muse | 작업 등록. `idempotency_key` 같으면 같은 작업 반환(중복 실행 방지) |
+| `GET /tasks/next?timeout=5` | 폰 | 다음 작업 롱폴링(최대 10초), 없으면 `204` |
+| `POST /tasks/{id}/result` | 폰 | `{ok, result}` 결과 보고. 재보고는 멱등 |
+| `GET /tasks/{id}` | Muse | 작업 상태/결과 조회 |
+
+작업 본문 예:
+
+```json
+{
+  "action": "snapshot",
+  "target_package": "com.example.app",
+  "payload": {},
+  "idempotency_key": "2026-12-23-snapshot-1",
+  "ttl_seconds": 600
+}
+```
+
+상태 전이: `queued → delivered → done|failed`, 만료 시 `expired`
+(만료된 작업은 폰에 전달되지 않고 결과도 받지 않는다 — 늦은 실행 방지).
+
+## 위험 가드 (단계1, 해제 불가)
+
+- 허용 액션은 `snapshot`, `tap` 뿐이다. 셸 등 그 외 액션은 `403`.
+- `tap` 대상 라벨에 구매/결제/삭제/송금/이체/비밀번호/인증번호
+  (영문 purchase/payment/delete/transfer/password 등 포함)가 있으면 `403`.
+- `payload.is_password=true` 인 탭은 `403`.
+- 가드를 푸는 플래그는 없다. 구매·결제·비밀번호는 항상 사용자가 직접 한다.
+
+## 보안 메모
+
+- `muse_token`/`device_token`/페어링 코드는 평문으로 저장하지 않는다(SHA-256 해시만).
+- 토큰은 발급 응답에서 한 번만 보인다. 잃어버리면 새로 페어링한다.
+- 외부에 열 때는 HTTPS 리버스 프록시 뒤에 두고, 릴레이 자체 포트는 닫는다.
+- 단계1은 내용 암호화(E2E) 전 단계다. 민감 정보·비밀번호·토큰을
+  작업 payload에 넣지 않는다.
+
+## 테스트
+
+```bash
+python3 -m unittest test_relay -v
+```
+
+실제 HTTP 서버를 띄워 페어링→작업→결과 왕복, 멱등키, 코드 1회용,
+위험 가드, 토큰 해시 저장을 검증한다.
