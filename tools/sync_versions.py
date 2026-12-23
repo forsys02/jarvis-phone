@@ -1,0 +1,211 @@
+#!/usr/bin/env python3
+"""구성요소별 버전 분리·자동 전파.
+
+버전 원본은 저장소 루트 versions.json 하나다. APK·릴레이·관제 공간 안내·
+프로토콜은 숫자가 서로 같을 필요가 없고, 바뀐 구성요소만 올린다.
+특히 관제 메뉴 안내는 space 버전이 바뀔 때만 공간 갱신 대상이다.
+APK나 릴레이만 바뀌었다고 공간을 다시 만들지 않는다.
+
+사용:
+  python3 tools/sync_versions.py                 # versions.json -> 전 파일 전파
+  python3 tools/sync_versions.py --check         # 어긋난 곳만 보고(수정 없음)
+  python3 tools/sync_versions.py bump relay      # 릴레이 patch +1 후 전파
+  python3 tools/sync_versions.py bump apk minor  # APK minor +1, version_code +1
+  python3 tools/sync_versions.py bump space      # 관제 안내 patch +1
+  python3 tools/sync_versions.py bump protocol   # 프로토콜 patch +1
+  python3 tools/sync_versions.py show            # 현재 구성요소 버전 표시
+
+전파 대상: relay/relay.py 상수, relay/test_relay.py 기대값,
+android/AndroidManifest.xml, docs/MANIFEST.json(sha256은 보존),
+docs/index.html·install.html APK 링크/폴백, README·blueprint·
+android/README·relay/README의 현재 버전 줄과 APK 파일명.
+과거 이력에 적힌 옛 버전 표기는 건드리지 않는다.
+"""
+import argparse
+import json
+import re
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+VERSIONS = ROOT / "versions.json"
+COMPONENTS = ("apk", "relay", "space", "protocol")
+
+
+def load():
+    with open(VERSIONS, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def save(data):
+    with open(VERSIONS, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=2)
+        f.write("\n")
+
+
+def bump_version(v, part):
+    parts = [int(x) for x in v.split(".")]
+    if len(parts) == 2:  # 프로토콜 1.0 형식은 2자리 유지
+        if part == "major":
+            return "%d.0" % (parts[0] + 1)
+        return "%d.%d" % (parts[0], parts[1] + 1)
+    while len(parts) < 3:
+        parts.append(0)
+    if part == "major":
+        parts = [parts[0] + 1, 0, 0]
+    elif part == "minor":
+        parts = [parts[0], parts[1] + 1, 0]
+    else:
+        parts[2] += 1
+    return ".".join(str(n) for n in parts)
+
+
+class Sync:
+    def __init__(self, data, check=False):
+        self.apk = data["apk"]["version"]
+        self.code = int(data["apk"]["version_code"])
+        self.relay = data["relay"]["version"]
+        self.space = data["space"]["version"]
+        self.protocol = data["protocol"]["version"]
+        self.check = check
+        self.changed = []
+        self.drift = []
+
+    def edit(self, rel, subs):
+        """subs: [(regex, replacement)] — 매치가 없으면 어긋남으로 기록."""
+        path = ROOT / rel
+        text = path.read_text(encoding="utf-8")
+        new = text
+        for pattern, repl in subs:
+            new, n = re.subn(pattern, repl, new, flags=re.M)
+            if n == 0:
+                self.drift.append("%s: 패턴 없음 %s" % (rel, pattern[:60]))
+        if new != text:
+            self.changed.append(rel)
+            if not self.check:
+                path.write_text(new, encoding="utf-8")
+
+    def run(self):
+        apk_file = "nyangson-%s.apk" % self.apk
+        # 릴레이 상수 (릴레이만 복사해 가도 동작하게 상수로 박는다)
+        self.edit("relay/relay.py", [
+            (r'^VERSION = "[^"]*"', 'VERSION = "%s"' % self.relay),
+            (r'^BLUEPRINT_VERSION = "[^"]*".*$',
+             'BLUEPRINT_VERSION = "%s"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상' % self.space),
+            (r'^SPACE_VERSION = .*$',
+             'SPACE_VERSION = BLUEPRINT_VERSION  # 같은 값의 별칭'),
+            (r'^PROTOCOL_VERSION = "[^"]*".*$',
+             'PROTOCOL_VERSION = "%s"  # APK-릴레이 규약. 메이저가 다르면 호환 불가' % self.protocol),
+        ])
+        self.edit("relay/test_relay.py", [
+            (r'(body\["version"\], )"[^"]*"', r'\g<1>"%s"' % self.relay),
+            (r'(body\["blueprint_version"\], )"[^"]*"', r'\g<1>"%s"' % self.space),
+            (r'(body\["space_prompt_version"\], )"[^"]*"', r'\g<1>"%s"' % self.space),
+            (r'(cap\["catalog_version"\], )"[^"]*"', r'\g<1>"%s"' % self.space),
+        ])
+        # APK 매니페스트
+        self.edit("android/AndroidManifest.xml", [
+            (r'android:versionCode="\d+"', 'android:versionCode="%d"' % self.code),
+            (r'android:versionName="[^"]*"', 'android:versionName="%s"' % self.apk),
+        ])
+        # 문서 현재 버전 줄 + APK 파일명 (이력 표기는 패턴이 달라 안 건드림)
+        self.edit("README.md", [
+            (r'^구성요소 버전 —.*$',
+             '구성요소 버전 — APK **%s** (`docs/%s`) · 릴레이 **%s** · 관제 공간 안내 **%s** · 프로토콜 **%s** '
+             '(숫자는 따로 올린다. 원본은 `versions.json`, 전파는 `tools/sync_versions.py`)' % (
+                 self.apk, apk_file, self.relay, self.space, self.protocol)),
+            (r'nyangson-[0-9][^)\s`]*\.apk', apk_file),
+            (r'^(## 기능 카탈로그 — 관제 Muse는 여기서 확인 \()[^)]*(\))',
+             r'\g<1>%s\g<2>' % self.space),
+        ])
+        self.edit("docs/blueprint.md", [
+            (r'^# 냥손 자비스 폰 — 설계도 \(단계1, 관제 안내 [^)]*\)',
+             '# 냥손 자비스 폰 — 설계도 (단계1, 관제 안내 %s)' % self.space),
+            (r'^구성요소 버전 —.*$',
+             '구성요소 버전 — APK **%s** · 릴레이 **%s** · 관제 공간 안내 **%s** · 프로토콜 **%s**. '
+             '숫자는 서로 같을 필요가 없고 바뀐 것만 올린다. 관제 메뉴 안내는 안내 버전이 바뀔 때만 공간을 갱신한다.' % (
+                 self.apk, self.relay, self.space, self.protocol)),
+            (r'^(## 기능 카탈로그 — 관제 Muse는 여기서 확인 \()[^)]*(\))',
+             r'\g<1>%s\g<2>' % self.space),
+        ])
+        self.edit("android/README.md", [
+            (r'^# 냥손 \(Nyangson\) [^ ]+ —', '# 냥손 (Nyangson) %s —' % self.apk),
+            (r'nyangson-[0-9][^)\s`]*\.apk', apk_file),
+        ])
+        self.edit("relay/README.md", [
+            (r'^현재 릴레이 버전 —.*$',
+             '현재 릴레이 버전 — 릴레이 **%s** · 관제 공간 안내 **%s** · 프로토콜 **%s** '
+             '(`versions.json` 원본, `tools/sync_versions.py` 전파. health로 공간 업데이트 버튼에 제공)' % (
+                 self.relay, self.space, self.protocol)),
+        ])
+        for page in ("docs/index.html", "docs/install.html"):
+            self.edit(page, [
+                (r'nyangson-[0-9][^"\s<]*\.apk', apk_file),
+                (r"(textContent = 'APK 버전 )[^']*(')", r'\g<1>%s\g<2>' % self.apk),
+            ])
+        # MANIFEST: 구성요소별 최신 버전 게시판. sha256/notes는 보존.
+        mpath = ROOT / "docs/MANIFEST.json"
+        manifest = json.loads(mpath.read_text(encoding="utf-8"))
+        before = json.dumps(manifest, sort_keys=True)
+        manifest.update({
+            "version": self.apk,            # 옛 판독기 호환: APK 버전
+            "apk_version": self.apk,
+            "apk_version_code": self.code,
+            "relay_version": self.relay,
+            "space_version": self.space,
+            "protocol_version": self.protocol,
+            "apk_url": apk_file,
+        })
+        if json.dumps(manifest, sort_keys=True) != before:
+            self.changed.append("docs/MANIFEST.json")
+            if not self.check:
+                with open(mpath, "w", encoding="utf-8") as f:
+                    json.dump(manifest, f, ensure_ascii=False, indent=2)
+                    f.write("\n")
+        return self.changed, self.drift
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("cmd", nargs="?", default="sync",
+                    choices=["sync", "check", "show", "bump"])
+    ap.add_argument("component", nargs="?", choices=COMPONENTS)
+    ap.add_argument("part", nargs="?", default="patch",
+                    choices=["patch", "minor", "major"])
+    ap.add_argument("--check", action="store_true")
+    args = ap.parse_args()
+    data = load()
+    if args.cmd == "show":
+        for c in COMPONENTS:
+            extra = " (code %s)" % data[c]["version_code"] if c == "apk" else ""
+            print("%s %s%s" % (c, data[c]["version"], extra))
+        return 0
+    if args.cmd == "bump":
+        if not args.component:
+            ap.error("bump에는 구성요소가 필요하다: apk|relay|space|protocol")
+        old = data[args.component]["version"]
+        data[args.component]["version"] = bump_version(old, args.part)
+        if args.component == "apk":
+            data["apk"]["version_code"] = int(data["apk"]["version_code"]) + 1
+        save(data)
+        print("%s %s -> %s" % (args.component, old, data[args.component]["version"]))
+        if args.component == "space":
+            print("관제 안내가 바뀌었으니 기존 공간 갱신 안내 대상이다.")
+        else:
+            print("관제 안내(space)는 그대로다. 공간 갱신은 필요 없다.")
+    check = args.check or args.cmd == "check"
+    changed, drift = Sync(data, check=check).run()
+    for rel in changed:
+        print("%s %s" % ("어긋남" if check else "전파", rel))
+    for d in drift:
+        print("주의:", d)
+    if check and (changed or drift):
+        return 1
+    print("동기화 완료: apk=%s relay=%s space=%s protocol=%s" % (
+        data["apk"]["version"], data["relay"]["version"],
+        data["space"]["version"], data["protocol"]["version"]))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -2,7 +2,7 @@
 
 기능 카탈로그: `GET /health`의 `capabilities`에 화면/시스템/루틴/page2 부스터 액션·payload·제한·속도 규칙·가드·미지원이 전부 들어 있다. 관제 Muse는 작업 전 이걸 읽는다.
 
-현재 버전 **0.10.1** (`relay.py`의 `VERSION`/`BLUEPRINT_VERSION`, health로 공간 업데이트 버튼에 제공)
+현재 릴레이 버전 — 릴레이 **0.10.2** · 관제 공간 안내 **0.10.2** · 프로토콜 **1.0** (`versions.json` 원본, `tools/sync_versions.py` 전파. health로 공간 업데이트 버튼에 제공)
 
 Muse ↔ 폰(APK) 사이 작업 큐. 폰이 밖으로 폴링하는 아웃바운드 방식이라
 폰에 인바운드 포트를 열지 않는다. Python 표준 라이브러리만 쓴다.
@@ -35,7 +35,7 @@ RELAY_PORT=8787 RELAY_DATA=./relay_data.json python3 relay.py
 
 | 메서드/경로 | 주체 | 설명 |
 |---|---|---|
-| `GET /health` | - | `{ok, version, blueprint_version, space_prompt_version, update_manifest_url, pairs, queued}` — 공간 업데이트 버튼이 MANIFEST·앱 표시 버전과 3자 대조 |
+| `GET /health` | - | `{ok, version(=relay_version), relay_version, blueprint_version(=space_version), space_prompt_version, space_version, protocol_version, components, update_manifest_url, pairs, queued}` — 공간 업데이트 버튼이 MANIFEST 구성요소별 필드와 대조. 공간 갱신 안내는 space_version이 다를 때만 |
 | `POST /pair/new {relay_url, rendezvous_url}` | Muse/공간 | `{pair_id, code, muse_token, expires_at, pairing_link, pairing_text}` 발급. 관리자 전용(루프백 또는 RELAY_ADMIN_TOKEN), 공개 금지. 사용자에게는 URL·코드 따로 주지 말고 pairing_link 하나를 탭 링크+복사 가능한 코드블록/복사 버튼으로 준다 |
 | `POST /pair/claim` | 폰 | `{code, device}` → `{pair_id, device_token, device, rendezvous_url}`. 코드는 1회용·만료, 같은 IP 10분 10회 실패 시 429 |
 | `POST /rendezvous/pointer {relay_url, pair_id?}` | Muse | 서명된 랑데부 포인터 JSON 발급. 관리자 전용(루프백 또는 RELAY_ADMIN_TOKEN), 공개 금지. `tools/rendezvous_pointer.py`가 이걸 호출해 파일로 쓴다 |

@@ -57,8 +57,10 @@ import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs, quote
 
-VERSION = "0.10.1"
-BLUEPRINT_VERSION = "0.10.1"  # 공간 생성 프롬프트/설계도 버전 (공간 업데이트 버튼 대조용)
+VERSION = "0.10.2"
+BLUEPRINT_VERSION = "0.10.2"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
+SPACE_VERSION = BLUEPRINT_VERSION  # 같은 값의 별칭
+PROTOCOL_VERSION = "1.0"  # APK-릴레이 규약. 메이저가 다르면 호환 불가
 UPDATE_MANIFEST_URL = os.environ.get(
     "RELAY_UPDATE_MANIFEST_URL",
     "https://forsys02.github.io/jarvis-phone/MANIFEST.json")
@@ -78,7 +80,7 @@ ALLOWED_ACTIONS = {"snapshot", "tap", "type", "search", "tap_best",
 # 관제 Muse가 GET /health 한 번으로 실제 제공 기능을 확인하는 카탈로그.
 # 설명은 구현과 같은 파일에 둬서 기능 추가 시 함께 갱신한다.
 CAPABILITIES = {
-    "catalog_version": VERSION,
+    "catalog_version": BLUEPRINT_VERSION,  # 카탈로그=관제 안내. 바뀌면 space 버전을 올린다
     "how_to_use": "작업 전 GET /health의 capabilities를 읽고, 여기 없는 액션은 없다고 판단한다. 한 작업은 batch 한큐로 완결하고 결과는 GET /tasks/{id}?timeout=10 롱폴링으로 받는다.",
     "screen": {
         "snapshot": {"payload": {"mode": "diff|compact|touchable|summary|full (기본 full, 관제 기본은 diff/compact)"},
@@ -142,7 +144,7 @@ CAPABILITIES = {
     "connection": {
         "pairing": "pairing_link 한 번 탭/복사로 자동 연결, URL·코드 따로 입력 없음",
         "rendezvous": "VM 리셋·터널 주소 변경 시 서명 포인터 검증 후 재페어링 없이 주소만 교체",
-        "update_check": "MANIFEST·health version/blueprint_version·앱 표시 버전 3자 대조",
+        "update_check": "구성요소별 대조: 앱 표시 버전 vs MANIFEST apk_version, health relay_version vs MANIFEST relay_version, 공간 안내 버전 vs MANIFEST space_version(다를 때만 공간 갱신), protocol_version 메이저 다르면 호환 불가 경고. 숫자 동일 여부는 보지 않는다",
         "onboarding": "접근성 마법사(제한된 설정 허용)→배터리 예외→페어링, 앱 화면 실제 버전 표시",
     },
     "page2_booster": {
@@ -810,8 +812,14 @@ class Relay:
                 self.store.save_locked()
             tasks = self.store.data["tasks"].values()
             return {"ok": True, "version": VERSION,
+                    "relay_version": VERSION,
                     "blueprint_version": BLUEPRINT_VERSION,
                     "space_prompt_version": BLUEPRINT_VERSION,
+                    "space_version": BLUEPRINT_VERSION,
+                    "protocol_version": PROTOCOL_VERSION,
+                    "components": {"relay": VERSION,
+                                   "space": BLUEPRINT_VERSION,
+                                   "protocol": PROTOCOL_VERSION},
                     "update_manifest_url": UPDATE_MANIFEST_URL,
                     "capabilities": CAPABILITIES,
                     "pairs": len(self.store.data["pairs"]),

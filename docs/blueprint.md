@@ -1,9 +1,7 @@
-# 냥손 자비스 폰 — 설계도 (단계1, 0.10.1)
+# 냥손 자비스 폰 — 설계도 (단계1, 관제 안내 0.10.2)
 
-현재 버전 **0.10.1** — APK·릴레이·설계도·공간 프롬프트 숫자를 전부 같게 맞춘다.
-버전 기준은 `docs/MANIFEST.json`과 릴레이 `GET /health`의 `version`·
-`blueprint_version` 대조 결과다. 표시가 뒤처져 보여도 해시가 일치하면 그 버전으로
-진행하고, 멈추는 경우는 MANIFEST와 APK 해시가 서로 다를 때만이다.
+구성요소 버전 — APK **0.10.1** · 릴레이 **0.10.2** · 관제 공간 안내 **0.10.2** · 프로토콜 **1.0**. 숫자는 서로 같을 필요가 없고 바뀐 것만 올린다. 관제 메뉴 안내는 안내 버전이 바뀔 때만 공간을 갱신한다.
+버전 원본은 루트 `versions.json`, 전파는 `tools/sync_versions.py`다. 최신 대조는 `docs/MANIFEST.json`의 구성요소별 필드와 릴레이 `GET /health`로 한다. 표시가 뒤처져 보여도 APK 해시가 일치하면 그 APK로 진행하고, 멈추는 경우는 MANIFEST와 APK 해시가 서로 다를 때만이다.
 
 폰+Muse만으로 폰을 맡기는 하이브리드 구조의 단계1 설계도.
 공간(Space)은 관제판, APK(냥손)는 손, 릴레이는 신경, Muse는 뇌다.
@@ -66,18 +64,17 @@
    비밀번호/인증 화면은 캡쳐 금지.
 6. **설치 안내 링크**: 설치 페이지(`install.html`)로 가는 버튼 하나.
    알 수 없는 앱 허용 → 냥손 앱 마법사(1단계 접근성 켜보기 → 2단계 앱 정보 ⋮ 제한된 설정 허용 → 3단계 접근성 다시 열기) → 배터리 예외 → 페어링 순서 안내. 접근성 켜짐 확인 전에는 페어링 링크를 발급하지 않는다.
-7. **업데이트 버튼 (0.9.2 도입, 현재 0.10.1)**: 상태 카드에 [업데이트 확인] 버튼을 둔다. 누르면
-   ① 설치 페이지 `MANIFEST.json`(최신 버전·apk_url·sha256) ② 릴레이 `GET /health`
-   (`version`·`blueprint_version`/`space_prompt_version`·`update_manifest_url`)
-   ③ 냥손 앱 화면에 표시된 실제 설치 버전(사용자가 읽어주거나 snapshot으로 확인)을
-   3자 대조한다. 전부 같으면 "최신이에요" 한 줄만 보여주고 더 차지하지 않는다.
-   다르면 어긋난 항목만 펼쳐 보여준다: APK가 옛것이면 설치 페이지 다운로드 버튼,
-   릴레이가 옛것이면 "릴레이 업데이트해줘" 복사 문구, 공간 프롬프트가 옛것이면
-   "설계도 다시 읽고 공간 갱신해줘" 복사 문구를 짝으로 함께 보여준다(버튼+복사 문구는
-   한 단위로 나타나고 사라진다). 업데이트 확인은 읽기 전용이라 승인 없이 되고,
-   실제 APK 설치 확인·접근성 재활성화는 본인이 직접 누른다. 공간이 스스로 APK를
-   설치하거나 릴레이 코드를 바꾸지는 않는다 — 그건 Muse 채팅에서 승인받아 한다.
-   기존 공간은 자동 갱신되지 않으므로, 이 버튼과 아래 갱신 절차가 그 다리다.
+7. **업데이트 버튼 (0.9.2 도입)**: 상태 카드에 [업데이트 확인] 버튼을 둔다. 누르면
+   구성요소별로 대조한다: 앱 표시 버전 vs `MANIFEST.json` `apk_version`,
+   릴레이 health `relay_version` vs MANIFEST `relay_version`, 공간 안내 버전 vs
+   MANIFEST `space_version`. 숫자가 서로 같은지는 보지 않는다. 전부 자기 최신판이면
+   "최신이에요" 한 줄만 보여준다. 어긋난 항목만 펼쳐 보여준다: APK가 옛것이면
+   설치 페이지 다운로드 버튼, 릴레이가 옛것이면 "릴레이 업데이트해줘" 복사 문구.
+   **관제 메뉴 안내는 `space_version`이 다를 때만** "설계도 다시 읽고 공간 갱신해줘"
+   복사 문구를 보여준다. APK/릴레이만 바뀌었으면 공간 갱신을 안내하지 않는다.
+   `protocol_version` 메이저가 다르면 호환 불가로 경고한다. 확인은 읽기 전용이고,
+   실제 APK 설치 확인·접근성 재활성화는 본인이 직접 누른다. 공간이 스스로 설치하거나
+   코드를 바꾸지는 않는다 — 그건 Muse 채팅에서 승인받아 한다.
 
 ## 공간 생성 프롬프트 (전문)
 
@@ -111,7 +108,7 @@
 6) 설치 안내 링크 버튼 — 설치 페이지로 이동. 온보딩 순서는 접근성 켜기 → 배터리 예외 → 페어링이고, “제한된 설정”은 안드로이드 13+ 사이드로드 정상 절차라고 먼저 말해줘. 냥손 앱 마법사 1단계 접근성에서 켜보기 → 2단계 앱 정보 바로 열기 ⋮ 제한된 설정 허용 → 3단계 접근성 다시 열기 순서로 안내하고, ⋮가 안 보이면 1단계 토글을 먼저 눌러보라고 해줘. 접근성 켜짐 확인 전에는 페어링 링크를 발급하지 마.
 7) 기능 확인 — 상태 카드에 [기능 확인]을 둬 GET /health capabilities를 읽어 화면/시스템/루틴 액션과 속도 규칙을 그룹별로 펼쳐 보여줘. 평소엔 한 줄만 차지해.
 8) 고급 부스터 page2 카드 — 필요한 사람만 여는 접힌 카드로 둬. 기본 온보딩에 넣지 마. 열면 booster_status로 개발자 옵션/무선디버깅/ADB 페어링·접속/자기 권한/Tailscale 설치·VPN·tailnet IP 체크리스트를 보여주고, 켜진 건 건너뛰어. A(무선디버깅+내장 ADB) 먼저, B(Tailscale)는 선택이라고 안내해. 릴레이 부스터 액션은 냥손 앱에서 "고급 부스터 허용"을 켜야 실행된다고 먼저 말해줘. PIN·네트워크 허용·페어링 코드·VPN 동의·로그인은 사람 게이트에서 멈추고 알림으로 알려줘. 페어링 코드는 snapshot으로 읽어 자동 입력하지 마. auth key는 복사 가능한 한 줄로 주고 직접 붙여넣게 해. 되돌리기(무선디버깅 끄기/Tailscale 해제) 버튼을 함께 둬.
-9) 업데이트 버튼 — 상태 카드에 [업데이트 확인] 버튼을 둬. 누르면 설치 페이지 MANIFEST.json(최신 버전·apk_url·sha256), 릴레이 GET /health(version·blueprint_version·space_prompt_version·update_manifest_url), 냥손 앱 화면 표시 버전을 3자 대조해줘. 전부 같으면 "최신이에요" 한 줄만, 다르면 어긋난 항목만 펼쳐서 APK 옛것이면 설치 다운로드 버튼, 릴레이 옛것이면 "릴레이 업데이트해줘" 복사 문구, 공간 프롬프트 옛것이면 "설계도 다시 읽고 공간 갱신해줘" 복사 문구를 버튼과 짝으로 보여줘. 확인은 읽기 전용이고 실제 설치 확인·접근성 재활성화는 내가 직접 눌러. 공간이 스스로 설치하거나 코드를 바꾸지는 마.
+9) 업데이트 버튼 — 상태 카드에 [업데이트 확인] 버튼을 둬. 누르면 구성요소별로 대조해줘: 앱 표시 버전 vs MANIFEST.json apk_version, 릴레이 GET /health relay_version vs MANIFEST relay_version, 공간 안내 버전 vs MANIFEST space_version. 숫자가 서로 같은지는 보지 마. 전부 자기 최신판이면 "최신이에요" 한 줄만, 어긋난 항목만 펼쳐서 APK 옛것이면 설치 다운로드 버튼, 릴레이 옛것이면 "릴레이 업데이트해줘" 복사 문구를 보여줘. 관제 메뉴 안내는 space_version이 다를 때만 "설계도 다시 읽고 공간 갱신해줘" 복사 문구를 보여주고, APK/릴레이만 바뀌었으면 공간 갱신은 안내하지 마. protocol_version 메이저가 다르면 호환 불가라고 경고해줘. 확인은 읽기 전용이고 실제 설치 확인·접근성 재활성화는 내가 직접 눌러. 공간이 스스로 설치하거나 코드를 바꾸지는 마.
 
 작업 규칙:
 - 작업 전 릴레이 GET /health의 capabilities 기능 카탈로그를 먼저 읽어 실제 제공 기능·payload·제한·속도 규칙을 확인해. 카탈로그에 없는 액션은 없다고 판단해. 허용 액션은 화면(snapshot/tap/type/search/tap_best/scroll_find_tap/scroll/wait/wait_text/wait_package/back/home/open_app/deep_link/batch), 시스템(wifi_on/off, bluetooth_on/off, dnd_on/off, volume_set, brightness_set, flashlight_on/off, youtube_play, notify), 루틴(routine_create/list/delete/set_enabled/run, 단계 안 checkpoint), page2 부스터(booster_status/booster_open/adb_pair/adb_connect/adb_shell 화이트리스트/adb_grant_self/wireless_debug_on/off/tailscale_on/off, 앱 허용 게이트)야. type은 payload.value를 입력칸에 써줘(비밀번호 칸 차단). batch로 앱열기→대기→입력→snapshot을 한큐로 묶어줘. 구매·결제·삭제·송금·비밀번호·인증번호 입력은
@@ -128,12 +125,14 @@
 
 ## 기존 공간 갱신 절차 (업데이트 버튼이 없을 때)
 
-이미 만들어진 공간은 설계도를 고쳐도 자동 갱신되지 않는다. 공간에 업데이트 버튼이
-없거나 프롬프트 버전이 옛것이면, 아래 문구를 복사해 자기 Muse에게 그대로 보낸다.
+이미 만들어진 공간은 설계도를 고쳐도 자동 갱신되지 않는다. 다만 관제 메뉴 안내는
+필요할 때만 업데이트한다: 공간 안내 버전(`space_version`)이 최신과 다를 때만
+아래 문구를 복사해 자기 Muse에게 그대로 보낸다. APK/릴레이만 바뀌었으면
+공간은 그대로 둔다.
 사용자가 눈으로 보고 치게 하지 말고 복사 버튼/코드블록으로 제공한다.
 
 ```text
-냥손 설계도(https://github.com/forsys02/jarvis-phone 의 docs/blueprint.md)를 다시 읽고, 내 자비스 공간을 최신 설계도로 갱신해줘. 작업 전 GET /health capabilities 기능 카탈로그를 읽게 하고 허용 액션에 search/tap_best/scroll_find_tap/wait_package와 시스템·루틴 액션을 넣고, batch는 observe=diff+expect 신호로 한 작업 완결, 결과 대기는 GET /tasks/{id}?timeout=10 롱폴링, 진행 카드에 단계별 elapsed_ms 표시, 상태 카드에 [업데이트 확인] 버튼(MANIFEST·릴레이 health·앱 표시 버전 3자 대조)과 접힌 고급 부스터 page2 카드(booster_status 체크리스트, A 무선디버깅+내장 ADB/B Tailscale 선택, 앱 허용 게이트, 사람 게이트 정지, 되돌리기 버튼)를 넣어줘. 기존 페어링·릴레이 주소·랑데부는 그대로 유지하고, 갱신 뒤 공간 프롬프트 버전을 상태 카드에 표시해줘.
+냥손 설계도(https://github.com/forsys02/jarvis-phone 의 docs/blueprint.md)를 다시 읽고, 내 자비스 공간을 최신 설계도로 갱신해줘. 작업 전 GET /health capabilities 기능 카탈로그를 읽게 하고 허용 액션에 search/tap_best/scroll_find_tap/wait_package와 시스템·루틴 액션을 넣고, batch는 observe=diff+expect 신호로 한 작업 완결, 결과 대기는 GET /tasks/{id}?timeout=10 롱폴링, 진행 카드에 단계별 elapsed_ms 표시, 상태 카드에 [업데이트 확인] 버튼(구성요소별 대조: 앱 vs MANIFEST apk_version, 릴레이 health relay_version vs MANIFEST relay_version, 공간 안내 vs MANIFEST space_version — 공간 갱신 안내는 space_version이 다를 때만)과 접힌 고급 부스터 page2 카드(booster_status 체크리스트, A 무선디버깅+내장 ADB/B Tailscale 선택, 앱 허용 게이트, 사람 게이트 정지, 되돌리기 버튼)를 넣어줘. 기존 페어링·릴레이 주소·랑데부는 그대로 유지하고, 갱신 뒤 공간 안내 버전을 상태 카드에 표시해줘.
 ```
 
 ## 승인·터널·주소 규칙
@@ -177,7 +176,7 @@
 - 단계1 릴레이는 E2E 암호화 전 단계다. 민감 정보를 작업 payload에 넣지 않는다.
 
 
-## 기능 카탈로그 — 관제 Muse는 여기서 확인 (0.10.1)
+## 기능 카탈로그 — 관제 Muse는 여기서 확인 (0.10.2)
 
 관제 공간/Muse는 기억이나 옛 프롬프트로 기능을 추측하지 않는다. 작업 전
 릴레이 `GET /health`를 읽으면 `capabilities`에 실제 제공 기능이 전부 들어 있다:
@@ -311,7 +310,7 @@ VM이 교체되거나 무료 퀵터널 주소가 바뀌면 폰은 옛 주소만 
 - 공간 생성 프롬프트 허용 액션에 `search`/`tap_best`/`scroll_find_tap`/
   `wait_package`를 넣고, 검색 한큐·두 번째 큐·batch observe=diff+expect 신호·
   결과 롱폴링(`?timeout=10`)·단계별 `elapsed_ms` 표시를 작업 규칙으로 박았다.
-- 상태 카드 [업데이트 확인] 버튼: MANIFEST·릴레이 health·앱 표시 버전 3자 대조.
+- 상태 카드 [업데이트 확인] 버튼: 구성요소별 대조(앱/릴레이/공간 안내/프로토콜). 공간 갱신 안내는 space_version이 다를 때만.
   같으면 한 줄, 다르면 어긋난 항목만 다운로드 버튼/복사 문구와 짝으로 펼친다.
 - 릴레이 health가 `blueprint_version`·`space_prompt_version`·
   `update_manifest_url`을 내보내 공간이 대조할 근거를 준다.

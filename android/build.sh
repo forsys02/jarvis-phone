@@ -5,7 +5,10 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-VERSION="0.10.1"
+# APK 버전은 루트 versions.json이 원본이다(릴레이/공간 안내와 따로 올린다).
+# 빌드 전에 전파해서 AndroidManifest·문서 링크·MANIFEST 필드를 맞춘다.
+python3 ../tools/sync_versions.py >/dev/null
+VERSION="$(python3 -c 'import json;print(json.load(open("../versions.json"))["apk"]["version"])')"
 export JAVA_HOME="${JAVA_HOME:-$HOME/android-tools/jdk}"
 export PATH="$JAVA_HOME/bin:$PATH"  # d8/apksigner 래퍼가 java를 PATH에서 찾는다
 SDK="${ANDROID_SDK_ROOT:-$HOME/android-tools/sdk}"
@@ -188,12 +191,15 @@ path = os.environ["MANIFEST"]
 with open(path, encoding="utf-8") as f:
     manifest = json.load(f)
 manifest["sha256"] = os.environ["SHA256"]
-manifest["version"] = os.environ["VERSION"]
+manifest["version"] = os.environ["VERSION"]  # 옛 판독기 호환: APK 버전
+manifest["apk_version"] = os.environ["VERSION"]
 manifest["apk_url"] = "nyangson-%s.apk" % os.environ["VERSION"]
 with open(path, "w", encoding="utf-8") as f:
     json.dump(manifest, f, ensure_ascii=False, indent=2)
     f.write("\n")
 PY
+  # 릴레이/공간/프로토콜 필드까지 MANIFEST·문서에 다시 전파(sha256 보존)
+  python3 ../tools/sync_versions.py >/dev/null
 else
   echo "주의: python3/MANIFEST.json이 없어 sha256을 손으로 채워야 한다: $SHA256"
 fi

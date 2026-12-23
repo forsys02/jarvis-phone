@@ -1,6 +1,6 @@
 # 냥손 — 폰+Muse 자비스 (단계1)
 
-현재 버전 **0.10.1** · APK `docs/nyangson-0.10.1.apk` · 설계도/공간 프롬프트 0.10.1 · 릴레이 0.10.1 (숫자 전부 동일, 기준은 `docs/MANIFEST.json`)
+구성요소 버전 — APK **0.10.1** (`docs/nyangson-0.10.1.apk`) · 릴레이 **0.10.2** · 관제 공간 안내 **0.10.2** · 프로토콜 **1.0** (숫자는 따로 올린다. 원본은 `versions.json`, 전파는 `tools/sync_versions.py`)
 
 PC 없이 내 Muse와 안드로이드 핸드폰만으로, 화면 읽기·승인 후 탭·텍스트 입력·스크롤·배치를 맡기는 하이브리드 자비스입니다.
 
@@ -52,7 +52,7 @@ E2E 한계도 처음에 말해줘: 현재 단계1은 E2E 암호화가 아니어�
    HTTPS 릴레이 URL을 준비하고 health가 정상인지 확인해줘.
 사용자가 입력해야 하는 값은 절대 눈으로 보고 치게 하지 마: 페어링은 URL과 코드를 따로 주지 말고 릴레이 POST /pair/new 에 relay_url(공개 HTTPS 주소)을 넣어 받은 pairing_link 하나만 줘. 채팅에서는 탭하면 냥손이 바로 연결되는 링크로, 동시에 복사 가능한 코드블록 한 줄로도 보여줘. 공간에서는 큰 연결 버튼(링크)+복사 버튼+같은 링크의 QR로 보여줘. 사용자는 링크 탭, 또는 복사 후 냥손에서 ‘복사한 페어링 링크로 한 번에 연결’ 버튼 한 번이면 끝나야 해. 부탁 문구·릴레이 URL 등 다른 사용자 입력값도 전부 복사 버튼/코드블록으로 제공해.
 3) 자비스 공간(관제판)을 만들어서 한 번에 연결 버튼(페어링 링크+복사 버튼+QR), 작업 승인 카드,
-   진행/결과 표시(단계별 elapsed_ms 포함), 상태 카드 [업데이트 확인] 버튼을 넣어줘. 공간 설계는 저장소의 docs/blueprint.md 프롬프트를 써줘. 작업 전 GET /health capabilities 기능 카탈로그를 읽고, 작업 규칙도 설계도대로: 허용 액션에 search/tap_best/scroll_find_tap/wait_package와 시스템·루틴 액션 포함, 검색은 search 한큐, 후보 선택은 tap_best로 폰 안에서, batch는 observe=diff+expect 신호로 한 작업 완결, 결과 대기는 GET /tasks/{id}?timeout=10 롱폴링(짧게 폴링 금지), 체크포인트도 롱폴링. 업데이트 버튼은 MANIFEST·릴레이 health(version·blueprint_version)·앱 표시 버전을 3자 대조해 같으면 한 줄, 다르면 어긋난 항목만 다운로드 버튼/복사 문구와 짝으로 펼쳐줘.
+   진행/결과 표시(단계별 elapsed_ms 포함), 상태 카드 [업데이트 확인] 버튼을 넣어줘. 공간 설계는 저장소의 docs/blueprint.md 프롬프트를 써줘. 작업 전 GET /health capabilities 기능 카탈로그를 읽고, 작업 규칙도 설계도대로: 허용 액션에 search/tap_best/scroll_find_tap/wait_package와 시스템·루틴 액션 포함, 검색은 search 한큐, 후보 선택은 tap_best로 폰 안에서, batch는 observe=diff+expect 신호로 한 작업 완결, 결과 대기는 GET /tasks/{id}?timeout=10 롱폴링(짧게 폴링 금지), 체크포인트도 롱폴링. 업데이트 버튼은 구성요소별로 대조해줘: 앱 표시 버전 vs MANIFEST apk_version, 릴레이 health relay_version vs MANIFEST relay_version, 공간 안내 버전 vs MANIFEST space_version. 숫자가 서로 같은지는 보지 마. 관제 메뉴 안내는 space_version이 다를 때만 공간 갱신을 안내하고, APK/릴레이만 바뀌었으면 공간은 건드리지 마. protocol_version 메이저가 다르면 호환 불가라고 경고해줘. 어긋난 항목만 다운로드 버튼/복사 문구와 짝으로 펼쳐줘.
 4) 내 VM 릴레이에서 POST /pair/new 에 relay_url을 넣어 pairing_link를 발급해 이 채팅과 공간에
    탭 가능한 링크+복사 가능한 코드블록으로 보여줘. 내가 링크를 탭하거나 복사해서 냥손 버튼 한 번으로
    연결할게. URL과 코드를 따로 입력하게 하지 마. 링크는 10분·1회용이야.
@@ -141,13 +141,37 @@ API 요약 (자세한 내용은 [`relay/README.md`](relay/README.md)):
 
 단계1 릴레이는 E2E 암호화 전 단계입니다. 민감 정보·비밀번호·토큰을 작업 payload에 넣지 마세요.
 
-## 공간(관제판) 생성·업데이트 (0.9.2, 기능 카탈로그 0.10.1)
+## 공간(관제판) 생성·업데이트 (안내 0.10.2)
 
 [`docs/blueprint.md`](docs/blueprint.md)의 "공간 생성 프롬프트 (전문)"을 그대로 Muse에게 보내면 관제판 공간을 만듭니다. 상태/페어링/승인/진행·결과(단계별 `elapsed_ms`)/감사 로그/설치 링크/업데이트 확인 버튼 구성이 들어 있습니다.
 
-- **업데이트 버튼**: 상태 카드 [업데이트 확인]이 설치 페이지 `MANIFEST.json`(최신)·릴레이 `GET /health`(`version`·`blueprint_version`·`space_prompt_version`·`update_manifest_url`)·냥손 앱 화면 표시 버전을 3자 대조합니다. 전부 같으면 "최신이에요" 한 줄만, 다르면 어긋난 항목만 APK 다운로드 버튼이나 "릴레이 업데이트해줘"/"설계도 다시 읽고 공간 갱신해줘" 복사 문구와 짝으로 펼칩니다. 확인은 읽기 전용이고, 실제 설치 확인·접근성 재활성화는 본인이 직접 누릅니다.
-- **기존 공간은 자동 갱신되지 않습니다.** 업데이트 버튼이 없는 옛 공간은 설계도의 "기존 공간 갱신 절차" 복사 문구를 자기 Muse에게 보내 갱신합니다. 갱신 뒤 공간 프롬프트 버전을 상태 카드에 표시합니다.
+- **업데이트 버튼**: 상태 카드 [업데이트 확인]이 구성요소별로 대조합니다. 앱 표시 버전 vs `MANIFEST.json`의 `apk_version`, 릴레이 `GET /health`의 `relay_version` vs MANIFEST `relay_version`, 공간 안내 버전 vs MANIFEST `space_version`. 숫자가 서로 같은지는 보지 않습니다. 전부 자기 최신판이면 "최신이에요" 한 줄만, 어긋난 항목만 APK 다운로드 버튼이나 "릴레이 업데이트해줘" 복사 문구와 짝으로 펼칩니다. `protocol_version` 메이저가 다르면 호환 불가로 경고합니다. 확인은 읽기 전용이고, 실제 설치 확인·접근성 재활성화는 본인이 직접 누릅니다.
+- **관제 메뉴 안내는 필요할 때만 업데이트합니다.** 공간 갱신 안내는 `space_version`이 다를 때만 띄웁니다. APK나 릴레이만 바뀌었으면 기존 공간은 그대로 둡니다. 안내가 실제로 바뀐 경우에만 설계도의 "기존 공간 갱신 절차" 복사 문구를 자기 Muse에게 보내 갱신하고, 갱신 뒤 공간 안내 버전을 상태 카드에 표시합니다.
 - **속도 규칙 동기화**: 공간 작업 규칙에 `search`/`tap_best`/`scroll_find_tap`/`wait_package`, batch observe=diff+expect 신호, 결과·체크포인트 롱폴링(`?timeout=10`/`?timeout=5`)을 박아, 손·릴레이 속도판을 공간이 실제로 쓰게 합니다.
+
+## 버전 분리 — 바뀐 것만 올린다
+
+APK·릴레이·관제 공간 안내·프로토콜은 버전 숫자를 따로 갑니다. 원본은
+루트 `versions.json` 하나이고, 나머지는 자동 전파됩니다. 수동으로 숫자를
+맞추지 마세요.
+
+```bash
+python3 tools/sync_versions.py show          # 구성요소별 현재 버전
+python3 tools/sync_versions.py bump apk      # APK만 patch+1 (version_code도 +1)
+python3 tools/sync_versions.py bump relay    # 릴레이만
+python3 tools/sync_versions.py bump space    # 관제 메뉴 안내가 바뀔 때만
+python3 tools/sync_versions.py --check       # 전파 누락 검사
+```
+
+- APK 코드가 바뀌면 `bump apk` 후 `android/build.sh` (버전은 versions.json에서 읽음).
+- 릴레이 코드만 바뀌면 `bump relay`. APK 재빌드·공간 갱신은 필요 없습니다.
+- 관제 메뉴/공간 프롬프트/기능 카탈로그 안내가 바뀔 때만 `bump space`.
+  그때만 기존 공간에 갱신 안내가 뜹니다.
+- APK-릴레이 규약이 깨지는 변경은 `bump protocol major`.
+  메이저가 다르면 업데이트 확인이 호환 불가로 경고합니다.
+- `docs/MANIFEST.json`은 구성요소별 최신 버전 게시판입니다
+  (`apk_version`/`relay_version`/`space_version`/`protocol_version`,
+  옛 판독기용 `version`은 APK 버전). 릴레이 health도 같은 필드를 냅니다.
 
 ## 소스 빌드법
 
@@ -187,7 +211,7 @@ aapt2 dump permissions docs/nyangson-0.10.1.apk
 - 앱 UI가 바뀌면 플레이북 갱신이 필요합니다. 실패 지점에서 멈추고 묻는 구조를 유지합니다.
 
 
-## 기능 카탈로그 — 관제 Muse는 여기서 확인 (0.10.1)
+## 기능 카탈로그 — 관제 Muse는 여기서 확인 (0.10.2)
 
 관제 공간/Muse는 기억이나 옛 프롬프트로 기능을 추측하지 않는다. 작업 전
 릴레이 `GET /health`를 읽으면 `capabilities`에 실제 제공 기능이 전부 들어 있다:
