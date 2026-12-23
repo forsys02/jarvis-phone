@@ -1,0 +1,96 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="780" viewBox="0 0 1200 780" role="img" aria-labelledby="title desc">
+<title id="title">냥손과 관제센터 작동 방식</title>
+<desc id="desc">사용자가 Muse에게 말하면 Muse가 계획하고, 관제 공간에서 승인받은 뒤, 각자 VM의 릴레이를 거쳐 폰의 냥손이 화면 구조를 읽고 탭과 입력을 실행하며 결과를 돌려주는 흐름</desc>
+<defs>
+  <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#e86a2c"/></marker>
+  <marker id="arrowBlue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#2563eb"/></marker>
+  <style>
+    .bg{fill:#fdfcfa}.title{font:700 38px system-ui,-apple-system,'Segoe UI',sans-serif;fill:#22252b}
+    .sub{font:500 19px system-ui,-apple-system,'Segoe UI',sans-serif;fill:#6b7280}
+    .box{stroke-width:2.5;rx:22}.h{font:700 27px system-ui,-apple-system,'Segoe UI',sans-serif;fill:#22252b}
+    .t{font:500 19px system-ui,-apple-system,'Segoe UI',sans-serif;fill:#374151}
+    .s{font:600 16px system-ui,-apple-system,'Segoe UI',sans-serif;fill:#6b7280}
+    .flow{fill:none;stroke:#e86a2c;stroke-width:4;marker-end:url(#arrow)}
+    .back{fill:none;stroke:#2563eb;stroke-width:3.5;stroke-dasharray:9 7;marker-end:url(#arrowBlue)}
+    .lab{font:700 17px system-ui,-apple-system,'Segoe UI',sans-serif;fill:#9a3412}
+    .labb{font:700 17px system-ui,-apple-system,'Segoe UI',sans-serif;fill:#1d4ed8}
+  </style>
+</defs>
+<rect class="bg" width="1200" height="780"/>
+<text class="title" x="600" y="52" text-anchor="middle">🐾 냥손 · 관제센터 작동 방식</text>
+<text class="sub" x="600" y="84" text-anchor="middle">대화는 Muse와, 승인은 관제에서, 실행은 폰의 냥손이</text>
+
+<!-- main boxes -->
+<g>
+  <rect class="box" x="35" y="150" width="190" height="190" rx="22" fill="#fff7ed" stroke="#fdba74"/>
+  <text x="130" y="205" text-anchor="middle" font-size="46">🗣️</text>
+  <text class="h" x="130" y="252" text-anchor="middle">사용자</text>
+  <text class="t" x="130" y="288" text-anchor="middle">“메모장 열어서</text>
+  <text class="t" x="130" y="314" text-anchor="middle">안녕 써줘”</text>
+</g>
+<g>
+  <rect class="box" x="300" y="150" width="210" height="190" rx="22" fill="#eff6ff" stroke="#93c5fd"/>
+  <text x="405" y="205" text-anchor="middle" font-size="46">🧠</text>
+  <text class="h" x="405" y="252" text-anchor="middle">Muse · 뇌</text>
+  <text class="t" x="405" y="288" text-anchor="middle">이해 · 계획 · 판단</text>
+  <text class="t" x="405" y="314" text-anchor="middle">루틴 작성</text>
+</g>
+<g>
+  <rect class="box" x="585" y="150" width="220" height="190" rx="22" fill="#f0fdf4" stroke="#86efac"/>
+  <text x="695" y="205" text-anchor="middle" font-size="46">🎛️</text>
+  <text class="h" x="695" y="252" text-anchor="middle">관제 공간</text>
+  <text class="t" x="695" y="288" text-anchor="middle">승인 · 진행 · 결과</text>
+  <text class="t" x="695" y="314" text-anchor="middle">업데이트 확인</text>
+</g>
+<g>
+  <rect class="box" x="880" y="150" width="285" height="190" rx="22" fill="#fdf4ff" stroke="#e9d5ff"/>
+  <text x="1022" y="205" text-anchor="middle" font-size="46">🐾</text>
+  <text class="h" x="1022" y="252" text-anchor="middle">냥손 앱 · 손</text>
+  <text class="t" x="1022" y="288" text-anchor="middle">화면 구조 읽기 · 탭 · 입력</text>
+  <text class="t" x="1022" y="314" text-anchor="middle">스크롤 · 앱 열기 · 루틴 실행</text>
+</g>
+
+<path class="flow" d="M230 245 H292"/><text class="lab" x="261" y="228" text-anchor="middle">말하기</text>
+<path class="flow" d="M515 245 H577"/><text class="lab" x="546" y="228" text-anchor="middle">계획</text>
+<path class="flow" d="M810 245 H872"/><text class="lab" x="841" y="228" text-anchor="middle">승인된 작업</text>
+
+<!-- relay -->
+<g>
+  <rect class="box" x="585" y="405" width="580" height="118" rx="22" fill="#fffbeb" stroke="#fcd34d"/>
+  <text class="h" x="875" y="452" text-anchor="middle">🔌 릴레이 · 신경 (각자 자기 Muse VM 안)</text>
+  <text class="t" x="875" y="484" text-anchor="middle">고정 주소로 폰이 먼저 접속 · 작업 큐 · 페어링 · 체크포인트</text>
+</g>
+<path class="flow" d="M695 345 V397"/>
+<path class="flow" d="M1022 397 V348"/>
+<text class="lab" x="1050" y="378">작업 전달</text>
+
+<!-- return -->
+<path class="back" d="M585 500 H547 V368 H480 V348"/>
+<text class="labb" x="875" y="510" text-anchor="middle">화면 구조 · 결과 · 실패 지점 반환 (이미지 분석 아님)</text>
+
+<!-- bottom guards -->
+<g>
+  <rect class="box" x="35" y="405" width="475" height="118" rx="22" fill="#fef2f2" stroke="#fca5a5"/>
+  <text class="h" x="272" y="452" text-anchor="middle">🛡️ 안전 가드</text>
+  <text class="t" x="272" y="488" text-anchor="middle">구매 · 결제 · 삭제 · 송금 · 비밀번호는 자동 실행 차단</text>
+</g>
+<g>
+  <rect class="box" x="35" y="565" width="365" height="130" rx="22" fill="#ffffff" stroke="#e7e2d9"/>
+  <text class="h" x="217" y="612" text-anchor="middle">⏰ 루틴</text>
+  <text class="t" x="217" y="648" text-anchor="middle">정해진 시간에 폰이 실행</text>
+  <text class="t" x="217" y="674" text-anchor="middle">판단 필요하면 Muse 체크포인트</text>
+</g>
+<g>
+  <rect class="box" x="430" y="565" width="365" height="130" rx="22" fill="#ffffff" stroke="#e7e2d9"/>
+  <text class="h" x="612" y="612" text-anchor="middle">⚡ 속도</text>
+  <text class="t" x="612" y="648" text-anchor="middle">한큐 배치 · 이벤트 대기</text>
+  <text class="t" x="612" y="674" text-anchor="middle">검색 한큐 · 폰 안에서 후보 선택</text>
+</g>
+<g>
+  <rect class="box" x="825" y="565" width="340" height="130" rx="22" fill="#ffffff" stroke="#e7e2d9"/>
+  <text class="h" x="995" y="612" text-anchor="middle">🔧 page2 선택</text>
+  <text class="t" x="995" y="648" text-anchor="middle">필요한 사람만</text>
+  <text class="t" x="995" y="674" text-anchor="middle">무선디버깅 · Tailscale 부스터</text>
+</g>
+<text class="s" x="600" y="745" text-anchor="middle">앱은 설치 후 쳐다보지 않는 도구 · 대화와 승인이 중심 · VM이 교체돼도 고정 주소로 자동 재연결</text>
+</svg>
