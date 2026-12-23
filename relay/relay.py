@@ -57,7 +57,7 @@ import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs, quote
 
-VERSION = "0.9.0"
+VERSION = "0.9.1"
 ALLOWED_ACTIONS = {"snapshot", "tap", "type", "search", "tap_best",
                    "scroll_find_tap", "scroll", "wait",
                    "wait_text", "wait_package", "back", "home", "open_app",

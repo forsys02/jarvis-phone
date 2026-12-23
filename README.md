@@ -26,7 +26,7 @@ PC 없이 내 Muse와 안드로이드 핸드폰만으로, 화면 읽기·승인 
 
 - 저장소: https://github.com/forsys02/jarvis-phone
 - 앱 소스: `android/` · 릴레이 소스: `relay/relay.py`
-- APK 파일: `docs/nyangson-0.9.0.apk` · 버전·SHA-256 해시: `docs/MANIFEST.json`
+- APK 파일: `docs/nyangson-0.9.1.apk` · 버전·SHA-256 해시: `docs/MANIFEST.json`
 - 설치 페이지 소스: `docs/index.html`, `docs/install.html`
 
 APK 안전검사는 설치 전 처음 1회 합니다. Muse가 위 소스 위치의 앱·릴레이 코드, APK 권한, `MANIFEST.json`의 버전·해시가 설명과 맞는지 확인해 사용자에게 설명하고, 통과 후 사용자 승인을 받아 설치 안내로 넘어갑니다. 같은 버전·같은 해시인 동안에는 단계마다 검사를 처음부터 다시 하며 멈추지 않고, 버전이나 해시가 바뀌면 그때 다시 1회 검사합니다. 설명과 다르거나 확인할 수 없으면 설치하지 않고 멈춥니다.
@@ -62,7 +62,7 @@ E2E 한계도 처음에 말해줘: 현재 단계1은 E2E 암호화가 아니어�
 
 연결 후 첫 명령 예시는 Muse에게 “메모장 열어서 안녕 써줘”라고 말해보는 것입니다. 메모장을 여는 승인 탭과 화면 읽기로 연결을 확인한 뒤, 텍스트 입력 액션(`type`)으로 “안녕”까지 실제로 써집니다. 비밀번호 칸에는 입력하지 않습니다.
 
-직접 설치하려면 [`docs/install.html`](docs/install.html) 안내를 따라 APK([`docs/nyangson-0.9.0.apk`](docs/nyangson-0.9.0.apk), 버전·SHA-256은 [`docs/MANIFEST.json`](docs/MANIFEST.json))를 받으면 됩니다. 안드로이드 8 이상(minSdk 26) 전용입니다.
+직접 설치하려면 [`docs/install.html`](docs/install.html) 안내를 따라 APK([`docs/nyangson-0.9.1.apk`](docs/nyangson-0.9.1.apk), 버전·SHA-256은 [`docs/MANIFEST.json`](docs/MANIFEST.json))를 받으면 됩니다. 안드로이드 8 이상(minSdk 26) 전용입니다.
 
 ## 구조 — 뇌 / 관제판 / 손 / 신경
 
@@ -150,8 +150,8 @@ Gradle 없이 수동 빌드합니다. JDK와 Android SDK(build-tools, platforms)
 ```bash
 cd android
 ./build.sh
-# 출력: ../dist/nyangson-0.9.0.apk
-#       ../docs/nyangson-0.9.0.apk 복사 (GitHub Pages에서 바로 받게)
+# 출력: ../dist/nyangson-0.9.1.apk
+#       ../docs/nyangson-0.9.1.apk 복사 (GitHub Pages에서 바로 받게)
 #       ../docs/MANIFEST.json sha256 갱신
 ```
 
@@ -164,12 +164,12 @@ cd android
 배포본을 설치하기 전에 최소한 아래를 대조합니다.
 
 ```bash
-python3 tools/verify_apk.py docs/nyangson-0.9.0.apk --manifest docs/MANIFEST.json
+python3 tools/verify_apk.py docs/nyangson-0.9.1.apk --manifest docs/MANIFEST.json
 # 소스를 다시 빌드했다면 배포본과 내용 해시 비교(서명 파일·zip 타임스탬프 제외)
-python3 tools/verify_apk.py docs/nyangson-0.9.0.apk --manifest docs/MANIFEST.json --compare dist/nyangson-0.9.0.apk
-apksigner verify --print-certs docs/nyangson-0.9.0.apk
-aapt2 dump badging docs/nyangson-0.9.0.apk
-aapt2 dump permissions docs/nyangson-0.9.0.apk
+python3 tools/verify_apk.py docs/nyangson-0.9.1.apk --manifest docs/MANIFEST.json --compare dist/nyangson-0.9.1.apk
+apksigner verify --print-certs docs/nyangson-0.9.1.apk
+aapt2 dump badging docs/nyangson-0.9.1.apk
+aapt2 dump permissions docs/nyangson-0.9.1.apk
 ```
 
 `tools/verify_apk.py`는 MANIFEST SHA-256 일치와 APK 내부 항목(dex·리소스·AndroidManifest 등)의 내용 해시를 비교합니다. 서명 파일과 zip 타임스탬프 차이는 제외하므로, 전체 APK 바이트가 완전히 같은 재현 빌드까지 보장하지는 않습니다. 항목 해시가 다르면 어떤 항목이 다른지 출력하고 실패로 끝납니다.
@@ -207,6 +207,7 @@ aapt2 dump permissions docs/nyangson-0.9.0.apk
 - 예시: 앱 화면에 "아침 8시 와이파이 끄기", "아침 9시 오늘자 뉴스공장 틀기"
   예시 루틴 버튼이 있습니다. 뉴스공장은 볼륨 40% → 유튜브에서 "오늘자 뉴스공장"
   검색 첫 영상 탭 시도 → 체크포인트(재생/광고/로그인 판단) 순서입니다.
+- 앱 화면 버전 표시(0.9.1) — 냥손 첫 화면 제목 아래에 실제 설치된 버전(versionName·versionCode)을 표시한다. 최신 여부는 이 숫자와 설치 페이지 MANIFEST 버전을 비교하면 된다.
 - 속도(0.9.0) — 그동안의 속도 알고리즘 전부 반영:
   ① 이벤트 기반 대기: 접근성 이벤트 generation으로 화면이 바뀐 순간
   깨어난다. 고정 sleep/settle 대기는 없다(wait_text/wait_package/expect/

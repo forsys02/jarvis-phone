@@ -62,6 +62,14 @@ public class MainActivity extends Activity {
         title.setTextSize(22);
         root.addView(title);
 
+        // 실제 설치된 패키지 버전을 읽어 표시한다. 하드코딩이 아니라서
+        // 업데이트 후에도 화면 숫자가 어긋나지 않는다.
+        TextView versionLabel = new TextView(this);
+        versionLabel.setText("버전 " + appVersion());
+        versionLabel.setTextSize(15);
+        versionLabel.setPadding(0, dp(2), 0, 0);
+        root.addView(versionLabel);
+
         TextView intro = new TextView(this);
         intro.setText("순서는 접근성 켜기 → 배터리 예외 → 페어링입니다. 어려운 접근성부터 끝내고 연결은 마지막에 해요.\n"
                 + "“제한된 설정” 팝업은 고장이 아니라 안드로이드 13+에서 스토어 밖 설치 앱에 뜨는 정상 절차예요.\n"
@@ -486,5 +494,18 @@ public class MainActivity extends Activity {
 
     private int dp(int v) {
         return (int) (v * getResources().getDisplayMetrics().density);
+    }
+
+    /** 설치된 패키지의 실제 versionName(versionCode). 실패하면 "알 수 없음". */
+    private String appVersion() {
+        try {
+            android.content.pm.PackageInfo info =
+                    getPackageManager().getPackageInfo(getPackageName(), 0);
+            long code = Build.VERSION.SDK_INT >= 28
+                    ? info.getLongVersionCode() : info.versionCode;
+            return info.versionName + " (" + code + ")";
+        } catch (Exception e) {
+            return "알 수 없음";
+        }
     }
 }
