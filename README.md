@@ -72,6 +72,10 @@ E2E 한계도 처음에 말해줘: 현재 단계1은 E2E 암호화가 아니어�
 
 그림 원본: [docs/how-it-works.svg](docs/how-it-works.svg) · 설치 페이지에도 같은 그림이 붙어 있습니다.
 
+![page2 고급 부스터 개선점 다이어그램](docs/page2-booster.png)
+
+그림 원본: [docs/page2-booster.svg](docs/page2-booster.svg)
+
 | 구성 | 역할 | 위치 |
 |---|---|---|
 | 뇌 — Muse | 이해·판단·계획, 승인 요청, 결과 검증·보고 | Muse 채팅/에이전트 |
