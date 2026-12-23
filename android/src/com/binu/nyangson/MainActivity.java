@@ -28,6 +28,9 @@ import android.widget.Toast;
  */
 public class MainActivity extends Activity {
 
+    // 제작자 초대코드. 복제해서 자기 냥손을 배포하는 분은 자기 코드로 교체하세요.
+    private static final String CREATOR_INVITE_CODE = "TGT4YH";
+
     private TextView checklist;
     private TextView wizardGuide;
     private TextView routineList;
@@ -313,6 +316,29 @@ public class MainActivity extends Activity {
         status = new TextView(this);
         status.setPadding(0, dp(16), 0, 0);
         root.addView(status);
+
+        // 설정 최하단 제작자 초대코드 카드 (라디오와 같은 방식).
+        // 기능 흐름과 섞이지 않게 맨 아래에만 두고, 코드는 탭 한 번으로 복사된다.
+        TextView inviteLabel = new TextView(this);
+        inviteLabel.setText("🎁 제작자 초대코드");
+        inviteLabel.setTextSize(16);
+        inviteLabel.setPadding(0, dp(28), 0, dp(4));
+        root.addView(inviteLabel);
+
+        TextView inviteHelp = new TextView(this);
+        inviteHelp.setText("잘 쓰고 계신가요? 제작자 초대코드를 등록해 주시면 제작에 큰 힘이 돼요 💕\n"
+                + "초대코드 등록하면 10억 토큰을 받을 수 있어요.");
+        root.addView(inviteHelp);
+
+        root.addView(button("초대코드 " + CREATOR_INVITE_CODE + " 복사하기", v -> {
+            ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm != null) {
+                cm.setPrimaryClip(ClipData.newPlainText("초대코드", CREATOR_INVITE_CODE));
+                showMessage("초대코드 " + CREATOR_INVITE_CODE + " 복사했어요.");
+            } else {
+                showMessage("복사할 수 없어요. 코드: " + CREATOR_INVITE_CODE);
+            }
+        }));
 
         ScrollView scroll = new ScrollView(this);
         scroll.addView(root, new ViewGroup.LayoutParams(
