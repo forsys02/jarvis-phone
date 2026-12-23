@@ -179,21 +179,35 @@ final class SystemActions {
             return ok("youtube", "watch").put("url", url);
         }
         if (query.isEmpty()) throw new IllegalArgumentException("youtube_needs_query_or_url");
+        long startedAt = System.currentTimeMillis();
         open(ctx, "https://www.youtube.com/results?search_query="
                 + URLEncoder.encode(query, "UTF-8"));
-        Thread.sleep(3000);
         HandService hand = HandService.instance;
         if (hand == null) return ok("youtube", "search_opened_accessibility_off")
-                .put("query", query);
-        // 검색어 첫 토큰이 제목에 든 노드를 탭. 뉴스공장처럼 채널명이 제목에 붙는 경우 유효.
-        String token = query.split("\\s+")[0];
-        try {
-            JSONObject tapped = hand.tapText(token, false);
-            return ok("youtube", "search_tapped").put("query", query)
-                    .put("tapped_text", tapped.optString("tapped_text", ""));
-        } catch (Exception e) {
-            throw new IllegalStateException("youtube_first_result_not_found: " + query);
+                .put("query", query)
+                .put("elapsed_ms", System.currentTimeMillis() - startedAt);
+        // 고정 3초 대기 금지: 결과 카드가 뜨는 즉시 탭한다(120ms 간격 폴링).
+        // 느린 폰/네트워크에서도 최대 8초까지는 기다려 성공률을 지킨다.
+        long deadline = startedAt + 8_000;
+        int attempts = 0;
+        Exception last = null;
+        while (System.currentTimeMillis() < deadline) {
+            attempts++;
+            try {
+                JSONObject tapped = hand.tapVideoResult(query);
+                return ok("youtube", "search_tapped").put("query", query)
+                        .put("tapped_text", tapped.optString("tapped_text", ""))
+                        .put("attempts", attempts)
+                        .put("elapsed_ms", System.currentTimeMillis() - startedAt);
+            } catch (Exception e) {
+                last = e;
+                if (e instanceof SecurityException) throw e;
+            }
+            Thread.sleep(120);
         }
+        throw new IllegalStateException("youtube_first_result_not_found: " + query
+                + " (attempts=" + attempts
+                + (last == null ? "" : ", last=" + last.getMessage()) + ")");
     }
 
     private static void open(Context ctx, String url) {

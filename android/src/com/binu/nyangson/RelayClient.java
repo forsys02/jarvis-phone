@@ -23,7 +23,7 @@ import javax.crypto.spec.SecretKeySpec;
  *   GET  {rendezvous pointer URL} (고정 공개 주소, 인증 헤더 없음)
  *        -> {v, pair_id, relay_url, seq, issued_at, sig}  HMAC 서명 검증 후
  *           릴레이 주소만 교체 (VM 리셋/터널 주소 변경 자동 재연결)
- *   GET  {relay}/tasks/next?timeout=5             Authorization: Bearer <device_token>
+ *   GET  {relay}/tasks/next?timeout=10             Authorization: Bearer <device_token>
  *        -> 204 작업 없음 / 200 task {id, action, payload, target_package, expires_at(초)}
  *   POST {relay}/tasks/{id}/result                Authorization: Bearer <device_token>
  *        {ok, result} 또는 {ok:false, error, result:{error,...}}
@@ -160,7 +160,7 @@ final class RelayClient {
 
     /** 작업이 있으면 릴레이 task JSONObject 그대로, 없으면 null. */
     JSONObject pollTask() throws Exception {
-        HttpURLConnection conn = open(base + "/tasks/next?timeout=5", "GET");
+        HttpURLConnection conn = open(base + "/tasks/next?timeout=10", "GET");
         int status = conn.getResponseCode();
         if (status == 204) {
             conn.disconnect();
@@ -241,11 +241,11 @@ final class RelayClient {
         HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
         conn.setRequestMethod(method);
         conn.setConnectTimeout(5_000);
-        conn.setReadTimeout(12_000);
+        conn.setReadTimeout(15_000);
         if (bearer != null && !bearer.isEmpty()) {
             conn.setRequestProperty("Authorization", "Bearer " + bearer);
         }
-        conn.setRequestProperty("X-Nyangson-Version", "0.7.0");
+        conn.setRequestProperty("X-Nyangson-Version", "0.8.0");
         return conn;
     }
 

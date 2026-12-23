@@ -304,11 +304,14 @@ final class JobExecutor {
                 JSONObject step = steps.getJSONObject(i);
                 String action = step.optString("action", "");
                 guard(ctx, hand, targetPkg, action, step);
+                long stepStartedAt = System.currentTimeMillis();
                 JSONObject r = runStep(ctx, hand, action, step, stop, job.optString("routine_id", ""));
                 r.put("action", action);
+                r.put("elapsed_ms", System.currentTimeMillis() - stepStartedAt);
                 stepResults.put(r);
-                if (!"wait".equals(action) && !"wait_text".equals(action)) {
-                    Thread.sleep(350); // 화면 전환 여유
+                long settleMs = settleMs(action);
+                if (settleMs > 0 && i < steps.length() - 1) {
+                    Thread.sleep(settleMs);
                 }
             }
             result.put("ok", true);
@@ -324,6 +327,21 @@ final class JobExecutor {
             result.put("current_pkg", hand == null ? JSONObject.NULL : hand.currentPackage());
         } catch (Exception ignored) {}
         return result;
+    }
+
+    /** 단계 사이 고정 대기는 화면 전환이 실제로 필요한 액션에만 짧게 둔다. */
+    private static long settleMs(String action) {
+        switch (action) {
+            case "wait": case "wait_text": case "snapshot": case "checkpoint":
+            case "volume_set": case "brightness_set": case "notify":
+            case "flashlight_on": case "flashlight_off": case "youtube_play":
+            case "dnd_on": case "dnd_off":
+                return 0;
+            case "tap_text": case "tap_xy": case "type_text": case "scroll":
+                return 180;
+            default:
+                return 250;
+        }
     }
 
     static boolean isSystemAction(String action) {
@@ -501,7 +519,7 @@ final class JobExecutor {
                 }
                 throw new IllegalStateException("checkpoint_" + decision);
             }
-            Thread.sleep(3000);
+            Thread.sleep(800);
         }
         out.put("decision", "timeout_" + onTimeout);
         if ("continue".equals(onTimeout)) return out.put("ok", true);

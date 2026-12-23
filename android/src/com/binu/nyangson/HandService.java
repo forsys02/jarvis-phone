@@ -247,6 +247,85 @@ public class HandService extends AccessibilityService {
         return out;
     }
 
+    /**
+     * 유튜브 검색 결과에서 query에 맞는 첫 영상 카드를 찾아 누른다.
+     * 검색창(편집 가능/상단 영역)은 제외하고, 가장 긴 토큰(예: 뉴스공장)을
+     * 핵심어로 삼아 제목·채널명이 든 넓은 카드를 우선한다.
+     * 결과가 아직 안 떴으면 not_found를 던져 호출자가 짧게 폴링하게 한다.
+     */
+    JSONObject tapVideoResult(String query) throws Exception {
+        if (query == null || query.trim().isEmpty()) {
+            throw new IllegalArgumentException("query required");
+        }
+        if (isDangerous(query)) throw new SecurityException("danger_guard: " + query);
+        String[] tokens = query.trim().split("\\s+");
+        String key = tokens[0];
+        for (String t : tokens) if (t.length() > key.length()) key = t;
+        AccessibilityNodeInfo root = getRootInActiveWindow();
+        if (root == null) throw new IllegalStateException("no_active_window");
+        try {
+            Rect rootBounds = new Rect();
+            root.getBoundsInScreen(rootBounds);
+            int headerCut = rootBounds.top + Math.max(80, rootBounds.height() / 10);
+            AccessibilityNodeInfo best = null;
+            String bestLabel = "";
+            Rect bestBounds = null;
+            int bestScore = Integer.MIN_VALUE;
+            ArrayDeque<AccessibilityNodeInfo> queue = new ArrayDeque<>();
+            queue.add(AccessibilityNodeInfo.obtain(root));
+            while (!queue.isEmpty()) {
+                AccessibilityNodeInfo n = queue.poll();
+                Rect b = new Rect();
+                n.getBoundsInScreen(b);
+                String text = n.isPassword() ? "" : str(n.getText());
+                String desc = str(n.getContentDescription());
+                String label = text.isEmpty() ? desc : text;
+                boolean candidate = !n.isPassword() && !isEditable(n) && n.isEnabled()
+                        && b.width() > rootBounds.width() / 3 && b.height() > 0
+                        && b.top >= headerCut
+                        && (text.contains(key) || desc.contains(key))
+                        && !isDangerous(label);
+                if (candidate) {
+                    int score = 50;
+                    boolean all = true;
+                    for (String t : tokens) {
+                        if (!text.contains(t) && !desc.contains(t)) all = false;
+                    }
+                    if (all) score += 40;
+                    if (n.isClickable()) score += 20;
+                    score += (int) Math.min(20, (long) b.width() * b.height() / 100_000L);
+                    score -= Math.max(0, b.top - headerCut) / 60; // 위쪽 결과 우선
+                    if (score > bestScore) {
+                        if (best != null) best.recycle();
+                        best = AccessibilityNodeInfo.obtain(n);
+                        bestLabel = label;
+                        bestBounds = new Rect(b);
+                        bestScore = score;
+                    }
+                }
+                for (int i = 0; i < n.getChildCount(); i++) {
+                    AccessibilityNodeInfo child = n.getChild(i);
+                    if (child != null) queue.add(child);
+                }
+                n.recycle();
+            }
+            if (best == null) throw new IllegalStateException("not_found: " + key);
+            boolean clicked = clickNodeOrAncestor(best);
+            best.recycle();
+            if (!clicked) clicked = dispatchTap(bestBounds.centerX(), bestBounds.centerY());
+            if (!clicked) throw new IllegalStateException("tap_failed: " + query);
+            JSONObject out = new JSONObject();
+            out.put("tapped_text", bestLabel);
+            out.put("x", bestBounds.centerX());
+            out.put("y", bestBounds.centerY());
+            out.put("score", bestScore);
+            out.put("ok", true);
+            return out;
+        } finally {
+            root.recycle();
+        }
+    }
+
     JSONObject tapXy(int x, int y) throws Exception {
         // 좌표 아래 노드의 글자가 위험하면 좌표 탭으로도 우회 못 한다.
         AccessibilityNodeInfo root = getRootInActiveWindow();

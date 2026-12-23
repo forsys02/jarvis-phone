@@ -170,7 +170,9 @@ final class RoutineManager {
                                 .put("payload", new JSONObject()
                                         .put("question",
                                                 "뉴스공장 재생이 시작됐는지, 광고/로그인 화면이면 어떻게 할지 판단")
-                                        .put("timeout_seconds", 120)
-                                        .put("on_timeout", "stop_and_report"))));
+                                        // 재생은 이미 시작됐으니 판단이 늦어도
+                                        // 루틴/릴레이를 오래 붙잡지 않는다.
+                                        .put("timeout_seconds", 25)
+                                        .put("on_timeout", "continue"))));
     }
 }

@@ -23,7 +23,8 @@ public class RelayService extends Service {
     static final String ACTION_STOP = "com.binu.nyangson.STOP";
     private static final String CHANNEL = "nyangson_relay";
     private static final int NOTIF_ID = 1;
-    private static final long POLL_IDLE_MS = 3_000;
+    /** 롱폴링이 비어 돌아온 뒤 다음 폴링까지의 간격. 길면 작업 수신이 그만큼 늦는다. */
+    private static final long POLL_IDLE_MS = 250;
     /** 연결 오류 백오프: 2→4→8→16→30초. VM 리셋 복구를 빨리 감지한다. */
     private static final long[] POLL_BACKOFF_MS = {2_000, 4_000, 8_000, 16_000, 30_000};
     /** 연속 실패 이만큼이면 랑데부 포인터에서 새 주소를 찾아본다. */
