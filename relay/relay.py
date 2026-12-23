@@ -57,8 +57,8 @@ import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs, quote
 
-VERSION = "0.10.0"
-BLUEPRINT_VERSION = "0.10.0"  # 공간 생성 프롬프트/설계도 버전 (공간 업데이트 버튼 대조용)
+VERSION = "0.10.1"
+BLUEPRINT_VERSION = "0.10.1"  # 공간 생성 프롬프트/설계도 버전 (공간 업데이트 버튼 대조용)
 UPDATE_MANIFEST_URL = os.environ.get(
     "RELAY_UPDATE_MANIFEST_URL",
     "https://forsys02.github.io/jarvis-phone/MANIFEST.json")
@@ -147,7 +147,7 @@ CAPABILITIES = {
     },
     "page2_booster": {
         "note": "필요한 사람만 여는 고급 부스터. 기본 온보딩에 넣지 않는다. booster_status(읽기) 외 액션은 사용자가 냥손 앱 page2에서 \"고급 부스터 허용\"을 켠 경우에만 실행된다. A 먼저 권장(ADB가 켜지면 B 설정 일부를 대신할 수 있음).",
-        "booster_status": {"returns": "consent, 개발자 옵션, 무선디버깅 on/off·지원, WRITE_SECURE_SETTINGS 부여, ADB 페어링/접속, 재부팅 복구, Tailscale 설치/버전/VPN 활성/always-on/tailnet IP(100.64/10)"},
+        "booster_status": {"returns": "consent, 개발자 옵션, 무선디버깅 on/off·지원, WRITE_SECURE_SETTINGS 부여, ADB 페어링/접속, 재부팅 복구, Tailscale 설치/버전/VPN 활성/always-on(Android 12+ 읽기 불가 시 always_on_readable=false, always_on_tailscale=null)/tailnet IP(100.64/10)"},
         "booster_open": {"payload": {"screen": "device_info|developer|wireless_debug|vpn|tailscale_install|tailscale_app|tailscale_app_info"},
                          "note": "개발자 옵션이 꺼져 있으면 정보 화면(빌드번호 7연타)으로 보냄. PIN은 사람 직접"},
         "adb_pair": {"payload": {"code": "사용자가 설정 다이얼로그에서 본 6자리"},

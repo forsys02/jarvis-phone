@@ -1,8 +1,8 @@
 {
-  "apk_url": "nyangson-0.10.0.apk",
+  "apk_url": "nyangson-0.10.1.apk",
   "min_android": "8",
   "name": "냥손 (자비스 폰)",
-  "notes": "page2 고급 부스터 0.10.0: 필요한 사람만 여는 접힌 섹션으로 A 무선디버깅+내장 ADB(mDNS 포트 발견, 알림 답장 페어링 코드 입력, AndroidKeyStore 키, 127.0.0.1 전용, 화이트리스트 셸, 자기 권한 부여, 재부팅 자동 재연결)와 B Tailscale(설치/앱/VPN 설정 이동, CONNECT/DISCONNECT 인텐트, VPN·tailnet IP 검증). 릴레이 부스터 액션은 앱 허용 게이트. 속도 알고리즘·랑데부·설치모드·접근성 마법사·루틴 유지. 구매/결제/삭제/비밀번호/자동 전화는 자동 실행하지 않습니다.",
-  "sha256": "147af6742996d4142d30df9b78ed7f6f674ae13ce82db95334bb5cb13c9c2b7b",
-  "version": "0.10.0"
+  "notes": "0.10.1 버그수정: booster_status가 Android 12+에서 always_on_vpn_app 보안 예외로 실패하던 것을 예외 처리해 always_on_readable=false·always_on_tailscale=null로 보고하고 나머지 상태는 정상 반환. page2 고급 부스터 0.10.1: 필요한 사람만 여는 접힌 섹션으로 A 무선디버깅+내장 ADB(mDNS 포트 발견, 알림 답장 페어링 코드 입력, AndroidKeyStore 키, 127.0.0.1 전용, 화이트리스트 셸, 자기 권한 부여, 재부팅 자동 재연결)와 B Tailscale(설치/앱/VPN 설정 이동, CONNECT/DISCONNECT 인텐트, VPN·tailnet IP 검증). 릴레이 부스터 액션은 앱 허용 게이트. 속도 알고리즘·랑데부·설치모드·접근성 마법사·루틴 유지. 구매/결제/삭제/비밀번호/자동 전화는 자동 실행하지 않습니다.",
+  "sha256": "f384b13421d5e0d5d288bd8a02f10cd330e2ddb3d03d6c86895b1d64aeb9be11",
+  "version": "0.10.1"
 }

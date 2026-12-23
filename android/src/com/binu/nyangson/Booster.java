@@ -107,10 +107,21 @@ final class Booster {
         ts.put("installed", version != null);
         if (version != null) ts.put("version", version);
         ts.put("vpn_active", vpnActive(ctx));
-        String alwaysOn = Settings.Secure.getString(
-                ctx.getContentResolver(), "always_on_vpn_app");
+        // Android 12+에서는 always_on_vpn_app을 시스템 앱만 읽을 수 있어
+        // 일반 앱에서는 SecurityException이 난다. 상태 조회 전체를 실패시키지
+        // 않고, 읽을 수 없음을 명시해 나머지는 정상 반환한다.
+        String alwaysOn = null;
+        boolean alwaysOnReadable = true;
+        try {
+            alwaysOn = Settings.Secure.getString(
+                    ctx.getContentResolver(), "always_on_vpn_app");
+        } catch (SecurityException e) {
+            alwaysOnReadable = false;
+        }
+        ts.put("always_on_readable", alwaysOnReadable);
         ts.put("always_on_vpn_app", alwaysOn == null ? JSONObject.NULL : alwaysOn);
-        ts.put("always_on_tailscale", TAILSCALE_PKG.equals(alwaysOn));
+        ts.put("always_on_tailscale", alwaysOnReadable
+                ? TAILSCALE_PKG.equals(alwaysOn) : JSONObject.NULL);
         ts.put("tailnet_ips", tailnetIps());
         o.put("tailscale", ts);
         return o;

@@ -5,7 +5,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-VERSION="0.10.0"
+VERSION="0.10.1"
 export JAVA_HOME="${JAVA_HOME:-$HOME/android-tools/jdk}"
 export PATH="$JAVA_HOME/bin:$PATH"  # d8/apksigner 래퍼가 java를 PATH에서 찾는다
 SDK="${ANDROID_SDK_ROOT:-$HOME/android-tools/sdk}"
