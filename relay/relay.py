@@ -57,7 +57,11 @@ import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs, quote
 
-VERSION = "0.9.1"
+VERSION = "0.9.2"
+BLUEPRINT_VERSION = "0.9.2"  # 공간 생성 프롬프트/설계도 버전 (공간 업데이트 버튼 대조용)
+UPDATE_MANIFEST_URL = os.environ.get(
+    "RELAY_UPDATE_MANIFEST_URL",
+    "https://forsys02.github.io/jarvis-phone/MANIFEST.json")
 ALLOWED_ACTIONS = {"snapshot", "tap", "type", "search", "tap_best",
                    "scroll_find_tap", "scroll", "wait",
                    "wait_text", "wait_package", "back", "home", "open_app",
@@ -674,6 +678,9 @@ class Relay:
                 self.store.save_locked()
             tasks = self.store.data["tasks"].values()
             return {"ok": True, "version": VERSION,
+                    "blueprint_version": BLUEPRINT_VERSION,
+                    "space_prompt_version": BLUEPRINT_VERSION,
+                    "update_manifest_url": UPDATE_MANIFEST_URL,
                     "pairs": len(self.store.data["pairs"]),
                     "queued": sum(1 for t in tasks if t["status"] == "queued"),
                     "safeguards": {

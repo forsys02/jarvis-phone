@@ -1,4 +1,9 @@
-# 냥손 자비스 폰 — 설계도 (단계1)
+# 냥손 자비스 폰 — 설계도 (단계1, 0.9.2)
+
+현재 버전 **0.9.2** — APK·릴레이·설계도·공간 프롬프트 숫자를 전부 같게 맞춘다.
+버전 기준은 `docs/MANIFEST.json`과 릴레이 `GET /health`의 `version`·
+`blueprint_version` 대조 결과다. 표시가 뒤처져 보여도 해시가 일치하면 그 버전으로
+진행하고, 멈추는 경우는 MANIFEST와 APK 해시가 서로 다를 때만이다.
 
 폰+Muse만으로 폰을 맡기는 하이브리드 구조의 단계1 설계도.
 공간(Space)은 관제판, APK(냥손)는 손, 릴레이는 신경, Muse는 뇌다.
@@ -9,7 +14,7 @@
 | 구성 | 역할 |
 |---|---|
 | Muse (채팅/에이전트) | 이해·판단·계획, 작업 승인 요청, 결과 검증·보고 |
-| 자비스 공간 (Space) | 설치 안내 링크, 한 번에 연결 버튼(페어링 링크+복사+QR), 승인 카드, 진행/결과, 감사 로그 |
+| 자비스 공간 (Space) | 설치 안내 링크, 한 번에 연결 버튼(페어링 링크+복사+QR), 승인 카드, 진행/결과, 감사 로그, 업데이트 확인 버튼 |
 | 냥손 APK | 접근성 서비스로 화면 읽기(snapshot)·승인된 탭/입력/스크롤/배치, 상시 알림+중지 버튼 |
 | 릴레이 (`relay/relay.py`) | 페어링, 작업 큐, 결과 회수. 폰이 밖으로 폴링(아웃바운드) | 각자 자기 Muse VM |
 
@@ -25,7 +30,7 @@
 - snapshot: 현재 화면 구조(노드·라벨·클릭 가능 영역)를 읽어 Muse에 반환.
 - 승인 후 탭 1회: Muse가 계획 카드를 공간에 띄우고, 사용자가 승인한 뒤에만
   `tap` 작업을 릴레이에 넣는다.
-- 위험 가드(해제 불가): 허용 액션 `snapshot`/`tap`/`type`/`scroll`/`wait`/`wait_text`/`back`/`home`/`open_app`/`deep_link`/`batch`뿐. `type`은 비밀번호 칸·위험 라벨 칸 차단, batch는 단계마다 검증. 구매/결제/삭제/송금/
+- 위험 가드(해제 불가): 허용 액션 `snapshot`/`tap`/`type`/`search`/`tap_best`/`scroll_find_tap`/`scroll`/`wait`/`wait_text`/`wait_package`/`back`/`home`/`open_app`/`deep_link`/`batch`뿐. `type`은 비밀번호 칸·위험 라벨 칸 차단, batch는 단계마다 검증. 구매/결제/삭제/송금/
   비밀번호/인증번호 라벨 탭과 비밀번호 칸 탭은 릴레이가 `403`으로 거부한다.
 - 작업 허가증: 대상 앱 패키지, 허용 액션, 만료 시간(기본 10분), 멱등 키.
   만료된 작업은 실행하지 않고 보고한다(늦은 실행 방지).
@@ -38,7 +43,8 @@
 
 - `POST /pair/new {relay_url}` → `{code, muse_token, pairing_link, pairing_text}` / `POST /pair/claim {code, device}` → `{device_token}`
 - `POST /tasks` (muse) → 작업 등록(멱등 키), `GET /tasks/next?timeout=5` (폰 롱폴링)
-- `POST /tasks/{id}/result` (폰), `GET /tasks/{id}` (muse), `GET /health`
+- `POST /tasks/{id}/result` (폰), `GET /tasks/{id}?timeout=10` (muse, 조건변수 롱폴링 — 짧게 폴링 금지), `GET /health` (`version`·`blueprint_version`·`space_prompt_version`·`update_manifest_url` 포함, 공간 업데이트 버튼 대조용)
+- 체크포인트: `GET /checkpoints?timeout=10`, `GET /checkpoints/{id}?timeout=5` 롱폴링
 - 토큰은 해시만 저장, JSON 파일 영속, 포트/경로는 환경변수.
 
 ## 자비스 공간(관제판) 설계
@@ -60,6 +66,18 @@
    비밀번호/인증 화면은 캡쳐 금지.
 6. **설치 안내 링크**: 설치 페이지(`install.html`)로 가는 버튼 하나.
    알 수 없는 앱 허용 → 냥손 앱 마법사(1단계 접근성 켜보기 → 2단계 앱 정보 ⋮ 제한된 설정 허용 → 3단계 접근성 다시 열기) → 배터리 예외 → 페어링 순서 안내. 접근성 켜짐 확인 전에는 페어링 링크를 발급하지 않는다.
+7. **업데이트 버튼 (0.9.2)**: 상태 카드에 [업데이트 확인] 버튼을 둔다. 누르면
+   ① 설치 페이지 `MANIFEST.json`(최신 버전·apk_url·sha256) ② 릴레이 `GET /health`
+   (`version`·`blueprint_version`/`space_prompt_version`·`update_manifest_url`)
+   ③ 냥손 앱 화면에 표시된 실제 설치 버전(사용자가 읽어주거나 snapshot으로 확인)을
+   3자 대조한다. 전부 같으면 "최신이에요" 한 줄만 보여주고 더 차지하지 않는다.
+   다르면 어긋난 항목만 펼쳐 보여준다: APK가 옛것이면 설치 페이지 다운로드 버튼,
+   릴레이가 옛것이면 "릴레이 업데이트해줘" 복사 문구, 공간 프롬프트가 옛것이면
+   "설계도 다시 읽고 공간 갱신해줘" 복사 문구를 짝으로 함께 보여준다(버튼+복사 문구는
+   한 단위로 나타나고 사라진다). 업데이트 확인은 읽기 전용이라 승인 없이 되고,
+   실제 APK 설치 확인·접근성 재활성화는 본인이 직접 누른다. 공간이 스스로 APK를
+   설치하거나 릴레이 코드를 바꾸지는 않는다 — 그건 Muse 채팅에서 승인받아 한다.
+   기존 공간은 자동 갱신되지 않으므로, 이 버튼과 아래 갱신 절차가 그 다리다.
 
 ## 공간 생성 프롬프트 (전문)
 
@@ -86,20 +104,34 @@
 3) 승인 카드 — 탭 작업은 실행 전에 대상 앱, 할 일 한 줄, 누를 버튼 라벨, 만료 시간을
    카드로 보여주고 [승인하고 실행] / [취소] 버튼을 둬. 승인 전에는 작업을 보내지 마.
 4) 진행/결과 카드 — 접수 → 폰 전달 → 실행 중 → 완료/실패/만료를 단계 체크로 표시하고,
-   결과는 snapshot 요약과 탭 후 화면 변화로 검증해서 보여줘.
+   단계별 elapsed_ms도 함께 보여줘. 결과는 snapshot 요약과 탭 후 화면 변화로 검증해서 보여줘.
    실패하면 그 지점에서 멈추고 구조 요약을 보여줘. 전체 재실행은 하지 마.
 5) 감사 로그 — 무엇을 눌렀는지 시간순으로 보여줘.
    비밀번호/인증 화면은 캡쳐하지 마.
 6) 설치 안내 링크 버튼 — 설치 페이지로 이동. 온보딩 순서는 접근성 켜기 → 배터리 예외 → 페어링이고, “제한된 설정”은 안드로이드 13+ 사이드로드 정상 절차라고 먼저 말해줘. 냥손 앱 마법사 1단계 접근성에서 켜보기 → 2단계 앱 정보 바로 열기 ⋮ 제한된 설정 허용 → 3단계 접근성 다시 열기 순서로 안내하고, ⋮가 안 보이면 1단계 토글을 먼저 눌러보라고 해줘. 접근성 켜짐 확인 전에는 페어링 링크를 발급하지 마.
+7) 업데이트 버튼 — 상태 카드에 [업데이트 확인] 버튼을 둬. 누르면 설치 페이지 MANIFEST.json(최신 버전·apk_url·sha256), 릴레이 GET /health(version·blueprint_version·space_prompt_version·update_manifest_url), 냥손 앱 화면 표시 버전을 3자 대조해줘. 전부 같으면 "최신이에요" 한 줄만, 다르면 어긋난 항목만 펼쳐서 APK 옛것이면 설치 다운로드 버튼, 릴레이 옛것이면 "릴레이 업데이트해줘" 복사 문구, 공간 프롬프트 옛것이면 "설계도 다시 읽고 공간 갱신해줘" 복사 문구를 버튼과 짝으로 보여줘. 확인은 읽기 전용이고 실제 설치 확인·접근성 재활성화는 내가 직접 눌러. 공간이 스스로 설치하거나 코드를 바꾸지는 마.
 
 작업 규칙:
-- 허용 액션은 snapshot, tap, type, scroll, wait, wait_text, back, home, open_app, deep_link, batch뿐이야. type은 payload.value를 입력칸에 써줘(비밀번호 칸 차단). batch로 앱열기→대기→입력→snapshot을 한큐로 묶어줘. 구매·결제·삭제·송금·비밀번호·인증번호 입력은
+- 허용 액션은 snapshot, tap, type, search, tap_best, scroll_find_tap, scroll, wait, wait_text, wait_package, back, home, open_app, deep_link, batch뿐이야. type은 payload.value를 입력칸에 써줘(비밀번호 칸 차단). batch로 앱열기→대기→입력→snapshot을 한큐로 묶어줘. 구매·결제·삭제·송금·비밀번호·인증번호 입력은
   절대 자동으로 하지 말고, 그런 요청은 승인 카드를 만들지 말고 직접 누르라고 안내해.
+- 속도 규칙(0.9.0+): 검색은 search 한큐(잔제 교체+IME 엔터, 재클릭 없음), 후보 선택은 tap_best/scroll_find_tap으로 폰 안에서 점수 매겨 바로 눌러줘. batch는 최대 50단계, observe=diff 기본(compact/touchable/full/summary/none 선택), 단계마다 expect_text/expect_absent_text/expect_package 신호를 이벤트로 기다리고 if_package로 창이 다르면 건너뛰어줘. snapshot은 full을 기본으로 쓰지 말고 diff/compact/touchable을 먼저 써줘.
+- 결과 대기는 짧게 폴링하지 말고 GET /tasks/{id}?timeout=10 롱폴링으로 기다려줘. 체크포인트도 GET /checkpoints?timeout=10, 판단 대기는 GET /checkpoints/{id}?timeout=5 롱폴링이야.
+- 진행/결과 카드에는 단계별 elapsed_ms를 표시해서 느리면 어느 구간인지 바로 보이게 해줘.
 - 작업에는 대상 앱 패키지, 만료 시간(기본 10분), 멱등 키를 넣어.
   만료된 작업은 실행하지 말고 만료로 보고해.
 - 첫 작업은 지금 폰 화면을 읽는 snapshot으로 연결을 확인해줘.
 - 디자인은 밝은 종이 테마, 큰 버튼, 미사용 UI는 공간을 차지하지 않게.
   버튼 옆에 설명 문구를 붙이지 마.
+```
+
+## 기존 공간 갱신 절차 (업데이트 버튼이 없을 때)
+
+이미 만들어진 공간은 설계도를 고쳐도 자동 갱신되지 않는다. 공간에 업데이트 버튼이
+없거나 프롬프트 버전이 옛것이면, 아래 문구를 복사해 자기 Muse에게 그대로 보낸다.
+사용자가 눈으로 보고 치게 하지 말고 복사 버튼/코드블록으로 제공한다.
+
+```text
+냥손 설계도(https://github.com/forsys02/jarvis-phone 의 docs/blueprint.md)를 다시 읽고, 내 자비스 공간을 최신 설계도로 갱신해줘. 허용 액션에 search/tap_best/scroll_find_tap/wait_package를 넣고, batch는 observe=diff+expect 신호로 한 작업 완결, 결과 대기는 GET /tasks/{id}?timeout=10 롱폴링, 진행 카드에 단계별 elapsed_ms 표시, 상태 카드에 [업데이트 확인] 버튼(MANIFEST·릴레이 health·앱 표시 버전 3자 대조)을 넣어줘. 기존 페어링·릴레이 주소·랑데부는 그대로 유지하고, 갱신 뒤 공간 프롬프트 버전을 상태 카드에 표시해줘.
 ```
 
 ## 승인·터널·주소 규칙
@@ -169,7 +201,7 @@
 - 예시: 앱 화면에 "아침 8시 와이파이 끄기", "아침 9시 오늘자 뉴스공장 틀기"
   예시 루틴 버튼이 있습니다. 뉴스공장은 볼륨 40% → 유튜브에서 "오늘자 뉴스공장"
   검색 첫 영상 탭 시도 → 체크포인트(재생/광고/로그인 판단) 순서입니다.
-- 앱 화면 버전 표시(0.9.1) — 냥손 첫 화면 제목 아래에 실제 설치된 버전(versionName·versionCode)을 표시한다. 최신 여부는 이 숫자와 설치 페이지 MANIFEST 버전을 비교하면 된다.
+- 앱 화면 버전 표시(0.9.1 도입, 현재 0.9.2) — 냥손 첫 화면 제목 아래에 실제 설치된 버전(versionName·versionCode)을 표시한다. 최신 여부는 이 숫자와 설치 페이지 MANIFEST 버전을 비교하면 된다.
 - 속도(0.9.0) — 그동안의 속도 알고리즘 전부 반영:
   ① 이벤트 기반 대기: 접근성 이벤트 generation으로 화면이 바뀐 순간
   깨어난다. 고정 sleep/settle 대기는 없다(wait_text/wait_package/expect/
@@ -249,3 +281,18 @@ VM이 교체되거나 무료 퀵터널 주소가 바뀌면 폰은 옛 주소만 
 - 한계: `relay_data.json` 자체가 사라지면 토큰이 죽어 재페어링이 필요합니다.
   데이터 파일은 홈 폴더에 두고 백업하세요. 포인터가 7일 넘게 갱신되지
   않으면 폰은 낡은 포인터를 거부합니다(옛 터널 주소 재사용 공격 방지).
+
+### 공간 업데이트 버튼·프롬프트 동기화 (0.9.2)
+
+손(APK)과 신경(릴레이)이 속도판이어도 관제 공간 지시문이 옛 규칙이면 공간이
+속도를 못 쓴다. 그래서 0.9.2는 공간 쪽을 맞추는 판이다.
+
+- 공간 생성 프롬프트 허용 액션에 `search`/`tap_best`/`scroll_find_tap`/
+  `wait_package`를 넣고, 검색 한큐·두 번째 큐·batch observe=diff+expect 신호·
+  결과 롱폴링(`?timeout=10`)·단계별 `elapsed_ms` 표시를 작업 규칙으로 박았다.
+- 상태 카드 [업데이트 확인] 버튼: MANIFEST·릴레이 health·앱 표시 버전 3자 대조.
+  같으면 한 줄, 다르면 어긋난 항목만 다운로드 버튼/복사 문구와 짝으로 펼친다.
+- 릴레이 health가 `blueprint_version`·`space_prompt_version`·
+  `update_manifest_url`을 내보내 공간이 대조할 근거를 준다.
+- 기존 공간은 자동 갱신되지 않으므로 위 갱신 절차 복사 문구가 다리다.
+  갱신 뒤에는 공간 프롬프트 버전을 상태 카드에 표시해 다음 어긋남을 바로 본다.

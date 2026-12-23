@@ -72,6 +72,10 @@ class RelayTest(unittest.TestCase):
         status, body = call(self.base, "GET", "/health")
         self.assertEqual(status, 200)
         self.assertTrue(body["ok"])
+        self.assertEqual(body["version"], "0.9.2")
+        self.assertEqual(body["blueprint_version"], "0.9.2")
+        self.assertEqual(body["space_prompt_version"], "0.9.2")
+        self.assertTrue(body["update_manifest_url"].endswith("/MANIFEST.json"))
 
     def test_pair_task_result_round_trip(self):
         created, claimed = self.pair()

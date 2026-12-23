@@ -1,5 +1,7 @@
 # 자비스 폰 릴레이 (단계1)
 
+현재 버전 **0.9.2** (`relay.py`의 `VERSION`/`BLUEPRINT_VERSION`, health로 공간 업데이트 버튼에 제공)
+
 Muse ↔ 폰(APK) 사이 작업 큐. 폰이 밖으로 폴링하는 아웃바운드 방식이라
 폰에 인바운드 포트를 열지 않는다. Python 표준 라이브러리만 쓴다.
 
@@ -31,14 +33,15 @@ RELAY_PORT=8787 RELAY_DATA=./relay_data.json python3 relay.py
 
 | 메서드/경로 | 주체 | 설명 |
 |---|---|---|
-| `GET /health` | - | `{ok, version, pairs, queued}` |
+| `GET /health` | - | `{ok, version, blueprint_version, space_prompt_version, update_manifest_url, pairs, queued}` — 공간 업데이트 버튼이 MANIFEST·앱 표시 버전과 3자 대조 |
 | `POST /pair/new {relay_url, rendezvous_url}` | Muse/공간 | `{pair_id, code, muse_token, expires_at, pairing_link, pairing_text}` 발급. 관리자 전용(루프백 또는 RELAY_ADMIN_TOKEN), 공개 금지. 사용자에게는 URL·코드 따로 주지 말고 pairing_link 하나를 탭 링크+복사 가능한 코드블록/복사 버튼으로 준다 |
 | `POST /pair/claim` | 폰 | `{code, device}` → `{pair_id, device_token, device, rendezvous_url}`. 코드는 1회용·만료, 같은 IP 10분 10회 실패 시 429 |
 | `POST /rendezvous/pointer {relay_url, pair_id?}` | Muse | 서명된 랑데부 포인터 JSON 발급. 관리자 전용(루프백 또는 RELAY_ADMIN_TOKEN), 공개 금지. `tools/rendezvous_pointer.py`가 이걸 호출해 파일로 쓴다 |
 | `POST /tasks` | Muse | 작업 등록. `idempotency_key` 같으면 같은 작업 반환(중복 실행 방지) |
 | `GET /tasks/next?timeout=5` | 폰 | 다음 작업 롱폴링(최대 10초), 없으면 `204` |
 | `POST /tasks/{id}/result` | 폰 | `{ok, result}` 결과 보고. 재보고는 멱등 |
-| `GET /tasks/{id}` | Muse | 작업 상태/결과 조회. 완료 결과를 읽으면 릴레이에서 화면 내용 삭제 |
+| `GET /tasks/{id}?timeout=10` | Muse | 작업 상태/결과 롱폴링(조건변수, 짧게 폴링 금지). 완료 결과를 읽으면 릴레이에서 화면 내용 삭제 |
+| `GET /checkpoints?timeout=10` · `GET /checkpoints/{id}?timeout=5` | Muse/폰 | 체크포인트·판단 롱폴링 |
 
 작업 본문 예:
 
@@ -57,7 +60,7 @@ RELAY_PORT=8787 RELAY_DATA=./relay_data.json python3 relay.py
 
 ## 위험 가드 (단계1, 해제 불가)
 
-- 허용 액션은 `snapshot`/`tap`/`type`/`scroll`/`wait`/`wait_text`/`back`/`home`/`open_app`/`deep_link`/`batch` 뿐이다. 셸 등 그 외 액션은 `403`. `type` payload는 `{"value":"안녕"}`(선택 `target`/`label`/`hint`, `clear`)이며 비밀번호 칸·위험 라벨 칸은 `403`, 값 누락/2000자 초과는 `400`. `batch` steps는 최대 20·중첩 금지·snapshot 최대 2, 단계마다 같은 가드 적용.
+- 허용 액션은 `snapshot`/`tap`/`type`/`search`/`tap_best`/`scroll_find_tap`/`scroll`/`wait`/`wait_text`/`wait_package`/`back`/`home`/`open_app`/`deep_link`/`batch` 뿐이다. 셸 등 그 외 액션은 `403`. `type` payload는 `{"value":"안녕"}`(선택 `target`/`label`/`hint`, `clear`)이며 비밀번호 칸·위험 라벨 칸은 `403`, 값 누락/2000자 초과는 `400`. `batch` steps는 최대 50·중첩 금지·observe=diff 기본, 단계마다 같은 가드 적용.
 - `tap` 대상 라벨에 구매/결제/삭제/송금/이체/비밀번호/인증번호
   (영문 purchase/payment/delete/transfer/password 등 포함)가 있으면 `403`.
 - `payload.is_password=true` 인 탭은 `403`.
