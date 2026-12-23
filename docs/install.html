@@ -44,7 +44,7 @@
   </div>
 
   <div class="card">
-    <a id="installBtn" class="big-btn" href="nyangson-0.9.3.apk">냥손 설치하기 (APK 다운로드)</a>
+    <a id="installBtn" class="big-btn" href="nyangson-0.10.0.apk">냥손 설치하기 (APK 다운로드)</a>
     <p class="meta" id="manifestMeta">버전 정보를 불러오는 중…</p>
   </div>
 
@@ -62,7 +62,7 @@
     <ul>
       <li>저장소: <a href="https://github.com/forsys02/jarvis-phone">github.com/forsys02/jarvis-phone</a></li>
       <li>앱 소스: 저장소의 <code>android/</code> · 릴레이 소스: <code>relay/relay.py</code></li>
-      <li>APK 파일: <code>docs/nyangson-0.9.3.apk</code> · 버전·SHA-256 해시: <code>docs/MANIFEST.json</code></li>
+      <li>APK 파일: <code>docs/nyangson-0.10.0.apk</code> · 버전·SHA-256 해시: <code>docs/MANIFEST.json</code></li>
       <li>설치 페이지 소스: <code>docs/index.html</code>, <code>docs/install.html</code></li>
     </ul>
     <h3>APK 안전검사는 처음 1회, 그다음 설치</h3>
@@ -138,7 +138,7 @@ E2E 한계도 처음에 말해줘: 현재 단계1은 E2E 암호화가 아니어�
 접근성 안내 순서를 지켜줘: 페어링 링크를 먼저 발급하지 말고, 접근성 켜기 → 배터리 최적화 예외 → 페어링 순서로 안내해줘. “제한된 설정”은 고장이 아니라 안드로이드 13+에서 스토어 밖 설치 앱에 뜨는 정상 절차라고 먼저 말해줘. 냥손 앱 안 마법사 버튼 순서대로 1단계 접근성에서 냥손 켜보기(제한 팝업 뜨면 정상) → 2단계 냥손 앱 정보 바로 열기에서 ⋮ → 제한된 설정 허용(지문/PIN) → 3단계 접근성 다시 열어 냥손 켜기까지 끌고 가줘. ⋮ 메뉴가 안 보이면 1단계에서 냥손 토글을 먼저 한 번 눌러보라고 말해줘. 기기별 수동 경로는 레드미/MIUI·HyperOS 설정 → 앱 → 앱 관리 → 냥손 → ⋮, 삼성 설정 → 애플리케이션 → 냥손 → ⋮ 이야. 접근성이 켜진 것을 확인한 뒤에야 페어링 링크를 발급해줘(코드 만료 방지).
 1) 릴레이를 공용 서버가 아니라 너의 VM(내 Muse VM) 홈 폴더 아래에 설치하고, 폰이 닿을 HTTPS URL과 health를 확인해줘. VM 교체 후 다시 띄우는 법도 기록해줘.
 사용자가 입력해야 하는 값은 절대 눈으로 보고 치게 하지 마: 페어링은 URL과 코드를 따로 주지 말고 릴레이 POST /pair/new 에 relay_url(공개 HTTPS 주소)을 넣어 받은 pairing_link 하나만 줘. 채팅에서는 탭하면 냥손이 바로 연결되는 링크로, 동시에 복사 가능한 코드블록 한 줄로도 보여줘. 공간에서는 큰 연결 버튼(링크)+복사 버튼+같은 링크의 QR로 보여줘. 사용자는 링크 탭, 또는 복사 후 냥손에서 ‘복사한 페어링 링크로 한 번에 연결’ 버튼 한 번이면 끝나야 해. 부탁 문구·릴레이 URL 등 다른 사용자 입력값도 전부 복사 버튼/코드블록으로 제공해.
-2) 자비스 공간(관제판)을 만들어서 한 번에 연결 버튼(페어링 링크+복사 버튼+QR), 작업 승인 카드, 진행/결과 표시(단계별 elapsed_ms), 상태 카드 [업데이트 확인] 버튼을 넣어줘. 작업 전 GET /health capabilities 기능 카탈로그를 읽고, 작업 규칙은 설계도대로 search/tap_best/scroll_find_tap/wait_package와 시스템·루틴 액션 포함, batch observe=diff+expect, 결과 대기는 GET /tasks/{id}?timeout=10 롱폴링으로 해줘. 업데이트 버튼은 MANIFEST·릴레이 health·앱 표시 버전 3자 대조로 같으면 한 줄, 다르면 어긋난 항목만 다운로드 버튼/복사 문구와 짝으로 펼쳐줘.
+2) 자비스 공간(관제판)을 만들어서 한 번에 연결 버튼(페어링 링크+복사 버튼+QR), 작업 승인 카드, 진행/결과 표시(단계별 elapsed_ms), 상태 카드 [업데이트 확인] 버튼을 넣어줘. 작업 전 GET /health capabilities 기능 카탈로그를 읽고, 작업 규칙은 설계도대로 search/tap_best/scroll_find_tap/wait_package와 시스템·루틴·page2 부스터 액션 포함, 고급 부스터 page2(무선디버깅+내장 ADB/Tailscale)는 필요한 사람만 여는 접힌 카드로 두고 기본 온보딩에 넣지 마. 부스터 액션은 냥손 앱에서 허용을 켜야 실행되고 PIN·페어링 코드·VPN 동의·로그인은 사람 게이트에서 멈춰줘. batch observe=diff+expect, 결과 대기는 GET /tasks/{id}?timeout=10 롱폴링으로 해줘. 업데이트 버튼은 MANIFEST·릴레이 health·앱 표시 버전 3자 대조로 같으면 한 줄, 다르면 어긋난 항목만 다운로드 버튼/복사 문구와 짝으로 펼쳐줘.
 3) 내 VM 릴레이 POST /pair/new 에 relay_url을 넣어 pairing_link를 발급해 이 채팅과 공간에 탭 가능한 링크+복사 가능한 코드블록으로 보여줘. 내가 링크를 탭하거나 복사해서 냥손 버튼 한 번으로 연결할게. URL과 코드를 따로 입력하게 하지 마.
 4) 연결되면 첫 작업으로 지금 폰 화면을 읽는 snapshot 작업을 보내고, 결과를 요약해줘.
 5) 탭이 필요한 작업은 실행 전에 무엇을 누를지 승인 카드로 먼저 보여주고, 내가 승인한 뒤에만 보내줘.
@@ -171,7 +171,7 @@ E2E 한계도 처음에 말해줘: 현재 단계1은 E2E 암호화가 아니어�
     if (m.sha256) meta += ' · SHA-256 ' + m.sha256;
     document.getElementById('manifestMeta').textContent = meta;
   }).catch(() => {
-    document.getElementById('manifestMeta').textContent = '버전 0.9.3';
+    document.getElementById('manifestMeta').textContent = '버전 0.10.0';
   });
   document.getElementById('copyBtn').addEventListener('click', function () {
     var text = document.getElementById('promptText').textContent.trim();

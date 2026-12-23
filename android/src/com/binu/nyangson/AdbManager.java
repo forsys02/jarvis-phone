@@ -1,0 +1,312 @@
+package com.binu.nyangson;
+
+import android.content.Context;
+import android.content.pm.PackageManager;
+import android.os.Build;
+import android.provider.Settings;
+import android.security.keystore.KeyGenParameterSpec;
+import android.security.keystore.KeyProperties;
+
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.math.BigInteger;
+import java.security.KeyPairGenerator;
+import java.security.KeyStore;
+import java.security.PrivateKey;
+import java.security.cert.Certificate;
+import java.util.Calendar;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.regex.Pattern;
+
+import javax.security.auth.x500.X500Principal;
+
+import io.github.muntashirakon.adb.AbsAdbConnectionManager;
+import io.github.muntashirakon.adb.AdbStream;
+import io.github.muntashirakon.adb.android.AdbMdns;
+
+/**
+ * page2 A: 내장 ADB 클라이언트 (libadb-android + spake2, 빌드 시 해시 고정 다운로드).
+ *
+ * 폰 자기 자신의 무선 디버깅 adbd(127.0.0.1)에만 붙는다. 외부 주소로는 절대
+ * 연결하지 않는다 — adbd를 인터넷에 여는 통로가 되면 안 된다.
+ * 키는 AndroidKeyStore RSA 2048(개인키 추출 불가), 페어링 코드는 저장하지 않는다.
+ * 셸은 화이트리스트 명령만 허용하고 셸 메타문자는 거부한다.
+ */
+final class AdbManager extends AbsAdbConnectionManager {
+    private static final String KEY_ALIAS = "nyangson_adb";
+    private static final int MAX_OUTPUT = 8000;
+    private static AdbManager instance;
+
+    private final Context ctx;
+
+    private AdbManager(Context ctx) {
+        this.ctx = ctx.getApplicationContext();
+        setHostAddress("127.0.0.1");
+        setApi(Build.VERSION.SDK_INT);
+        setTimeout(10, TimeUnit.SECONDS);
+    }
+
+    static synchronized AdbManager get(Context ctx) {
+        if (instance == null) instance = new AdbManager(ctx);
+        return instance;
+    }
+
+    static boolean connectedNow() {
+        return instance != null && instance.isConnected();
+    }
+
+    // ---- 키 (AndroidKeyStore) ------------------------------------------
+
+    private KeyStore.PrivateKeyEntry keyEntry() {
+        try {
+            KeyStore ks = KeyStore.getInstance("AndroidKeyStore");
+            ks.load(null);
+            KeyStore.Entry entry = ks.getEntry(KEY_ALIAS, null);
+            if (entry instanceof KeyStore.PrivateKeyEntry) {
+                return (KeyStore.PrivateKeyEntry) entry;
+            }
+            Calendar start = Calendar.getInstance();
+            Calendar end = Calendar.getInstance();
+            end.add(Calendar.YEAR, 30);
+            KeyPairGenerator gen = KeyPairGenerator.getInstance(
+                    KeyProperties.KEY_ALGORITHM_RSA, "AndroidKeyStore");
+            gen.initialize(new KeyGenParameterSpec.Builder(KEY_ALIAS,
+                    KeyProperties.PURPOSE_SIGN | KeyProperties.PURPOSE_VERIFY
+                            | KeyProperties.PURPOSE_ENCRYPT
+                            | KeyProperties.PURPOSE_DECRYPT)
+                    .setKeySize(2048)
+                    .setDigests(KeyProperties.DIGEST_SHA256, KeyProperties.DIGEST_SHA512)
+                    .setSignaturePaddings(KeyProperties.SIGNATURE_PADDING_RSA_PKCS1)
+                    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_RSA_PKCS1)
+                    .setCertificateSubject(new X500Principal("CN=nyangson"))
+                    .setCertificateSerialNumber(BigInteger.ONE)
+                    .setCertificateNotBefore(start.getTime())
+                    .setCertificateNotAfter(end.getTime())
+                    .build());
+            gen.generateKeyPair();
+            return (KeyStore.PrivateKeyEntry) ks.getEntry(KEY_ALIAS, null);
+        } catch (Exception e) {
+            throw new IllegalStateException("adb_key_failed: " + e.getMessage(), e);
+        }
+    }
+
+    @Override
+    protected PrivateKey getPrivateKey() {
+        return keyEntry().getPrivateKey();
+    }
+
+    @Override
+    protected Certificate getCertificate() {
+        return keyEntry().getCertificate();
+    }
+
+    @Override
+    protected String getDeviceName() {
+        return "nyangson";
+    }
+
+    // ---- mDNS 포트 발견 --------------------------------------------------
+
+    /** 무선 디버깅 서비스 포트를 mDNS로 찾는다. 못 찾으면 -1. */
+    private int discoverPort(String serviceType, long timeoutMs) throws Exception {
+        AtomicInteger found = new AtomicInteger(-1);
+        CountDownLatch latch = new CountDownLatch(1);
+        AdbMdns mdns = new AdbMdns(ctx, serviceType, (host, port) -> {
+            if (port > 0) {
+                found.set(port);
+                latch.countDown();
+            }
+        });
+        mdns.start();
+        try {
+            latch.await(timeoutMs, TimeUnit.MILLISECONDS);
+        } finally {
+            mdns.stop();
+        }
+        return found.get();
+    }
+
+    // ---- 페어링/접속 ------------------------------------------------------
+
+    /**
+     * 사용자가 설정 다이얼로그에서 본 6자리 코드로 페어링한다.
+     * 코드는 이 호출 안에서만 쓰고 저장·로그하지 않는다.
+     */
+    JSONObject pairWithCode(String code) throws Exception {
+        if (code == null || !code.trim().matches("\\d{6}")) {
+            throw new IllegalArgumentException("pair_code_must_be_6_digits");
+        }
+        if (Build.VERSION.SDK_INT < 30) {
+            throw new IllegalStateException("wireless_debugging_needs_android11");
+        }
+        int port = discoverPort(AdbMdns.SERVICE_TYPE_TLS_PAIRING, 15_000);
+        if (port < 0) {
+            throw new IllegalStateException("pairing_port_not_found: "
+                    + "무선 디버깅이 켜져 있고 \"페어링 코드로 기기 페어링\" "
+                    + "다이얼로그가 열려 있는지 확인하세요");
+        }
+        boolean paired = pair("127.0.0.1", port, code.trim());
+        if (!paired) throw new IllegalStateException("adb_pair_failed");
+        Booster.setAdbPaired(ctx, true);
+        JSONObject o = new JSONObject();
+        o.put("ok", true);
+        o.put("paired", true);
+        o.put("pairing_port", port);
+        // 페어링 직후 바로 접속해 자기 권한 부여까지 시도한다.
+        try {
+            o.put("connect", connectInternal());
+            o.put("grant", grantSelf());
+        } catch (Exception e) {
+            o.put("connect_note", "페어링은 됐어요. 접속/권한 부여는 다시 시도하세요: "
+                    + e.getMessage());
+        }
+        return o;
+    }
+
+    JSONObject connectInternal() throws Exception {
+        if (isConnected()) {
+            JSONObject o = new JSONObject();
+            o.put("ok", true);
+            o.put("already_connected", true);
+            return o;
+        }
+        int port = discoverPort(AdbMdns.SERVICE_TYPE_TLS_CONNECT, 10_000);
+        boolean ok;
+        if (port > 0) {
+            ok = connect("127.0.0.1", port);
+        } else {
+            // 구형 TCP 서비스(_adb._tcp)까지 포함해 라이브러리 자동 발견에 맡긴다.
+            ok = autoConnect(ctx, 10_000);
+        }
+        if (!ok || !isConnected()) {
+            throw new IllegalStateException("adb_connect_failed: "
+                    + "무선 디버깅이 켜져 있는지, 같은 Wi-Fi인지 확인하세요");
+        }
+        JSONObject o = new JSONObject();
+        o.put("ok", true);
+        o.put("connected", true);
+        if (port > 0) o.put("connect_port", port);
+        o.put("id", shellRaw("id").trim());
+        return o;
+    }
+
+    void disconnectQuietly() {
+        try {
+            if (isConnected()) disconnect();
+        } catch (Exception ignored) {}
+    }
+
+    // ---- 화이트리스트 셸 --------------------------------------------------
+
+    private static final Pattern[] ALLOWED_SHELL = {
+            Pattern.compile("^id$"),
+            Pattern.compile("^getprop [A-Za-z0-9._-]+$"),
+            Pattern.compile("^settings get (global|secure|system) [A-Za-z0-9_]+$"),
+            Pattern.compile("^settings put global adb_wifi_enabled [01]$"),
+            Pattern.compile("^settings put secure enabled_accessibility_services "
+                    + "[A-Za-z0-9_./:]+$"),
+            Pattern.compile("^settings put secure accessibility_enabled [01]$"),
+            Pattern.compile("^pm grant com\\.binu\\.nyangson "
+                    + "android\\.permission\\.(WRITE_SECURE_SETTINGS|POST_NOTIFICATIONS)$"),
+            Pattern.compile("^input (tap|swipe) \\d{1,5} \\d{1,5}( \\d{1,5} \\d{1,5}( \\d{1,5})?)?$"),
+            Pattern.compile("^input keyevent \\d{1,4}$"),
+            Pattern.compile("^dumpsys accessibility$"),
+            Pattern.compile("^cmd package list packages$"),
+    };
+
+    static boolean shellAllowed(String command) {
+        if (command == null) return false;
+        String cmd = command.trim();
+        if (cmd.isEmpty() || cmd.length() > 300) return false;
+        // 셸 메타문자는 화이트리스트 정규식 이전에 전부 거부한다.
+        if (cmd.matches(".*[;|&$`\\\\<>\\n\\r\"'(){}!#*?~].*")) return false;
+        for (Pattern p : ALLOWED_SHELL) {
+            if (p.matcher(cmd).matches()) return true;
+        }
+        return false;
+    }
+
+    JSONObject shell(String command) throws Exception {
+        if (!shellAllowed(command)) {
+            throw new SecurityException("adb_shell_not_allowed: " + command);
+        }
+        if (!isConnected()) connectInternal();
+        String out = shellRaw(command.trim());
+        JSONObject o = new JSONObject();
+        o.put("ok", true);
+        o.put("command", command.trim());
+        o.put("output", out.length() > MAX_OUTPUT
+                ? out.substring(0, MAX_OUTPUT) + "\n…(잘림)" : out);
+        return o;
+    }
+
+    private String shellRaw(String command) throws Exception {
+        AdbStream stream = openStream("shell:" + command);
+        try {
+            InputStream in = stream.openInputStream();
+            ByteArrayOutputStream buf = new ByteArrayOutputStream();
+            byte[] chunk = new byte[4096];
+            long deadline = System.currentTimeMillis() + 15_000;
+            int n;
+            while ((n = in.read(chunk)) >= 0) {
+                buf.write(chunk, 0, n);
+                if (buf.size() > MAX_OUTPUT * 2) break;
+                if (System.currentTimeMillis() > deadline) break;
+            }
+            return buf.toString("UTF-8");
+        } finally {
+            try { stream.close(); } catch (Exception ignored) {}
+        }
+    }
+
+    /** 자기 자신에게 WRITE_SECURE_SETTINGS 부여 (재부팅 복구·접근성 복구용). */
+    JSONObject grantSelf() throws Exception {
+        if (ctx.checkSelfPermission("android.permission.WRITE_SECURE_SETTINGS")
+                == PackageManager.PERMISSION_GRANTED) {
+            JSONObject o = new JSONObject();
+            o.put("ok", true);
+            o.put("already_granted", true);
+            return o;
+        }
+        if (!isConnected()) connectInternal();
+        shellRaw("pm grant com.binu.nyangson "
+                + "android.permission.WRITE_SECURE_SETTINGS");
+        boolean granted = ctx.checkSelfPermission(
+                "android.permission.WRITE_SECURE_SETTINGS")
+                == PackageManager.PERMISSION_GRANTED;
+        JSONObject o = new JSONObject();
+        o.put("ok", granted);
+        o.put("write_secure_settings_granted", granted);
+        if (!granted) {
+            throw new IllegalStateException("grant_self_failed: "
+                    + "샤오미/HyperOS는 \"USB 디버깅(보안 설정)\" 토글이 "
+                    + "추가로 필요할 수 있어요");
+        }
+        return o;
+    }
+
+    /**
+     * 재부팅 복구: 권한이 있으면 무선 디버깅을 스스로 다시 켜고 재접속한다.
+     * Wi-Fi 연결보다 먼저 시도하면 실패하므로 호출 쪽이 재시도한다.
+     */
+    boolean recoverAfterBoot() {
+        try {
+            if (ctx.checkSelfPermission("android.permission.WRITE_SECURE_SETTINGS")
+                    == PackageManager.PERMISSION_GRANTED
+                    && Settings.Global.getInt(ctx.getContentResolver(),
+                            "adb_wifi_enabled", 0) != 1) {
+                Settings.Global.putInt(ctx.getContentResolver(),
+                        "adb_wifi_enabled", 1);
+                Thread.sleep(2000);
+            }
+            connectInternal();
+            return isConnected();
+        } catch (Exception e) {
+            return false;
+        }
+    }
+}

@@ -38,6 +38,35 @@ final class SystemActions {
             case "flashlight_off": return flashlight(ctx, false);
             case "youtube_play": return youtube(ctx, step);
             case "notify": return notify(ctx, step.optString("text", ""));
+            // page2 고급 부스터 (필요한 사람만, 앱에서 허용을 켠 경우에만)
+            case "booster_status": return Booster.status(ctx);
+            case "booster_open":
+                Booster.requireConsent(ctx, action);
+                return Booster.openScreen(ctx, step.optString("screen", ""));
+            case "adb_pair":
+                Booster.requireConsent(ctx, action);
+                return AdbManager.get(ctx).pairWithCode(step.optString("code", ""));
+            case "adb_connect":
+                Booster.requireConsent(ctx, action);
+                return AdbManager.get(ctx).connectInternal();
+            case "adb_shell":
+                Booster.requireConsent(ctx, action);
+                return AdbManager.get(ctx).shell(step.optString("command", ""));
+            case "adb_grant_self":
+                Booster.requireConsent(ctx, action);
+                return AdbManager.get(ctx).grantSelf();
+            case "wireless_debug_on":
+                Booster.requireConsent(ctx, action);
+                return Booster.wirelessDebug(ctx, true);
+            case "wireless_debug_off":
+                Booster.requireConsent(ctx, action);
+                return Booster.wirelessDebug(ctx, false);
+            case "tailscale_on":
+                Booster.requireConsent(ctx, action);
+                return Booster.tailscale(ctx, true);
+            case "tailscale_off":
+                Booster.requireConsent(ctx, action);
+                return Booster.tailscale(ctx, false);
             default: throw new IllegalArgumentException("unknown_system_action: " + action);
         }
     }

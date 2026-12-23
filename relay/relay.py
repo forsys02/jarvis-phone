@@ -57,8 +57,8 @@ import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs, quote
 
-VERSION = "0.9.3"
-BLUEPRINT_VERSION = "0.9.3"  # 공간 생성 프롬프트/설계도 버전 (공간 업데이트 버튼 대조용)
+VERSION = "0.10.0"
+BLUEPRINT_VERSION = "0.10.0"  # 공간 생성 프롬프트/설계도 버전 (공간 업데이트 버튼 대조용)
 UPDATE_MANIFEST_URL = os.environ.get(
     "RELAY_UPDATE_MANIFEST_URL",
     "https://forsys02.github.io/jarvis-phone/MANIFEST.json")
@@ -70,7 +70,11 @@ ALLOWED_ACTIONS = {"snapshot", "tap", "type", "search", "tap_best",
                    "dnd_on", "dnd_off", "volume_set", "brightness_set",
                    "flashlight_on", "flashlight_off", "youtube_play", "notify",
                    "routine_create", "routine_list", "routine_delete",
-                   "routine_set_enabled", "routine_run"}
+                   "routine_set_enabled", "routine_run",
+                   # page2 고급 부스터 (필요한 사람만, 앱 허용 게이트)
+                   "booster_status", "booster_open", "adb_pair", "adb_connect",
+                   "adb_shell", "adb_grant_self", "wireless_debug_on",
+                   "wireless_debug_off", "tailscale_on", "tailscale_off"}
 # 관제 Muse가 GET /health 한 번으로 실제 제공 기능을 확인하는 카탈로그.
 # 설명은 구현과 같은 파일에 둬서 기능 추가 시 함께 갱신한다.
 CAPABILITIES = {
@@ -141,12 +145,32 @@ CAPABILITIES = {
         "update_check": "MANIFEST·health version/blueprint_version·앱 표시 버전 3자 대조",
         "onboarding": "접근성 마법사(제한된 설정 허용)→배터리 예외→페어링, 앱 화면 실제 버전 표시",
     },
-    "not_supported": ["셸/임의 명령", "스크린샷·이미지 분석", "구매·결제·삭제·송금·비밀번호/인증번호 자동 입력",
-                      "자동 전화 걸기·통화 중 음성 재생", "음성 인식/TTS(냥손 자체)", "내부 ADB", "iOS"],
+    "page2_booster": {
+        "note": "필요한 사람만 여는 고급 부스터. 기본 온보딩에 넣지 않는다. booster_status(읽기) 외 액션은 사용자가 냥손 앱 page2에서 \"고급 부스터 허용\"을 켠 경우에만 실행된다. A 먼저 권장(ADB가 켜지면 B 설정 일부를 대신할 수 있음).",
+        "booster_status": {"returns": "consent, 개발자 옵션, 무선디버깅 on/off·지원, WRITE_SECURE_SETTINGS 부여, ADB 페어링/접속, 재부팅 복구, Tailscale 설치/버전/VPN 활성/always-on/tailnet IP(100.64/10)"},
+        "booster_open": {"payload": {"screen": "device_info|developer|wireless_debug|vpn|tailscale_install|tailscale_app|tailscale_app_info"},
+                         "note": "개발자 옵션이 꺼져 있으면 정보 화면(빌드번호 7연타)으로 보냄. PIN은 사람 직접"},
+        "adb_pair": {"payload": {"code": "사용자가 설정 다이얼로그에서 본 6자리"},
+                     "note": "mDNS로 페어링 포트 자동 발견, 코드는 저장 안 함. snapshot으로 코드를 읽어 자동 페어링하지 않는다(본인 존재 증명). 페어링 직후 접속+자기 권한 부여 시도"},
+        "adb_connect": {"note": "127.0.0.1 자기 adbd에만 접속. 외부 주소 연결 없음"},
+        "adb_shell": {"payload": {"command": "화이트리스트만: id, getprop, settings get, adb_wifi_enabled/접근성 복구 put, 자기 pm grant, input tap/swipe/keyevent 숫자, dumpsys accessibility, cmd package list packages"},
+                      "note": "셸 메타문자·임의 명령 거부, 출력 8000자 절단"},
+        "adb_grant_self": {"note": "WRITE_SECURE_SETTINGS 자기 부여. 샤오미는 USB 디버깅(보안 설정) 추가 토글 필요할 수 있음"},
+        "wireless_debug_on/wireless_debug_off": "권한 부여 후 직접 토글, 없으면 개발자 옵션 화면 열고 사람 게이트. 재부팅 후 자동 재켜기+재접속(30초~5분 재시도)",
+        "tailscale_on/tailscale_off": "공개 자동화 인텐트(AutomationActivity→IPNReceiver 폴백) 후 VPN 활성 실제 검증. 최초 로그인/VPN 동의는 사람 직접. auth key는 일회용으로 발급해 복사 가능한 한 줄로 주고 사용자가 직접 붙여넣는 것을 기본으로 한다(릴레이 payload에 키를 싣지 않음)",
+        "human_gates": ["개발자 옵션 PIN", "이 네트워크에서 무선 디버깅 허용", "페어링 코드 직접 입력(알림 답장/앱 입력칸)", "Tailscale 설치 확인", "VPN 연결 요청 OK", "로그인 SSO/auth key", "기기 승인(켜진 tailnet)"],
+        "undo": "wireless_debug_off, tailscale_off, 앱 page2 되돌리기 버튼, 부스터 허용 끄기",
+        "warnings": ["개발자 옵션을 켜면 일부 은행·결제 앱이 막을 수 있음", "Wi-Fi 없으면 무선디버깅 시작 불가", "Android 11~12는 허용 네트워크를 재부팅 후 잊을 수 있음", "VPN은 1개만이라 다른 VPN·광고차단과 충돌 가능", "\"VPN 없이 연결 차단\"은 기본 끔 유지"],
+    },
+    "not_supported": ["임의 셸 명령(화이트리스트 외)", "스크린샷·이미지 분석", "구매·결제·삭제·송금·비밀번호/인증번호 자동 입력",
+                      "자동 전화 걸기·통화 중 음성 재생", "음성 인식/TTS(냥손 자체)", "외부 주소 adbd 연결", "iOS"],
 }
 
 ROUTINE_STEP_ACTIONS = (ALLOWED_ACTIONS - {"batch", "routine_create", "routine_list",
-                        "routine_delete", "routine_set_enabled", "routine_run"}) | {"checkpoint"}
+                        "routine_delete", "routine_set_enabled", "routine_run",
+                        # page2 페어링/셸/화면 이동은 예약 실행하지 않는다.
+                        "adb_pair", "adb_shell", "adb_grant_self",
+                        "booster_open"}) | {"checkpoint"}
 BLOCKED_SCHEMES = {"file", "content", "intent", "javascript", "data", "blob", "about"}
 DANGER_WORDS = (
     "구매", "결제", "삭제", "송금", "이체", "비밀번호", "인증번호",
@@ -482,9 +506,43 @@ class Relay:
             if str(payload.get("on_timeout", "stop_and_report")) not in (
                     "stop_and_report", "continue"):
                 return "bad_on_timeout"
+        elif action == "booster_open":
+            if str(payload.get("screen", "")) not in (
+                    "device_info", "developer", "wireless_debug", "vpn",
+                    "tailscale_install", "tailscale_app", "tailscale_app_info"):
+                return "bad_booster_screen"
+        elif action == "adb_pair":
+            if not re.fullmatch(r"\d{6}", str(payload.get("code", "")).strip()):
+                return "bad_pair_code"
+        elif action == "adb_shell":
+            if not cls._adb_shell_allowed(str(payload.get("command", ""))):
+                return "adb_shell_not_allowed"
         elif action.startswith("routine_"):
             return cls._routine_check(action, payload)
         return None
+
+    _ADB_SHELL_PATTERNS = [re.compile(p) for p in (
+        r"^id$",
+        r"^getprop [A-Za-z0-9._-]+$",
+        r"^settings get (global|secure|system) [A-Za-z0-9_]+$",
+        r"^settings put global adb_wifi_enabled [01]$",
+        r"^settings put secure enabled_accessibility_services [A-Za-z0-9_./:]+$",
+        r"^settings put secure accessibility_enabled [01]$",
+        r"^pm grant com\.binu\.nyangson android\.permission\.(WRITE_SECURE_SETTINGS|POST_NOTIFICATIONS)$",
+        r"^input (tap|swipe) \d{1,5} \d{1,5}( \d{1,5} \d{1,5}( \d{1,5})?)?$",
+        r"^input keyevent \d{1,4}$",
+        r"^dumpsys accessibility$",
+        r"^cmd package list packages$",
+    )]
+
+    @classmethod
+    def _adb_shell_allowed(cls, command):
+        cmd = command.strip()
+        if not cmd or len(cmd) > 300:
+            return False
+        if re.search(r"[;|&$`\\<>\n\r\"\'(){}!#*?~]", cmd):
+            return False
+        return any(p.match(cmd) for p in cls._ADB_SHELL_PATTERNS)
 
     @classmethod
     def _routine_check(cls, action, payload):
@@ -766,6 +824,7 @@ class Relay:
                         "allowed_actions": sorted(ALLOWED_ACTIONS),
                         "routines": True, "checkpoints": True,
                         "rendezvous_pointer": True,
+                        "page2_booster": True,
                         "speed": {"event_wait": True,
                                   "act_and_observe": True,
                                   "snapshot_modes": ["full", "compact",

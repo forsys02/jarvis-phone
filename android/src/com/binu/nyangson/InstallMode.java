@@ -43,6 +43,7 @@ final class InstallMode {
                 "com.microsoft.emmx",                // Edge
                 "com.nhn.android.search",            // 네이버
                 "com.kakao.talk",
+                "com.tailscale.ipn",                // page2 Tailscale 설치/로그인
         };
         for (String p : pkgs) ALLOWED_PACKAGES.add(p);
     }

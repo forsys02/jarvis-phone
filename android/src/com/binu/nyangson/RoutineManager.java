@@ -97,7 +97,10 @@ final class RoutineManager {
         for (int i = 0; i < steps.length(); i++) {
             JSONObject st = steps.getJSONObject(i);
             String a = st.optString("action", "");
-            if ("batch".equals(a) || a.startsWith("routine_")) {
+            if ("batch".equals(a) || a.startsWith("routine_")
+                    // page2 페어링/셸/화면 이동은 루틴으로 예약 실행하지 않는다.
+                    || "adb_pair".equals(a) || "adb_shell".equals(a)
+                    || "adb_grant_self".equals(a) || "booster_open".equals(a)) {
                 throw new SecurityException("routine_action_not_allowed: " + a);
             }
             // 변환 단계에서 위험 가드가 다시 걸린다.

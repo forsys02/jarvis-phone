@@ -1,6 +1,6 @@
-# 냥손 자비스 폰 — 설계도 (단계1, 0.9.3)
+# 냥손 자비스 폰 — 설계도 (단계1, 0.10.0)
 
-현재 버전 **0.9.3** — APK·릴레이·설계도·공간 프롬프트 숫자를 전부 같게 맞춘다.
+현재 버전 **0.10.0** — APK·릴레이·설계도·공간 프롬프트 숫자를 전부 같게 맞춘다.
 버전 기준은 `docs/MANIFEST.json`과 릴레이 `GET /health`의 `version`·
 `blueprint_version` 대조 결과다. 표시가 뒤처져 보여도 해시가 일치하면 그 버전으로
 진행하고, 멈추는 경우는 MANIFEST와 APK 해시가 서로 다를 때만이다.
@@ -66,7 +66,7 @@
    비밀번호/인증 화면은 캡쳐 금지.
 6. **설치 안내 링크**: 설치 페이지(`install.html`)로 가는 버튼 하나.
    알 수 없는 앱 허용 → 냥손 앱 마법사(1단계 접근성 켜보기 → 2단계 앱 정보 ⋮ 제한된 설정 허용 → 3단계 접근성 다시 열기) → 배터리 예외 → 페어링 순서 안내. 접근성 켜짐 확인 전에는 페어링 링크를 발급하지 않는다.
-7. **업데이트 버튼 (0.9.2 도입, 현재 0.9.3)**: 상태 카드에 [업데이트 확인] 버튼을 둔다. 누르면
+7. **업데이트 버튼 (0.9.2 도입, 현재 0.10.0)**: 상태 카드에 [업데이트 확인] 버튼을 둔다. 누르면
    ① 설치 페이지 `MANIFEST.json`(최신 버전·apk_url·sha256) ② 릴레이 `GET /health`
    (`version`·`blueprint_version`/`space_prompt_version`·`update_manifest_url`)
    ③ 냥손 앱 화면에 표시된 실제 설치 버전(사용자가 읽어주거나 snapshot으로 확인)을
@@ -110,10 +110,11 @@
    비밀번호/인증 화면은 캡쳐하지 마.
 6) 설치 안내 링크 버튼 — 설치 페이지로 이동. 온보딩 순서는 접근성 켜기 → 배터리 예외 → 페어링이고, “제한된 설정”은 안드로이드 13+ 사이드로드 정상 절차라고 먼저 말해줘. 냥손 앱 마법사 1단계 접근성에서 켜보기 → 2단계 앱 정보 바로 열기 ⋮ 제한된 설정 허용 → 3단계 접근성 다시 열기 순서로 안내하고, ⋮가 안 보이면 1단계 토글을 먼저 눌러보라고 해줘. 접근성 켜짐 확인 전에는 페어링 링크를 발급하지 마.
 7) 기능 확인 — 상태 카드에 [기능 확인]을 둬 GET /health capabilities를 읽어 화면/시스템/루틴 액션과 속도 규칙을 그룹별로 펼쳐 보여줘. 평소엔 한 줄만 차지해.
-8) 업데이트 버튼 — 상태 카드에 [업데이트 확인] 버튼을 둬. 누르면 설치 페이지 MANIFEST.json(최신 버전·apk_url·sha256), 릴레이 GET /health(version·blueprint_version·space_prompt_version·update_manifest_url), 냥손 앱 화면 표시 버전을 3자 대조해줘. 전부 같으면 "최신이에요" 한 줄만, 다르면 어긋난 항목만 펼쳐서 APK 옛것이면 설치 다운로드 버튼, 릴레이 옛것이면 "릴레이 업데이트해줘" 복사 문구, 공간 프롬프트 옛것이면 "설계도 다시 읽고 공간 갱신해줘" 복사 문구를 버튼과 짝으로 보여줘. 확인은 읽기 전용이고 실제 설치 확인·접근성 재활성화는 내가 직접 눌러. 공간이 스스로 설치하거나 코드를 바꾸지는 마.
+8) 고급 부스터 page2 카드 — 필요한 사람만 여는 접힌 카드로 둬. 기본 온보딩에 넣지 마. 열면 booster_status로 개발자 옵션/무선디버깅/ADB 페어링·접속/자기 권한/Tailscale 설치·VPN·tailnet IP 체크리스트를 보여주고, 켜진 건 건너뛰어. A(무선디버깅+내장 ADB) 먼저, B(Tailscale)는 선택이라고 안내해. 릴레이 부스터 액션은 냥손 앱에서 "고급 부스터 허용"을 켜야 실행된다고 먼저 말해줘. PIN·네트워크 허용·페어링 코드·VPN 동의·로그인은 사람 게이트에서 멈추고 알림으로 알려줘. 페어링 코드는 snapshot으로 읽어 자동 입력하지 마. auth key는 복사 가능한 한 줄로 주고 직접 붙여넣게 해. 되돌리기(무선디버깅 끄기/Tailscale 해제) 버튼을 함께 둬.
+9) 업데이트 버튼 — 상태 카드에 [업데이트 확인] 버튼을 둬. 누르면 설치 페이지 MANIFEST.json(최신 버전·apk_url·sha256), 릴레이 GET /health(version·blueprint_version·space_prompt_version·update_manifest_url), 냥손 앱 화면 표시 버전을 3자 대조해줘. 전부 같으면 "최신이에요" 한 줄만, 다르면 어긋난 항목만 펼쳐서 APK 옛것이면 설치 다운로드 버튼, 릴레이 옛것이면 "릴레이 업데이트해줘" 복사 문구, 공간 프롬프트 옛것이면 "설계도 다시 읽고 공간 갱신해줘" 복사 문구를 버튼과 짝으로 보여줘. 확인은 읽기 전용이고 실제 설치 확인·접근성 재활성화는 내가 직접 눌러. 공간이 스스로 설치하거나 코드를 바꾸지는 마.
 
 작업 규칙:
-- 작업 전 릴레이 GET /health의 capabilities 기능 카탈로그를 먼저 읽어 실제 제공 기능·payload·제한·속도 규칙을 확인해. 카탈로그에 없는 액션은 없다고 판단해. 허용 액션은 화면(snapshot/tap/type/search/tap_best/scroll_find_tap/scroll/wait/wait_text/wait_package/back/home/open_app/deep_link/batch), 시스템(wifi_on/off, bluetooth_on/off, dnd_on/off, volume_set, brightness_set, flashlight_on/off, youtube_play, notify), 루틴(routine_create/list/delete/set_enabled/run, 단계 안 checkpoint)이야. type은 payload.value를 입력칸에 써줘(비밀번호 칸 차단). batch로 앱열기→대기→입력→snapshot을 한큐로 묶어줘. 구매·결제·삭제·송금·비밀번호·인증번호 입력은
+- 작업 전 릴레이 GET /health의 capabilities 기능 카탈로그를 먼저 읽어 실제 제공 기능·payload·제한·속도 규칙을 확인해. 카탈로그에 없는 액션은 없다고 판단해. 허용 액션은 화면(snapshot/tap/type/search/tap_best/scroll_find_tap/scroll/wait/wait_text/wait_package/back/home/open_app/deep_link/batch), 시스템(wifi_on/off, bluetooth_on/off, dnd_on/off, volume_set, brightness_set, flashlight_on/off, youtube_play, notify), 루틴(routine_create/list/delete/set_enabled/run, 단계 안 checkpoint), page2 부스터(booster_status/booster_open/adb_pair/adb_connect/adb_shell 화이트리스트/adb_grant_self/wireless_debug_on/off/tailscale_on/off, 앱 허용 게이트)야. type은 payload.value를 입력칸에 써줘(비밀번호 칸 차단). batch로 앱열기→대기→입력→snapshot을 한큐로 묶어줘. 구매·결제·삭제·송금·비밀번호·인증번호 입력은
   절대 자동으로 하지 말고, 그런 요청은 승인 카드를 만들지 말고 직접 누르라고 안내해.
 - 속도 규칙(0.9.0+): 검색은 search 한큐(잔제 교체+IME 엔터, 재클릭 없음), 후보 선택은 tap_best/scroll_find_tap으로 폰 안에서 점수 매겨 바로 눌러줘. batch는 최대 50단계, observe=diff 기본(compact/touchable/full/summary/none 선택), 단계마다 expect_text/expect_absent_text/expect_package 신호를 이벤트로 기다리고 if_package로 창이 다르면 건너뛰어줘. snapshot은 full을 기본으로 쓰지 말고 diff/compact/touchable을 먼저 써줘.
 - 결과 대기는 짧게 폴링하지 말고 GET /tasks/{id}?timeout=10 롱폴링으로 기다려줘. 체크포인트도 GET /checkpoints?timeout=10, 판단 대기는 GET /checkpoints/{id}?timeout=5 롱폴링이야.
@@ -132,7 +133,7 @@
 사용자가 눈으로 보고 치게 하지 말고 복사 버튼/코드블록으로 제공한다.
 
 ```text
-냥손 설계도(https://github.com/forsys02/jarvis-phone 의 docs/blueprint.md)를 다시 읽고, 내 자비스 공간을 최신 설계도로 갱신해줘. 작업 전 GET /health capabilities 기능 카탈로그를 읽게 하고 허용 액션에 search/tap_best/scroll_find_tap/wait_package와 시스템·루틴 액션을 넣고, batch는 observe=diff+expect 신호로 한 작업 완결, 결과 대기는 GET /tasks/{id}?timeout=10 롱폴링, 진행 카드에 단계별 elapsed_ms 표시, 상태 카드에 [업데이트 확인] 버튼(MANIFEST·릴레이 health·앱 표시 버전 3자 대조)을 넣어줘. 기존 페어링·릴레이 주소·랑데부는 그대로 유지하고, 갱신 뒤 공간 프롬프트 버전을 상태 카드에 표시해줘.
+냥손 설계도(https://github.com/forsys02/jarvis-phone 의 docs/blueprint.md)를 다시 읽고, 내 자비스 공간을 최신 설계도로 갱신해줘. 작업 전 GET /health capabilities 기능 카탈로그를 읽게 하고 허용 액션에 search/tap_best/scroll_find_tap/wait_package와 시스템·루틴 액션을 넣고, batch는 observe=diff+expect 신호로 한 작업 완결, 결과 대기는 GET /tasks/{id}?timeout=10 롱폴링, 진행 카드에 단계별 elapsed_ms 표시, 상태 카드에 [업데이트 확인] 버튼(MANIFEST·릴레이 health·앱 표시 버전 3자 대조)과 접힌 고급 부스터 page2 카드(booster_status 체크리스트, A 무선디버깅+내장 ADB/B Tailscale 선택, 앱 허용 게이트, 사람 게이트 정지, 되돌리기 버튼)를 넣어줘. 기존 페어링·릴레이 주소·랑데부는 그대로 유지하고, 갱신 뒤 공간 프롬프트 버전을 상태 카드에 표시해줘.
 ```
 
 ## 승인·터널·주소 규칙
@@ -176,7 +177,7 @@
 - 단계1 릴레이는 E2E 암호화 전 단계다. 민감 정보를 작업 payload에 넣지 않는다.
 
 
-## 기능 카탈로그 — 관제 Muse는 여기서 확인 (0.9.3)
+## 기능 카탈로그 — 관제 Muse는 여기서 확인 (0.10.0)
 
 관제 공간/Muse는 기억이나 옛 프롬프트로 기능을 추측하지 않는다. 작업 전
 릴레이 `GET /health`를 읽으면 `capabilities`에 실제 제공 기능이 전부 들어 있다:
@@ -186,7 +187,7 @@ batch 최대 50단계), 시스템 액션(wifi/bluetooth/dnd/volume/brightness/fl
 youtube_play/notify), 루틴(routine_create/list/delete/set_enabled/run+checkpoint),
 각 payload·제한·속도 규칙·가드·미지원 목록까지다. 카탈로그에 없는 액션은 없는
 기능으로 판단한다(셸·스크린샷/이미지 분석·구매/결제/삭제/송금/비밀번호·자동 전화·
-음성·내부 ADB·iOS 미지원).
+음성·외부 주소 adbd 연결·iOS 미지원. page2 부스터는 아래 절).
 
 속도 규칙도 카탈로그 `speed_rules_for_muse`에 있다: 단계마다 snapshot 왕복 금지,
 batch 한큐+observe=diff+expect 신호, 검색 search, 후보 tap_best/scroll_find_tap,
@@ -221,7 +222,7 @@ elapsed_ms로 구간 확인. 공간 상태 카드에는 [기능 확인]으로 he
 - 예시: 앱 화면에 "아침 8시 와이파이 끄기", "아침 9시 오늘자 뉴스공장 틀기"
   예시 루틴 버튼이 있습니다. 뉴스공장은 볼륨 40% → 유튜브에서 "오늘자 뉴스공장"
   검색 첫 영상 탭 시도 → 체크포인트(재생/광고/로그인 판단) 순서입니다.
-- 앱 화면 버전 표시(0.9.1 도입, 현재 0.9.3) — 냥손 첫 화면 제목 아래에 실제 설치된 버전(versionName·versionCode)을 표시한다. 최신 여부는 이 숫자와 설치 페이지 MANIFEST 버전을 비교하면 된다.
+- 앱 화면 버전 표시(0.9.1 도입, 현재 0.10.0) — 냥손 첫 화면 제목 아래에 실제 설치된 버전(versionName·versionCode)을 표시한다. 최신 여부는 이 숫자와 설치 페이지 MANIFEST 버전을 비교하면 된다.
 - 속도(0.9.0) — 그동안의 속도 알고리즘 전부 반영:
   ① 이벤트 기반 대기: 접근성 이벤트 generation으로 화면이 바뀐 순간
   깨어난다. 고정 sleep/settle 대기는 없다(wait_text/wait_package/expect/
@@ -316,3 +317,56 @@ VM이 교체되거나 무료 퀵터널 주소가 바뀌면 폰은 옛 주소만 
   `update_manifest_url`을 내보내 공간이 대조할 근거를 준다.
 - 기존 공간은 자동 갱신되지 않으므로 위 갱신 절차 복사 문구가 다리다.
   갱신 뒤에는 공간 프롬프트 버전을 상태 카드에 표시해 다음 어긋남을 바로 본다.
+
+### page2 고급 부스터 — 무선디버깅+내장 ADB / Tailscale (0.10.0)
+
+기본(page1: 접근성+페어링)이 끝난 뒤, 필요한 사람만 여는 선택 마법사다.
+기본 온보딩에 넣지 않고, 냥손 앱의 접힌 "고급 부스터 page2" 섹션과 공간의
+접힌 카드로만 노출한다(미사용 UI 무점유). 릴레이 경유 부스터 액션은
+`booster_status`(읽기 전용) 외에는 사용자가 앱에서 "고급 부스터 허용"을
+켠 경우에만 실행된다. 순서는 A 먼저가 좋다 — ADB가 켜지면 B의 설정 일부를
+대신할 수 있다.
+
+**A. 무선디버깅+내장 ADB** (Android 11+)
+- 자동: 개발자 옵션/정보 화면 딥링크(빌드번호 7연타 안내), 무선디버깅 화면
+  이동, mDNS로 페어링/접속 포트 자동 발견(포트 숫자는 사용자가 볼 일 없음),
+  페어링 코드 입력은 알림 답장(RemoteInput) 또는 앱 입력칸, 페어링 직후
+  접속+자기 권한 부여(`WRITE_SECURE_SETTINGS`), 이후 무선디버깅 직접
+  켜기/끄기와 재부팅 후 자동 재켜기+재접속(30초~5분 재시도).
+- 키는 AndroidKeyStore RSA 2048이라 개인키를 추출할 수 없고, 페어링 코드는
+  저장하지 않는다. 접속은 폰 자기 adbd(127.0.0.1)에만 한다 — 외부 주소
+  연결은 없고 adbd를 인터넷에 여는 통로가 되지 않는다.
+- 셸은 화이트리스트만: `id`, `getprop`, `settings get`, 무선디버깅/접근성
+  복구 `settings put`, 자기 `pm grant`, `input tap/swipe/keyevent` 숫자,
+  `dumpsys accessibility`, 패키지 목록. 셸 메타문자와 임의 명령은 릴레이와
+  APK 양쪽에서 거부한다. 루틴에는 페어링/셸/화면 이동을 예약할 수 없다.
+- 사람 게이트: 개발자 옵션 PIN, "이 네트워크에서 무선 디버깅 허용",
+  페어링 코드 직접 입력(snapshot으로 코드를 읽어 자동 페어링하지 않는다 —
+  본인이 앞에 있다는 증명을 약화시키지 않기 위해서다). 샤오미/HyperOS는
+  "USB 디버깅(보안 설정)" 추가 토글과 Mi 계정이 필요할 수 있어 그 화면까지
+  데려다주고 멈춘다.
+- 한계: Wi-Fi가 없으면 무선디버깅 시작 자체가 안 되고, Android 11~12는
+  허용 네트워크를 재부팅 후 잊을 수 있다. 개발자 옵션을 켜면 일부
+  은행·결제 앱이 막을 수 있다.
+
+**B. Tailscale**
+- 자동: Play 스토어 설치 화면 이동, 설치 완료/버전 감지, 앱 열기, VPN 설정
+  화면(항상 켜기 지정) 이동, 공개 자동화 인텐트
+  `com.tailscale.ipn.CONNECT_VPN`/`DISCONNECT_VPN`(AutomationActivity 우선,
+  IPNReceiver 브로드캐스트 폴백)으로 켜기/끄기 후 VPN 활성·tailnet IP
+  (100.64/10) 실제 검증, always-on 지정 여부 감지.
+- 사람 게이트: 설치 확인, VPN "연결 요청" OK(최초 1회), 로그인. SSO는 본인
+  직접, auth key는 일회용·pre-approved로 발급해 복사 가능한 한 줄로 주고
+  사용자가 직접 붙여넣는 것을 기본으로 한다(릴레이 payload에 키를 싣지
+  않는다). 기기 승인이 켜진 tailnet이면 관리자 승인이 필요하다.
+- 주의: 안드로이드 VPN은 1개만이라 다른 VPN·광고차단 앱과 충돌할 수 있다.
+  "VPN 없이 연결 차단"은 기본 끔을 유지한다(켜면 로그아웃 상태에서
+  네트워크가 끊겨 복구가 어려워진다).
+
+**되돌리기**: `wireless_debug_off`, `tailscale_off`, 앱 page2 되돌리기
+버튼, 부스터 허용 끄기. 상태는 `booster_status` 한 번으로 전부 확인한다.
+
+**의존성**: 내장 ADB는 libadb-android 3.1.1 + spake2-android 2.2.1 +
+BouncyCastle 1.81 중 AES-GCM/HKDF/SHA256/Base64 부분만 쓴다. 빌드 시
+버전+SHA-256 고정으로 내려받아 해시를 검증하고, 저장소에는 바이너리를
+넣지 않는다(`android/build.sh` 참고).

@@ -1,13 +1,13 @@
-# 냥손 (Nyangson) 0.9.3 — 자비스 폰 단계1
+# 냥손 (Nyangson) 0.10.0 — 자비스 폰 단계1
 
 설계: `~/workspace/proactivity/jarvis-phone-only-design-20261223.md` 단계1
-(페어링 + snapshot + 승인된 탭/직접입력/검색한큐/두번째큐/스크롤/배치 + 시스템/루틴). 외부 의존성 0, Java 단일 패키지
+(페어링 + snapshot + 승인된 탭/직접입력/검색한큐/두번째큐/스크롤/배치 + 시스템/루틴 + page2 부스터). page2 내장 ADB 의존성(libadb-android/spake2/BouncyCastle 최소 부분)은 빌드 시 버전+SHA-256 고정으로 내려받아 검증한다(저장소 미포함). Java 단일 패키지
 `com.binu.nyangson`, Gradle 없이 수동 빌드.
 
 ## 빌드
 
 ```sh
-./build.sh   # 출력: ../dist/nyangson-0.9.3.apk + ../docs/ 복사 + MANIFEST sha256 갱신
+./build.sh   # 출력: ../dist/nyangson-0.10.0.apk + ../docs/ 복사 + MANIFEST sha256 갱신
 ```
 
 - SDK `~/android-tools/sdk` (build-tools 36, platforms android-37.0), JDK `~/android-tools/jdk`
@@ -25,6 +25,7 @@
 | `HandService` | AccessibilityService. snapshot(full/compact/touchable/diff/summary, 최대 200노드 우선순위 절단, 비밀번호 마스킹, generation/hash), tap_text/tap_xy, type_text(키보드 무관 ACTION_SET_TEXT 직접입력), search_text(잔제 교체+IME 엔터 한큐), tap_best/scroll_find_tap(폰 안 후보 점수), scroll, deep_link, back/home, open_app, wait/wait_text/wait_package(이벤트 대기) |
 | `JobExecutor` | 릴레이 액션(화면+시스템+루틴, 전체 목록은 health capabilities)을 내부 steps로 변환·실행. batch 최대 50단계·observe=diff·expect/if_package, 창 가드, 만료 검사, 단계별 elapsed_ms |
 | `RelayService` | 포그라운드 서비스+상시 알림(중지 버튼), 폴링 루프 |
+| `Booster`/`AdbManager`/`BoosterReceiver` | page2 고급 부스터(필요한 사람만): 상태 감지, 설정/Tailscale 화면 이동, 무선디버깅 페어링(알림 RemoteInput 코드 입력, mDNS 포트 발견), 내장 ADB(127.0.0.1 전용, AndroidKeyStore 키, 화이트리스트 셸), 자기 권한 부여, 재부팅 복구, Tailscale 인텐트 켜기/끄기+검증. 릴레이 액션은 앱 허용 게이트 |
 | `RelayClient` | 아웃바운드 HTTP 클라이언트. 페어링 claim, Bearer 롱폴링, 결과 POST (org.json) |
 
 ## 안전 가드 (풀 수 없게 고정)

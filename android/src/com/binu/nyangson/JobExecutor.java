@@ -307,6 +307,42 @@ final class JobExecutor {
                 step.put("text", text);
                 break;
             }
+            case "booster_status":
+                step.put("action", action);
+                break;
+            case "booster_open": {
+                String screen = payload.optString("screen", "").trim();
+                if (!screen.matches("device_info|developer|wireless_debug|vpn"
+                        + "|tailscale_install|tailscale_app|tailscale_app_info")) {
+                    throw new IllegalArgumentException("bad_booster_screen: " + screen);
+                }
+                step.put("action", action);
+                step.put("screen", screen);
+                break;
+            }
+            case "adb_pair": {
+                String code = payload.optString("code", "").trim();
+                if (!code.matches("\\d{6}")) {
+                    throw new IllegalArgumentException("pair_code_must_be_6_digits");
+                }
+                step.put("action", action);
+                step.put("code", code);
+                break;
+            }
+            case "adb_connect": case "adb_grant_self":
+            case "wireless_debug_on": case "wireless_debug_off":
+            case "tailscale_on": case "tailscale_off":
+                step.put("action", action);
+                break;
+            case "adb_shell": {
+                String command = payload.optString("command", "").trim();
+                if (!AdbManager.shellAllowed(command)) {
+                    throw new SecurityException("adb_shell_not_allowed: " + command);
+                }
+                step.put("action", action);
+                step.put("command", command);
+                break;
+            }
             case "checkpoint": {
                 step.put("action", action);
                 step.put("question", payload.optString("question", ""));
@@ -534,6 +570,10 @@ final class JobExecutor {
             case "dnd_on": case "dnd_off": case "volume_set": case "brightness_set":
             case "flashlight_on": case "flashlight_off": case "youtube_play":
             case "notify":
+            case "booster_status": case "booster_open": case "adb_pair":
+            case "adb_connect": case "adb_shell": case "adb_grant_self":
+            case "wireless_debug_on": case "wireless_debug_off":
+            case "tailscale_on": case "tailscale_off":
                 return true;
             default:
                 return false;

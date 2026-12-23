@@ -1,6 +1,6 @@
 # 냥손 — 폰+Muse 자비스 (단계1)
 
-현재 버전 **0.9.3** · APK `docs/nyangson-0.9.3.apk` · 설계도/공간 프롬프트 0.9.3 · 릴레이 0.9.3 (숫자 전부 동일, 기준은 `docs/MANIFEST.json`)
+현재 버전 **0.10.0** · APK `docs/nyangson-0.10.0.apk` · 설계도/공간 프롬프트 0.10.0 · 릴레이 0.10.0 (숫자 전부 동일, 기준은 `docs/MANIFEST.json`)
 
 PC 없이 내 Muse와 안드로이드 핸드폰만으로, 화면 읽기·승인 후 탭·텍스트 입력·스크롤·배치를 맡기는 하이브리드 자비스입니다.
 
@@ -28,7 +28,7 @@ PC 없이 내 Muse와 안드로이드 핸드폰만으로, 화면 읽기·승인 
 
 - 저장소: https://github.com/forsys02/jarvis-phone
 - 앱 소스: `android/` · 릴레이 소스: `relay/relay.py`
-- APK 파일: `docs/nyangson-0.9.3.apk` · 버전·SHA-256 해시: `docs/MANIFEST.json`
+- APK 파일: `docs/nyangson-0.10.0.apk` · 버전·SHA-256 해시: `docs/MANIFEST.json`
 - 설치 페이지 소스: `docs/index.html`, `docs/install.html`
 
 APK 안전검사는 설치 전 처음 1회 합니다. Muse가 위 소스 위치의 앱·릴레이 코드, APK 권한, `MANIFEST.json`의 버전·해시가 설명과 맞는지 확인해 사용자에게 설명하고, 통과 후 사용자 승인을 받아 설치 안내로 넘어갑니다. 같은 버전·같은 해시인 동안에는 단계마다 검사를 처음부터 다시 하며 멈추지 않고, 버전이나 해시가 바뀌면 그때 다시 1회 검사합니다. 설명과 다르거나 확인할 수 없으면 설치하지 않고 멈춥니다.
@@ -64,7 +64,7 @@ E2E 한계도 처음에 말해줘: 현재 단계1은 E2E 암호화가 아니어�
 
 연결 후 첫 명령 예시는 Muse에게 “메모장 열어서 안녕 써줘”라고 말해보는 것입니다. 메모장을 여는 승인 탭과 화면 읽기로 연결을 확인한 뒤, 텍스트 입력 액션(`type`)으로 “안녕”까지 실제로 써집니다. 비밀번호 칸에는 입력하지 않습니다.
 
-직접 설치하려면 [`docs/install.html`](docs/install.html) 안내를 따라 APK([`docs/nyangson-0.9.3.apk`](docs/nyangson-0.9.3.apk), 버전·SHA-256은 [`docs/MANIFEST.json`](docs/MANIFEST.json))를 받으면 됩니다. 안드로이드 8 이상(minSdk 26) 전용입니다.
+직접 설치하려면 [`docs/install.html`](docs/install.html) 안내를 따라 APK([`docs/nyangson-0.10.0.apk`](docs/nyangson-0.10.0.apk), 버전·SHA-256은 [`docs/MANIFEST.json`](docs/MANIFEST.json))를 받으면 됩니다. 안드로이드 8 이상(minSdk 26) 전용입니다.
 
 ## 구조 — 뇌 / 관제판 / 손 / 신경
 
@@ -141,7 +141,7 @@ API 요약 (자세한 내용은 [`relay/README.md`](relay/README.md)):
 
 단계1 릴레이는 E2E 암호화 전 단계입니다. 민감 정보·비밀번호·토큰을 작업 payload에 넣지 마세요.
 
-## 공간(관제판) 생성·업데이트 (0.9.2, 기능 카탈로그 0.9.3)
+## 공간(관제판) 생성·업데이트 (0.9.2, 기능 카탈로그 0.10.0)
 
 [`docs/blueprint.md`](docs/blueprint.md)의 "공간 생성 프롬프트 (전문)"을 그대로 Muse에게 보내면 관제판 공간을 만듭니다. 상태/페어링/승인/진행·결과(단계별 `elapsed_ms`)/감사 로그/설치 링크/업데이트 확인 버튼 구성이 들어 있습니다.
 
@@ -156,8 +156,8 @@ Gradle 없이 수동 빌드합니다. JDK와 Android SDK(build-tools, platforms)
 ```bash
 cd android
 ./build.sh
-# 출력: ../dist/nyangson-0.9.3.apk
-#       ../docs/nyangson-0.9.3.apk 복사 (GitHub Pages에서 바로 받게)
+# 출력: ../dist/nyangson-0.10.0.apk
+#       ../docs/nyangson-0.10.0.apk 복사 (GitHub Pages에서 바로 받게)
 #       ../docs/MANIFEST.json sha256 갱신
 ```
 
@@ -170,12 +170,12 @@ cd android
 배포본을 설치하기 전에 최소한 아래를 대조합니다.
 
 ```bash
-python3 tools/verify_apk.py docs/nyangson-0.9.3.apk --manifest docs/MANIFEST.json
+python3 tools/verify_apk.py docs/nyangson-0.10.0.apk --manifest docs/MANIFEST.json
 # 소스를 다시 빌드했다면 배포본과 내용 해시 비교(서명 파일·zip 타임스탬프 제외)
-python3 tools/verify_apk.py docs/nyangson-0.9.3.apk --manifest docs/MANIFEST.json --compare dist/nyangson-0.9.3.apk
-apksigner verify --print-certs docs/nyangson-0.9.3.apk
-aapt2 dump badging docs/nyangson-0.9.3.apk
-aapt2 dump permissions docs/nyangson-0.9.3.apk
+python3 tools/verify_apk.py docs/nyangson-0.10.0.apk --manifest docs/MANIFEST.json --compare dist/nyangson-0.10.0.apk
+apksigner verify --print-certs docs/nyangson-0.10.0.apk
+aapt2 dump badging docs/nyangson-0.10.0.apk
+aapt2 dump permissions docs/nyangson-0.10.0.apk
 ```
 
 `tools/verify_apk.py`는 MANIFEST SHA-256 일치와 APK 내부 항목(dex·리소스·AndroidManifest 등)의 내용 해시를 비교합니다. 서명 파일과 zip 타임스탬프 차이는 제외하므로, 전체 APK 바이트가 완전히 같은 재현 빌드까지 보장하지는 않습니다. 항목 해시가 다르면 어떤 항목이 다른지 출력하고 실패로 끝납니다.
@@ -187,7 +187,7 @@ aapt2 dump permissions docs/nyangson-0.9.3.apk
 - 앱 UI가 바뀌면 플레이북 갱신이 필요합니다. 실패 지점에서 멈추고 묻는 구조를 유지합니다.
 
 
-## 기능 카탈로그 — 관제 Muse는 여기서 확인 (0.9.3)
+## 기능 카탈로그 — 관제 Muse는 여기서 확인 (0.10.0)
 
 관제 공간/Muse는 기억이나 옛 프롬프트로 기능을 추측하지 않는다. 작업 전
 릴레이 `GET /health`를 읽으면 `capabilities`에 실제 제공 기능이 전부 들어 있다:
@@ -197,7 +197,7 @@ batch 최대 50단계), 시스템 액션(wifi/bluetooth/dnd/volume/brightness/fl
 youtube_play/notify), 루틴(routine_create/list/delete/set_enabled/run+checkpoint),
 각 payload·제한·속도 규칙·가드·미지원 목록까지다. 카탈로그에 없는 액션은 없는
 기능으로 판단한다(셸·스크린샷/이미지 분석·구매/결제/삭제/송금/비밀번호·자동 전화·
-음성·내부 ADB·iOS 미지원).
+음성·외부 주소 adbd 연결·iOS 미지원. page2 부스터는 아래 절).
 
 속도 규칙도 카탈로그 `speed_rules_for_muse`에 있다: 단계마다 snapshot 왕복 금지,
 batch 한큐+observe=diff+expect 신호, 검색 search, 후보 tap_best/scroll_find_tap,
@@ -232,7 +232,7 @@ elapsed_ms로 구간 확인. 공간 상태 카드에는 [기능 확인]으로 he
 - 예시: 앱 화면에 "아침 8시 와이파이 끄기", "아침 9시 오늘자 뉴스공장 틀기"
   예시 루틴 버튼이 있습니다. 뉴스공장은 볼륨 40% → 유튜브에서 "오늘자 뉴스공장"
   검색 첫 영상 탭 시도 → 체크포인트(재생/광고/로그인 판단) 순서입니다.
-- 앱 화면 버전 표시(0.9.1 도입, 현재 0.9.3) — 냥손 첫 화면 제목 아래에 실제 설치된 버전(versionName·versionCode)을 표시한다. 최신 여부는 이 숫자와 설치 페이지 MANIFEST 버전을 비교하면 된다.
+- 앱 화면 버전 표시(0.9.1 도입, 현재 0.10.0) — 냥손 첫 화면 제목 아래에 실제 설치된 버전(versionName·versionCode)을 표시한다. 최신 여부는 이 숫자와 설치 페이지 MANIFEST 버전을 비교하면 된다.
 - 속도(0.9.0) — 그동안의 속도 알고리즘 전부 반영:
   ① 이벤트 기반 대기: 접근성 이벤트 generation으로 화면이 바뀐 순간
   깨어난다. 고정 sleep/settle 대기는 없다(wait_text/wait_package/expect/
@@ -312,3 +312,56 @@ VM이 교체되거나 무료 퀵터널 주소가 바뀌면 폰은 옛 주소만 
 - 한계: `relay_data.json` 자체가 사라지면 토큰이 죽어 재페어링이 필요합니다.
   데이터 파일은 홈 폴더에 두고 백업하세요. 포인터가 7일 넘게 갱신되지
   않으면 폰은 낡은 포인터를 거부합니다(옛 터널 주소 재사용 공격 방지).
+
+### page2 고급 부스터 — 무선디버깅+내장 ADB / Tailscale (0.10.0)
+
+기본(page1: 접근성+페어링)이 끝난 뒤, 필요한 사람만 여는 선택 마법사다.
+기본 온보딩에 넣지 않고, 냥손 앱의 접힌 "고급 부스터 page2" 섹션과 공간의
+접힌 카드로만 노출한다(미사용 UI 무점유). 릴레이 경유 부스터 액션은
+`booster_status`(읽기 전용) 외에는 사용자가 앱에서 "고급 부스터 허용"을
+켠 경우에만 실행된다. 순서는 A 먼저가 좋다 — ADB가 켜지면 B의 설정 일부를
+대신할 수 있다.
+
+**A. 무선디버깅+내장 ADB** (Android 11+)
+- 자동: 개발자 옵션/정보 화면 딥링크(빌드번호 7연타 안내), 무선디버깅 화면
+  이동, mDNS로 페어링/접속 포트 자동 발견(포트 숫자는 사용자가 볼 일 없음),
+  페어링 코드 입력은 알림 답장(RemoteInput) 또는 앱 입력칸, 페어링 직후
+  접속+자기 권한 부여(`WRITE_SECURE_SETTINGS`), 이후 무선디버깅 직접
+  켜기/끄기와 재부팅 후 자동 재켜기+재접속(30초~5분 재시도).
+- 키는 AndroidKeyStore RSA 2048이라 개인키를 추출할 수 없고, 페어링 코드는
+  저장하지 않는다. 접속은 폰 자기 adbd(127.0.0.1)에만 한다 — 외부 주소
+  연결은 없고 adbd를 인터넷에 여는 통로가 되지 않는다.
+- 셸은 화이트리스트만: `id`, `getprop`, `settings get`, 무선디버깅/접근성
+  복구 `settings put`, 자기 `pm grant`, `input tap/swipe/keyevent` 숫자,
+  `dumpsys accessibility`, 패키지 목록. 셸 메타문자와 임의 명령은 릴레이와
+  APK 양쪽에서 거부한다. 루틴에는 페어링/셸/화면 이동을 예약할 수 없다.
+- 사람 게이트: 개발자 옵션 PIN, "이 네트워크에서 무선 디버깅 허용",
+  페어링 코드 직접 입력(snapshot으로 코드를 읽어 자동 페어링하지 않는다 —
+  본인이 앞에 있다는 증명을 약화시키지 않기 위해서다). 샤오미/HyperOS는
+  "USB 디버깅(보안 설정)" 추가 토글과 Mi 계정이 필요할 수 있어 그 화면까지
+  데려다주고 멈춘다.
+- 한계: Wi-Fi가 없으면 무선디버깅 시작 자체가 안 되고, Android 11~12는
+  허용 네트워크를 재부팅 후 잊을 수 있다. 개발자 옵션을 켜면 일부
+  은행·결제 앱이 막을 수 있다.
+
+**B. Tailscale**
+- 자동: Play 스토어 설치 화면 이동, 설치 완료/버전 감지, 앱 열기, VPN 설정
+  화면(항상 켜기 지정) 이동, 공개 자동화 인텐트
+  `com.tailscale.ipn.CONNECT_VPN`/`DISCONNECT_VPN`(AutomationActivity 우선,
+  IPNReceiver 브로드캐스트 폴백)으로 켜기/끄기 후 VPN 활성·tailnet IP
+  (100.64/10) 실제 검증, always-on 지정 여부 감지.
+- 사람 게이트: 설치 확인, VPN "연결 요청" OK(최초 1회), 로그인. SSO는 본인
+  직접, auth key는 일회용·pre-approved로 발급해 복사 가능한 한 줄로 주고
+  사용자가 직접 붙여넣는 것을 기본으로 한다(릴레이 payload에 키를 싣지
+  않는다). 기기 승인이 켜진 tailnet이면 관리자 승인이 필요하다.
+- 주의: 안드로이드 VPN은 1개만이라 다른 VPN·광고차단 앱과 충돌할 수 있다.
+  "VPN 없이 연결 차단"은 기본 끔을 유지한다(켜면 로그아웃 상태에서
+  네트워크가 끊겨 복구가 어려워진다).
+
+**되돌리기**: `wireless_debug_off`, `tailscale_off`, 앱 page2 되돌리기
+버튼, 부스터 허용 끄기. 상태는 `booster_status` 한 번으로 전부 확인한다.
+
+**의존성**: 내장 ADB는 libadb-android 3.1.1 + spake2-android 2.2.1 +
+BouncyCastle 1.81 중 AES-GCM/HKDF/SHA256/Base64 부분만 쓴다. 빌드 시
+버전+SHA-256 고정으로 내려받아 해시를 검증하고, 저장소에는 바이너리를
+넣지 않는다(`android/build.sh` 참고).

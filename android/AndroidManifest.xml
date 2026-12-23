@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.binu.nyangson"
-    android:versionCode="12"
-    android:versionName="0.9.3">
+    android:versionCode="13"
+    android:versionName="0.10.0">
 
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35" />
 
@@ -20,9 +20,16 @@
     <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
     <uses-permission android:name="android.permission.WRITE_SETTINGS" />
     <uses-permission android:name="android.permission.FLASHLIGHT" />
+    <!-- page2 고급 부스터: 무선디버깅 mDNS 발견 + Tailscale/VPN 상태 감지.
+         WRITE_SECURE_SETTINGS는 선언만 하고, 페어링 후 내장 ADB가 자기에게 부여한다. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
+    <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" />
 
     <!-- open_app: 런처 인텐트가 있는 앱만 보이게 (QUERY_ALL_PACKAGES 안 씀) -->
     <queries>
+        <package android:name="com.tailscale.ipn" />
+        <package android:name="com.android.vending" />
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
@@ -81,6 +88,15 @@
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.TIMEZONE_CHANGED" />
                 <action android:name="android.intent.action.TIME_SET" />
+            </intent-filter>
+        </receiver>
+
+        <receiver
+            android:name=".BoosterReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.binu.nyangson.BOOSTER_PAIR_REPLY" />
+                <action android:name="com.binu.nyangson.BOOSTER_BOOT_RETRY" />
             </intent-filter>
         </receiver>
 

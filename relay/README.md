@@ -1,8 +1,8 @@
 # 자비스 폰 릴레이 (단계1)
 
-기능 카탈로그: `GET /health`의 `capabilities`에 화면/시스템/루틴 액션·payload·제한·속도 규칙·가드·미지원이 전부 들어 있다. 관제 Muse는 작업 전 이걸 읽는다.
+기능 카탈로그: `GET /health`의 `capabilities`에 화면/시스템/루틴/page2 부스터 액션·payload·제한·속도 규칙·가드·미지원이 전부 들어 있다. 관제 Muse는 작업 전 이걸 읽는다.
 
-현재 버전 **0.9.3** (`relay.py`의 `VERSION`/`BLUEPRINT_VERSION`, health로 공간 업데이트 버튼에 제공)
+현재 버전 **0.10.0** (`relay.py`의 `VERSION`/`BLUEPRINT_VERSION`, health로 공간 업데이트 버튼에 제공)
 
 Muse ↔ 폰(APK) 사이 작업 큐. 폰이 밖으로 폴링하는 아웃바운드 방식이라
 폰에 인바운드 포트를 열지 않는다. Python 표준 라이브러리만 쓴다.
@@ -120,3 +120,21 @@ VM 교체로 프로세스가 사라졌다 다시 떠도 `relay_data.json`(홈 �
 5. 포인터에는 릴레이 주소가 공개로 보입니다. 인증은 토큰이 맡고, 서명이
    위조 리다이렉트(가짜 릴레이로 토큰 유출)를 막습니다. 데이터 파일 자체가
    사라지면 재페어링이 필요합니다.
+
+## page2 고급 부스터 액션 (0.10.0)
+
+필요한 사람만 여는 선택 기능이다. `booster_status`(읽기 전용) 외에는
+사용자가 냥손 앱 page2에서 "고급 부스터 허용"을 켠 경우에만 폰이 실행한다.
+릴레이는 enqueue에서 화면 화이트리스트·페어링 코드 6자리·ADB 셸
+화이트리스트(메타문자 거부)를 다시 검사한다. 루틴에는
+`adb_pair`/`adb_shell`/`adb_grant_self`/`booster_open`을 예약할 수 없다.
+
+| 액션 | payload | 설명 |
+|---|---|---|
+| `booster_status` | - | 개발자 옵션/무선디버깅/ADB 페어링·접속/자기 권한/Tailscale 설치·VPN·tailnet IP |
+| `booster_open` | `{screen}` | device_info/developer/wireless_debug/vpn/tailscale_install/tailscale_app/tailscale_app_info |
+| `adb_pair` | `{code}` | 사용자가 본 6자리. mDNS 포트 발견, 코드 저장 안 함 |
+| `adb_connect` / `adb_grant_self` | - | 127.0.0.1 자기 adbd 접속 / WRITE_SECURE_SETTINGS 자기 부여 |
+| `adb_shell` | `{command}` | 화이트리스트만 (id/getprop/settings/input 숫자 등) |
+| `wireless_debug_on/off` | - | 권한 부여 후 직접 토글, 없으면 화면 열고 사람 게이트 |
+| `tailscale_on/off` | - | 공개 자동화 인텐트 후 VPN 활성 검증 |

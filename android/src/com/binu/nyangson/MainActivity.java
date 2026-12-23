@@ -35,6 +35,10 @@ public class MainActivity extends Activity {
     private EditText urlInput;
     private EditText codeInput;
     private LinearLayout manualBox;
+    private LinearLayout boosterBox;
+    private TextView boosterStatus;
+    private EditText pairCodeInput;
+    private Button boosterConsentButton;
     private boolean pairingInProgress;
     private String pendingRendezvousUrl;
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -176,6 +180,77 @@ public class MainActivity extends Activity {
             RelayService.stop(this);
             refresh();
         }));
+
+
+        // page2 고급 부스터: 필요한 사람만 여는 접힌 섹션. 기본 온보딩과 분리한다.
+        root.addView(button("고급 부스터 page2 (필요한 사람만)", v ->
+                boosterBox.setVisibility(boosterBox.getVisibility() == android.view.View.VISIBLE
+                        ? android.view.View.GONE : android.view.View.VISIBLE)));
+        boosterBox = new LinearLayout(this);
+        boosterBox.setOrientation(LinearLayout.VERTICAL);
+        boosterBox.setVisibility(android.view.View.GONE);
+        root.addView(boosterBox);
+
+        TextView boosterHelp = new TextView(this);
+        boosterHelp.setText("A. 무선디버깅+내장 ADB: 좌표 탭·권한 자동 부여·접근성 복구·재부팅 후 자동 재연결. "
+                + "B. Tailscale: Muse VM이 폰에 직접 닿는 길. 둘 다 할 필요는 없어요.\n"
+                + "주의: 개발자 옵션을 켜면 일부 은행·결제 앱이 막을 수 있어요. "
+                + "PIN·네트워크 허용·페어링 코드·VPN 동의·로그인은 직접 눌러야 해요.\n"
+                + "릴레이(Muse) 경유 부스터 액션은 아래 허용을 켠 경우에만 실행돼요.");
+        boosterHelp.setPadding(0, dp(8), 0, 0);
+        boosterBox.addView(boosterHelp);
+
+        boosterConsentButton = button("", v -> {
+            Booster.setConsent(this, !Booster.consent(this));
+            refresh();
+        });
+        boosterBox.addView(boosterConsentButton);
+
+        boosterStatus = new TextView(this);
+        boosterStatus.setPadding(0, dp(8), 0, 0);
+        boosterBox.addView(boosterStatus);
+
+        TextView boosterA = new TextView(this);
+        boosterA.setText("A. 무선디버깅 + 내장 ADB");
+        boosterA.setTextSize(16);
+        boosterA.setPadding(0, dp(12), 0, dp(4));
+        boosterBox.addView(boosterA);
+        boosterBox.addView(button("A1. 개발자 옵션 화면 열기 (없으면 빌드번호 7연타)", v ->
+                openBoosterScreen("developer")));
+        boosterBox.addView(button("A2. 페어링 코드 입력 알림 띄우기", v -> {
+            Booster.showPairNotification(this);
+            status.setText("상태: 알림을 띄웠어요. 설정에서 페어링 다이얼로그를 열고 알림에 코드를 답장하세요.");
+        }));
+        pairCodeInput = new EditText(this);
+        pairCodeInput.setHint("페어링 코드 6자리 (다이얼로그에 뜬 숫자)");
+        pairCodeInput.setInputType(InputType.TYPE_CLASS_NUMBER);
+        pairCodeInput.setSingleLine(true);
+        boosterBox.addView(pairCodeInput);
+        boosterBox.addView(button("A3. 코드로 페어링 + 접속 + 권한 부여", v ->
+                runBooster(() -> AdbManager.get(this)
+                        .pairWithCode(pairCodeInput.getText().toString()))));
+        boosterBox.addView(button("A4. 내장 ADB 접속", v ->
+                runBooster(() -> AdbManager.get(this).connectInternal())));
+        boosterBox.addView(button("A5. 자기 권한 부여 (재부팅 복구용)", v ->
+                runBooster(() -> AdbManager.get(this).grantSelf())));
+        boosterBox.addView(button("되돌리기: 무선 디버깅 끄기", v ->
+                runBooster(() -> Booster.wirelessDebug(this, false))));
+
+        TextView boosterB = new TextView(this);
+        boosterB.setText("B. Tailscale");
+        boosterB.setTextSize(16);
+        boosterB.setPadding(0, dp(12), 0, dp(4));
+        boosterBox.addView(boosterB);
+        boosterBox.addView(button("B1. Tailscale 설치 화면 열기", v ->
+                openBoosterScreen("tailscale_install")));
+        boosterBox.addView(button("B2. Tailscale 앱 열기 (로그인·VPN 동의는 직접)", v ->
+                openBoosterScreen("tailscale_app")));
+        boosterBox.addView(button("B3. VPN 설정 열기 (항상 켜기 지정)", v ->
+                openBoosterScreen("vpn")));
+        boosterBox.addView(button("B4. Tailscale 연결", v ->
+                runBooster(() -> Booster.tailscale(this, true))));
+        boosterBox.addView(button("되돌리기: Tailscale 연결 해제", v ->
+                runBooster(() -> Booster.tailscale(this, false))));
 
         TextView routineLabel = new TextView(this);
         routineLabel.setText("루틴 (똑똑한 Tasker)");
@@ -426,8 +501,65 @@ public class MainActivity extends Activity {
         routineList.setText(sb.toString().trim());
     }
 
+
+    private interface BoosterCall { org.json.JSONObject run() throws Exception; }
+
+    private void openBoosterScreen(String screen) {
+        try {
+            Booster.openScreen(this, screen);
+        } catch (Exception e) {
+            status.setText("상태: " + e.getMessage());
+        }
+        refresh();
+    }
+
+    private void runBooster(BoosterCall call) {
+        status.setText("상태: 부스터 실행 중…");
+        new Thread(() -> {
+            try {
+                org.json.JSONObject result = call.run();
+                runOnUiThread(() -> {
+                    if (pairCodeInput != null) pairCodeInput.setText("");
+                    status.setText("상태: 부스터 완료 " + result.toString());
+                    refresh();
+                });
+            } catch (Exception e) {
+                runOnUiThread(() -> status.setText("상태: 부스터 실패: " + e.getMessage()));
+            }
+        }, "nyangson-booster-ui").start();
+    }
+
+    private void refreshBooster() {
+        if (boosterBox == null || boosterBox.getVisibility() != android.view.View.VISIBLE) return;
+        if (boosterConsentButton != null) {
+            boosterConsentButton.setText(Booster.consent(this)
+                    ? "✅ 고급 부스터 허용 켜짐 (누르면 끄기)"
+                    : "⬜ 고급 부스터 허용 꺼짐 (누르면 켜기)");
+        }
+        try {
+            org.json.JSONObject st = Booster.status(this);
+            org.json.JSONObject ts = st.optJSONObject("tailscale");
+            boosterStatus.setText(
+                    (st.optBoolean("developer_options") ? "✅" : "⬜") + " 개발자 옵션\n"
+                    + (st.optBoolean("wireless_debugging_on") ? "✅" : "⬜") + " 무선 디버깅 켜짐\n"
+                    + (st.optBoolean("adb_paired") ? "✅" : "⬜") + " 내장 ADB 페어링\n"
+                    + (st.optBoolean("adb_connected") ? "✅" : "⬜") + " 내장 ADB 접속 중\n"
+                    + (st.optBoolean("write_secure_settings_granted") ? "✅" : "⬜")
+                    + " 자기 권한 (재부팅 복구)\n"
+                    + (ts != null && ts.optBoolean("installed") ? "✅" : "⬜") + " Tailscale 설치"
+                    + (ts == null || !ts.has("version") ? "" : " " + ts.optString("version")) + "\n"
+                    + (ts != null && ts.optBoolean("vpn_active") ? "✅" : "⬜") + " VPN 활성"
+                    + (ts == null || ts.optJSONArray("tailnet_ips") == null
+                            || ts.optJSONArray("tailnet_ips").length() == 0
+                            ? "" : " · " + ts.optJSONArray("tailnet_ips").toString()));
+        } catch (Exception e) {
+            boosterStatus.setText("상태 확인 실패: " + e.getMessage());
+        }
+    }
+
     private void refresh() {
         refreshRoutines();
+        refreshBooster();
         boolean a11y = isAccessibilityEnabled();
         boolean battery = isBatteryExempt();
         boolean connected = RelayService.running;

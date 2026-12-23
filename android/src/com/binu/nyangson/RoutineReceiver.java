@@ -16,6 +16,10 @@ public class RoutineReceiver extends BroadcastReceiver {
                 || Intent.ACTION_TIMEZONE_CHANGED.equals(action)
                 || Intent.ACTION_TIME_CHANGED.equals(action)) {
             RoutineScheduler.scheduleAll(app);
+            if (Intent.ACTION_BOOT_COMPLETED.equals(action)) {
+                // page2: 페어링해둔 폰은 무선디버깅을 스스로 다시 켜고 재접속한다.
+                BoosterReceiver.scheduleBootRecovery(app);
+            }
             return;
         }
         String id = intent.getStringExtra("routine_id");

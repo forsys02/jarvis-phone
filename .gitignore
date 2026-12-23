@@ -15,3 +15,6 @@ __pycache__/
 # 주의: android/nyangson.keystore 는 업데이트 서명 유지 위해 의도적으로 포함한다.
 # 기본 비밀번호는 비밀이 아니다 (README "소스 빌드법" 참고).
 # dist/nyangson-0.2.0.apk 와 docs/nyangson-0.2.0.apk 도 배포용으로 포함한다.
+
+# page2 의존성 다운로드 캐시 (해시 고정, 저장소 미포함)
+android/deps/

@@ -72,12 +72,12 @@ class RelayTest(unittest.TestCase):
         status, body = call(self.base, "GET", "/health")
         self.assertEqual(status, 200)
         self.assertTrue(body["ok"])
-        self.assertEqual(body["version"], "0.9.3")
-        self.assertEqual(body["blueprint_version"], "0.9.3")
-        self.assertEqual(body["space_prompt_version"], "0.9.3")
+        self.assertEqual(body["version"], "0.10.0")
+        self.assertEqual(body["blueprint_version"], "0.10.0")
+        self.assertEqual(body["space_prompt_version"], "0.10.0")
         self.assertTrue(body["update_manifest_url"].endswith("/MANIFEST.json"))
         cap = body["capabilities"]
-        self.assertEqual(cap["catalog_version"], "0.9.3")
+        self.assertEqual(cap["catalog_version"], "0.10.0")
         for group in ("screen", "system", "routines"):
             self.assertIn(group, cap)
         self.assertIn("search", cap["screen"])
@@ -85,7 +85,7 @@ class RelayTest(unittest.TestCase):
         self.assertIn("youtube_play", cap["system"])
         self.assertIn("routine_create", cap["routines"])
         self.assertTrue(cap["speed_rules_for_muse"])
-        self.assertIn("셸/임의 명령", cap["not_supported"])
+        self.assertIn("임의 셸 명령(화이트리스트 외)", cap["not_supported"])
 
     def test_pair_task_result_round_trip(self):
         created, claimed = self.pair()
@@ -412,6 +412,48 @@ class RelayTest(unittest.TestCase):
         t2.join(timeout=5)
         self.assertLess(time.time() - started, 3)
         self.assertEqual(result2["r"][1]["status"], "done")
+
+    def test_page2_booster_actions_and_guards(self):
+        created, claimed = self.pair()
+        muse = created["muse_token"]
+        # 상태/화면/페어링/접속/Tailscale 액션은 큐에 들어간다.
+        for action, payload in [
+                ("booster_status", {}),
+                ("booster_open", {"screen": "developer"}),
+                ("adb_pair", {"code": "123456"}),
+                ("adb_connect", {}),
+                ("adb_grant_self", {}),
+                ("wireless_debug_on", {}),
+                ("tailscale_on", {}),
+                ("adb_shell", {"command": "input tap 100 200"})]:
+            status, task = call(self.base, "POST", "/tasks",
+                                {"action": action, "payload": payload}, token=muse)
+            self.assertEqual(status, 201, (action, task))
+        # 화이트리스트 밖 셸/메타문자/잘못된 코드/화면은 거부된다.
+        for action, payload in [
+                ("adb_shell", {"command": "cat /etc/passwd"}),
+                ("adb_shell", {"command": "id; rm -rf /"}),
+                ("adb_shell", {"command": "input text hello"}),
+                ("adb_pair", {"code": "12345"}),
+                ("booster_open", {"screen": "evil"})]:
+            status, body = call(self.base, "POST", "/tasks",
+                                {"action": action, "payload": payload}, token=muse)
+            self.assertIn(status, (400, 403), (action, payload, body))
+        # 루틴에는 페어링/셸을 예약할 수 없다.
+        status, body = call(self.base, "POST", "/tasks", {
+            "action": "routine_create",
+            "payload": {"routine": {
+                "id": "bad", "name": "bad",
+                "trigger": {"type": "time", "time": "08:00"},
+                "steps": [{"action": "adb_shell",
+                           "payload": {"command": "id"}}]}}}, token=muse)
+        self.assertIn(status, (400, 403), body)
+        # 카탈로그에 page2가 있고 내부 ADB가 미지원에서 빠졌다.
+        status, health = call(self.base, "GET", "/health")
+        cap = health["capabilities"]
+        self.assertIn("page2_booster", cap)
+        self.assertNotIn("내부 ADB", cap["not_supported"])
+        self.assertTrue(health["safeguards"]["page2_booster"])
 
 
 if __name__ == "__main__":
