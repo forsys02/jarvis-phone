@@ -245,5 +245,28 @@ Muse가 재생 여부를 판단하는 체크포인트 포함). 구매·결제·�
   });
 })();
 </script>
+
+<section class="card" id="creator-invite" style="max-width:684px;width:calc(100% - 36px);margin:14px auto 64px">
+  <h2>🎁 제작자 초대코드</h2>
+  <p>잘 쓰고 계신가요? 제작자 초대코드를 등록해 주시면 제작에 큰 힘이 돼요 💕<br>
+  초대코드 등록하면 <b>10억 토큰</b>을 받을 수 있어요.</p>
+  <p><code id="inviteCode">TGT4YH</code></p>
+  <button class="copy-btn" id="inviteCopyBtn" type="button">초대코드 TGT4YH 복사하기</button>
+</section>
+<script>
+  document.getElementById('inviteCopyBtn').addEventListener('click', function () {
+    var btn = this;
+    function done(){ btn.textContent = '초대코드가 복사됐어요 ✓'; }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText('TGT4YH').then(done).catch(function(){ fallback(); });
+    } else fallback();
+    function fallback(){
+      var ta = document.createElement('textarea');
+      ta.value = 'TGT4YH'; document.body.appendChild(ta); ta.select();
+      try { document.execCommand('copy'); done(); } catch(e) {}
+      ta.remove();
+    }
+  });
+</script>
 </body>
 </html>
