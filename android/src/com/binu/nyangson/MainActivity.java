@@ -20,6 +20,7 @@ import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Toast;
 
 /**
  * 설치 후 한 번만 보는 온보딩 화면. 체크리스트 3개 + 릴레이 연결 + 중지.
@@ -37,6 +38,7 @@ public class MainActivity extends Activity {
     private LinearLayout manualBox;
     private LinearLayout boosterBox;
     private TextView boosterStatus;
+    private TextView boosterMessage;
     private EditText pairCodeInput;
     private Button boosterConsentButton;
     private boolean pairingInProgress;
@@ -210,6 +212,14 @@ public class MainActivity extends Activity {
         boosterStatus.setPadding(0, dp(8), 0, 0);
         boosterBox.addView(boosterStatus);
 
+        // 부스터 실행 결과 전용 안내. 화면 맨 아래 status는 1초 새로고침이
+        // 덮어쓰고 스크롤 밖이라, A3 등을 눌러도 반응이 없어 보였다.
+        // 이 칸은 새로고침이 건드리지 않아 실행 중/완료/실패가 그대로 남는다.
+        boosterMessage = new TextView(this);
+        boosterMessage.setTextSize(15);
+        boosterMessage.setPadding(0, dp(8), 0, 0);
+        boosterBox.addView(boosterMessage);
+
         TextView boosterA = new TextView(this);
         boosterA.setText("A. 무선디버깅 + 내장 ADB");
         boosterA.setTextSize(16);
@@ -219,22 +229,34 @@ public class MainActivity extends Activity {
                 openBoosterScreen("developer")));
         boosterBox.addView(button("A2. 페어링 코드 입력 알림 띄우기", v -> {
             Booster.showPairNotification(this);
-            status.setText("상태: 알림을 띄웠어요. 설정에서 페어링 다이얼로그를 열고 알림에 코드를 답장하세요.");
+            showBoosterMessage("알림을 띄웠어요. 설정에서 페어링 다이얼로그를 열고 알림에 코드를 답장하세요.");
         }));
         pairCodeInput = new EditText(this);
         pairCodeInput.setHint("페어링 코드 6자리 (다이얼로그에 뜬 숫자)");
         pairCodeInput.setInputType(InputType.TYPE_CLASS_NUMBER);
         pairCodeInput.setSingleLine(true);
         boosterBox.addView(pairCodeInput);
-        boosterBox.addView(button("A3. 코드로 페어링 + 접속 + 권한 부여", v ->
-                runBooster(() -> AdbManager.get(this)
-                        .pairWithCode(pairCodeInput.getText().toString()))));
+        boosterBox.addView(button("A3. 코드로 페어링 + 접속 + 권한 부여", v -> {
+            String code = pairCodeInput.getText().toString().trim();
+            if (!code.matches("\\d{6}")) {
+                showBoosterMessage("A3: 위 칸에 페어링 코드 6자리를 먼저 넣어주세요. "
+                        + "코드는 설정 → 개발자 옵션 → 무선 디버깅 → "
+                        + "\"페어링 코드로 기기 페어링\" 다이얼로그에 떠요.");
+                pairCodeInput.requestFocus();
+                return;
+            }
+            runBooster("A3 페어링 (포트 찾는 중, 최대 15초)",
+                    () -> AdbManager.get(this).pairWithCode(code));
+        }));
         boosterBox.addView(button("A4. 내장 ADB 접속", v ->
-                runBooster(() -> AdbManager.get(this).connectInternal())));
+                runBooster("A4 내장 ADB 접속",
+                        () -> AdbManager.get(this).connectInternal())));
         boosterBox.addView(button("A5. 자기 권한 부여 (재부팅 복구용)", v ->
-                runBooster(() -> AdbManager.get(this).grantSelf())));
+                runBooster("A5 자기 권한 부여",
+                        () -> AdbManager.get(this).grantSelf())));
         boosterBox.addView(button("되돌리기: 무선 디버깅 끄기", v ->
-                runBooster(() -> Booster.wirelessDebug(this, false))));
+                runBooster("무선 디버깅 끄기",
+                        () -> Booster.wirelessDebug(this, false))));
 
         TextView boosterB = new TextView(this);
         boosterB.setText("B. Tailscale");
@@ -248,9 +270,11 @@ public class MainActivity extends Activity {
         boosterBox.addView(button("B3. VPN 설정 열기 (항상 켜기 지정)", v ->
                 openBoosterScreen("vpn")));
         boosterBox.addView(button("B4. Tailscale 연결", v ->
-                runBooster(() -> Booster.tailscale(this, true))));
+                runBooster("B4 Tailscale 연결",
+                        () -> Booster.tailscale(this, true))));
         boosterBox.addView(button("되돌리기: Tailscale 연결 해제", v ->
-                runBooster(() -> Booster.tailscale(this, false))));
+                runBooster("Tailscale 연결 해제",
+                        () -> Booster.tailscale(this, false))));
 
         TextView routineLabel = new TextView(this);
         routineLabel.setText("루틴 (똑똑한 Tasker)");
@@ -508,23 +532,32 @@ public class MainActivity extends Activity {
         try {
             Booster.openScreen(this, screen);
         } catch (Exception e) {
-            status.setText("상태: " + e.getMessage());
+            showBoosterMessage("화면 열기 실패: " + e.getMessage());
         }
         refresh();
     }
 
-    private void runBooster(BoosterCall call) {
-        status.setText("상태: 부스터 실행 중…");
+    /** 부스터 칸 안 전용 안내 + 토스트. 새로고침이 덮지 않는다. */
+    private void showBoosterMessage(String message) {
+        if (boosterMessage != null) boosterMessage.setText(message);
+        Toast.makeText(this, message, Toast.LENGTH_LONG).show();
+    }
+
+    private void runBooster(String label, BoosterCall call) {
+        // 누른 즉시 반응을 보여준다. 예전에는 맨 아래 status에 써서
+        // 1초 새로고침에 덮이고 스크롤 밖이라 무반응으로 보였다.
+        showBoosterMessage(label + " 실행 중…");
         new Thread(() -> {
             try {
                 org.json.JSONObject result = call.run();
                 runOnUiThread(() -> {
                     if (pairCodeInput != null) pairCodeInput.setText("");
-                    status.setText("상태: 부스터 완료 " + result.toString());
+                    showBoosterMessage(label + " 완료 " + result.toString());
                     refresh();
                 });
             } catch (Exception e) {
-                runOnUiThread(() -> status.setText("상태: 부스터 실패: " + e.getMessage()));
+                runOnUiThread(() -> showBoosterMessage(
+                        label + " 실패: " + e.getMessage()));
             }
         }, "nyangson-booster-ui").start();
     }
