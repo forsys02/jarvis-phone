@@ -181,7 +181,6 @@ E2E 한계도 처음에 말해줘: 현재 단계1은 E2E 암호화가 아니어�
       <li>안드로이드 전용입니다 (iOS는 접근성 서비스 상당물이 없어요).</li>
     </ul>
   </div>
-</main>
 <script>
   // MANIFEST.json의 apk_url을 설치 버튼에 반영 (실패하면 상대경로 기본값 유지)
   fetch('MANIFEST.json').then(r => r.json()).then(m => {
@@ -230,13 +229,14 @@ Muse가 재생 여부를 판단하는 체크포인트 포함). 구매·결제·�
 })();
 </script>
 
-<section class="card" id="creator-invite" style="max-width:684px;width:calc(100% - 36px);margin:14px auto 64px">
+<section class="card" id="creator-invite">
   <h2>🎁 제작자 초대코드</h2>
   <p>잘 쓰고 계신가요? 제작자 초대코드를 등록해 주시면 제작에 큰 힘이 돼요 💕<br>
   초대코드 등록하면 <b>10억 토큰</b>을 받을 수 있어요.</p>
   <p><code id="inviteCode">TGT4YH</code></p>
   <button class="copy-btn" id="inviteCopyBtn" type="button">초대코드 TGT4YH 복사하기</button>
 </section>
+</main>
 <script>
   document.getElementById('inviteCopyBtn').addEventListener('click', function () {
     var btn = this;
