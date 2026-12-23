@@ -10,6 +10,10 @@ Env:
   RELAY_DATA            JSON state file (default ./relay_data.json next to cwd)
   RELAY_PAIR_TTL        pairing code lifetime seconds (default 600)
   RELAY_TASK_TTL        default task lifetime seconds (default 600)
+  RELAY_ADMIN_TOKEN     if set, POST /pair/new requires this Bearer token;
+                        if unset, /pair/new is loopback-only (never public)
+  RELAY_RESULT_TTL      seconds a completed result is kept before purge
+                        (default 3600; also purged once Muse reads it)
 
 API (JSON, Authorization: Bearer <token>):
   GET  /health                     -> {ok, version, ...counts}
@@ -80,10 +84,24 @@ class Store:
 
 
 class Relay:
-    def __init__(self, data_path: str, pair_ttl: int = 600, task_ttl: int = 600):
+    def __init__(self, data_path: str, pair_ttl: int = 600, task_ttl: int = 600,
+                 admin_token: str = None, result_ttl: int = 3600,
+                 claim_max_failures: int = 10, claim_window: int = 600):
         self.store = Store(data_path)
         self.pair_ttl = pair_ttl
         self.task_ttl = task_ttl
+        self.admin_token = admin_token or None
+        self.result_ttl = result_ttl
+        self.claim_max_failures = claim_max_failures
+        self.claim_window = claim_window
+        self._claim_failures = {}  # client_ip -> [failure timestamps]
+
+    def admin_ok(self, token, client_ip):
+        """Pairing-code issuance is admin-only: Bearer RELAY_ADMIN_TOKEN if
+        configured, otherwise loopback callers only. Never public."""
+        if self.admin_token:
+            return bool(token) and hmac.compare_digest(token, self.admin_token)
+        return client_ip in ("127.0.0.1", "::1", "localhost")
 
     # ---- auth helpers -------------------------------------------------
     def _pair_by_token(self, token, field):
@@ -123,17 +141,31 @@ class Relay:
         return {"pair_id": pair_id, "code": code, "muse_token": muse_token,
                 "expires_at": expires_at}
 
-    def pair_claim(self, code, device):
+    def _claim_rate_limited(self, client_ip):
+        now = _now()
+        fails = [t for t in self._claim_failures.get(client_ip, [])
+                 if now - t < self.claim_window]
+        self._claim_failures[client_ip] = fails
+        return len(fails) >= self.claim_max_failures
+
+    def _claim_failed(self, client_ip):
+        self._claim_failures.setdefault(client_ip, []).append(_now())
+
+    def pair_claim(self, code, device, client_ip="unknown"):
         if not code or not device:
             return None, (400, "code_and_device_required")
+        if self._claim_rate_limited(client_ip):
+            return None, (429, "too_many_claim_attempts")
         digest = _hash(str(code))
         with self.store.lock:
             for pair in self.store.data["pairs"].values():
                 if not hmac.compare_digest(pair["code_hash"], digest):
                     continue
                 if pair["code_used"]:
+                    self._claim_failed(client_ip)
                     return None, (409, "code_already_used")
                 if _now() > pair["code_expires_at"]:
+                    self._claim_failed(client_ip)
                     return None, (410, "code_expired")
                 device_token = secrets.token_urlsafe(32)
                 pair["code_used"] = True
@@ -141,9 +173,11 @@ class Relay:
                 pair["device"] = str(device)[:128]
                 pair["claimed_at"] = _now()
                 self.store.save_locked()
+                self._claim_failures.pop(client_ip, None)
                 return {"pair_id": pair["pair_id"],
                         "device_token": device_token,
                         "device": pair["device"]}, None
+        self._claim_failed(client_ip)
         return None, (404, "code_not_found")
 
     # ---- tasks --------------------------------------------------------
@@ -309,28 +343,59 @@ class Relay:
             self.store.save_locked()
             return self._public(task), None
 
+    def _purge_result_locked(self, task):
+        """Screen content does not linger: drop result+payload, keep metadata."""
+        if task.get("result") is not None or task.get("payload"):
+            task["result"] = None
+            task["payload"] = {}
+            task["result_purged"] = True
+            return True
+        return False
+
+    def _purge_old_results_locked(self):
+        changed = False
+        for task in self.store.data["tasks"].values():
+            done_at = task.get("completed_at")
+            if (task["status"] in ("done", "failed") and done_at
+                    and _now() - done_at > self.result_ttl):
+                changed = self._purge_result_locked(task) or changed
+        return changed
+
     def task_get(self, pair, task_id):
         with self.store.lock:
             task = self.store.data["tasks"].get(task_id)
             if not task or task["pair_id"] != pair["pair_id"]:
                 return None, (404, "task_not_found")
-            if self._expire_locked(task):
-                self.store.save_locked()
-            return self._public(task), None
+            self._expire_locked(task)
+            public = self._public(task)
+            # Once Muse has read a completed result, purge the screen
+            # content from the relay; only status metadata remains.
+            if task["status"] in ("done", "failed"):
+                self._purge_result_locked(task)
+            self.store.save_locked()
+            return public, None
 
     @staticmethod
     def _public(task):
         return {k: task.get(k) for k in (
             "id", "action", "payload", "target_package", "allowed_actions",
-            "idempotency_key", "status", "result", "created_at",
+            "idempotency_key", "status", "result", "result_purged", "created_at",
             "expires_at", "delivered_at", "completed_at")}
 
     def health(self):
         with self.store.lock:
+            if self._purge_old_results_locked():
+                self.store.save_locked()
             tasks = self.store.data["tasks"].values()
             return {"ok": True, "version": VERSION,
                     "pairs": len(self.store.data["pairs"]),
-                    "queued": sum(1 for t in tasks if t["status"] == "queued")}
+                    "queued": sum(1 for t in tasks if t["status"] == "queued"),
+                    "safeguards": {
+                        "pair_new_admin_only": True,
+                        "claim_rate_limit": self.claim_max_failures,
+                        "result_purge_after_read": True,
+                        "result_ttl_seconds": self.result_ttl,
+                        "allowed_actions": sorted(ALLOWED_ACTIONS)}}
 
 
 def make_handler(relay: Relay):
@@ -395,9 +460,12 @@ def make_handler(relay: Relay):
             if body is None:
                 return self._send(400, {"error": "bad_json_or_too_large"})
             if path == "/pair/new":
+                if not relay.admin_ok(self._token(), self.client_address[0]):
+                    return self._send(403, {"error": "admin_only"})
                 return self._send(201, relay.pair_new())
             if path == "/pair/claim":
-                result, err = relay.pair_claim(body.get("code"), body.get("device"))
+                result, err = relay.pair_claim(body.get("code"), body.get("device"),
+                                               self.client_address[0])
                 return self._send(err[0], {"error": err[1]}) if err else self._send(200, result)
             if path == "/tasks":
                 pair = relay.pair_for_muse(self._token())
@@ -423,7 +491,9 @@ def main():
     data = os.environ.get("RELAY_DATA", "relay_data.json")
     relay = Relay(data,
                   pair_ttl=int(os.environ.get("RELAY_PAIR_TTL", "600")),
-                  task_ttl=int(os.environ.get("RELAY_TASK_TTL", "600")))
+                  task_ttl=int(os.environ.get("RELAY_TASK_TTL", "600")),
+                  admin_token=os.environ.get("RELAY_ADMIN_TOKEN"),
+                  result_ttl=int(os.environ.get("RELAY_RESULT_TTL", "3600")))
     server = ThreadingHTTPServer((host, port), make_handler(relay))
     print(f"jarvis relay {VERSION} listening on {host}:{port} data={data}", flush=True)
     server.serve_forever()

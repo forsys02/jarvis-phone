@@ -20,6 +20,8 @@ RELAY_PORT=8787 RELAY_DATA=./relay_data.json python3 relay.py
 | `RELAY_DATA` | `relay_data.json` | JSON 영속 파일 (토큰은 해시만 저장) |
 | `RELAY_PAIR_TTL` | `600` | 페어링 코드 유효 시간(초) |
 | `RELAY_TASK_TTL` | `600` | 작업 기본 만료(초) |
+| `RELAY_ADMIN_TOKEN` | (없음) | 설정 시 코드 발급에 이 Bearer 필요, 없으면 코드 발급은 루프백 전용 |
+| `RELAY_RESULT_TTL` | `3600` | 완료 결과 보관 상한(초). Muse가 읽으면 즉시 삭제 |
 
 ## API
 
@@ -28,12 +30,12 @@ RELAY_PORT=8787 RELAY_DATA=./relay_data.json python3 relay.py
 | 메서드/경로 | 주체 | 설명 |
 |---|---|---|
 | `GET /health` | - | `{ok, version, pairs, queued}` |
-| `POST /pair/new` | Muse/공간 | `{pair_id, code(6자리), muse_token, expires_at}` 발급 |
-| `POST /pair/claim` | 폰 | `{code, device}` → `{pair_id, device_token, device}`. 코드는 1회용·만료 |
+| `POST /pair/new` | Muse/공간 | `{pair_id, code(6자리), muse_token, expires_at}` 발급. 관리자 전용(루프백 또는 RELAY_ADMIN_TOKEN), 공개 금지 |
+| `POST /pair/claim` | 폰 | `{code, device}` → `{pair_id, device_token, device}`. 코드는 1회용·만료, 같은 IP 10분 10회 실패 시 429 |
 | `POST /tasks` | Muse | 작업 등록. `idempotency_key` 같으면 같은 작업 반환(중복 실행 방지) |
 | `GET /tasks/next?timeout=5` | 폰 | 다음 작업 롱폴링(최대 10초), 없으면 `204` |
 | `POST /tasks/{id}/result` | 폰 | `{ok, result}` 결과 보고. 재보고는 멱등 |
-| `GET /tasks/{id}` | Muse | 작업 상태/결과 조회 |
+| `GET /tasks/{id}` | Muse | 작업 상태/결과 조회. 완료 결과를 읽으면 릴레이에서 화면 내용 삭제 |
 
 작업 본문 예:
 

@@ -176,6 +176,44 @@ class RelayTest(unittest.TestCase):
             status, _ = call(self.base, "POST", "/tasks", body, token=muse)
             self.assertEqual(status, want, body)
 
+    def test_result_purged_after_muse_reads_it(self):
+        created, claimed = self.pair()
+        muse, device = created["muse_token"], claimed["device_token"]
+        _, task = call(self.base, "POST", "/tasks",
+                       {"action": "snapshot"}, token=muse)
+        call(self.base, "GET", "/tasks/next?timeout=2", token=device)
+        call(self.base, "POST", "/tasks/%s/result" % task["id"],
+             {"ok": True, "result": {"screen": "secret-ish"}}, token=device)
+        _, fetched = call(self.base, "GET", "/tasks/" + task["id"], token=muse)
+        self.assertEqual(fetched["result"], {"screen": "secret-ish"})
+        _, again = call(self.base, "GET", "/tasks/" + task["id"], token=muse)
+        self.assertIsNone(again["result"])
+        self.assertTrue(again["result_purged"])
+
+    def test_admin_token_and_claim_rate_limit(self):
+        tmp = tempfile.TemporaryDirectory()
+        relay = relay_mod.Relay(os.path.join(tmp.name, "d.json"),
+                                admin_token="adm", claim_max_failures=3)
+        server = ThreadingHTTPServer(("127.0.0.1", 0),
+                                     relay_mod.make_handler(relay))
+        base = "http://127.0.0.1:%d" % server.server_address[1]
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            status, _ = call(base, "POST", "/pair/new", {})
+            self.assertEqual(status, 403)
+            status, created = call(base, "POST", "/pair/new", {}, token="adm")
+            self.assertEqual(status, 201)
+            for _ in range(3):
+                status, _ = call(base, "POST", "/pair/claim",
+                                 {"code": "000000", "device": "x"})
+                self.assertIn(status, (404, 409, 410))
+            status, _ = call(base, "POST", "/pair/claim",
+                             {"code": created["code"], "device": "x"})
+            self.assertEqual(status, 429)
+        finally:
+            server.shutdown()
+            tmp.cleanup()
+
     def test_tokens_hashed_on_disk(self):
         created, claimed = self.pair()
         with open(self.data, encoding="utf-8") as f:

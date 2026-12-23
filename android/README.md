@@ -1,7 +1,7 @@
 # 냥손 (Nyangson) 0.2.0 — 자비스 폰 단계1
 
 설계: `~/workspace/proactivity/jarvis-phone-only-design-20261223.md` 단계1
-(페어링 + 읽기 전용 snapshot + 승인 후 탭). 외부 의존성 0, Java 단일 패키지
+(페어링 + snapshot + 승인된 탭/입력/스크롤/배치). 외부 의존성 0, Java 단일 패키지
 `com.binu.nyangson`, Gradle 없이 수동 빌드.
 
 ## 빌드
