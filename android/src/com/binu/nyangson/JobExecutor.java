@@ -1,6 +1,7 @@
 package com.binu.nyangson;
 
 import android.accessibilityservice.AccessibilityService;
+import android.content.Context;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -34,8 +35,12 @@ final class JobExecutor {
 
     /** 릴레이 task를 내부 job으로 변환해 실행한다. 변환 실패도 결과로 돌려준다. */
     static JSONObject executeRelayTask(JSONObject task, StopCheck stop) {
+        return executeRelayTask(null, task, stop);
+    }
+
+    static JSONObject executeRelayTask(Context ctx, JSONObject task, StopCheck stop) {
         try {
-            return execute(relayTaskToJob(task), stop);
+            return execute(ctx, relayTaskToJob(task), stop);
         } catch (Exception e) {
             JSONObject result = new JSONObject();
             try {
@@ -99,7 +104,7 @@ final class JobExecutor {
     }
 
     /** 릴레이 액션 1개를 내부 step으로 변환하며 위험 가드를 적용한다. */
-    private static JSONObject stepFor(String action, JSONObject payload) throws Exception {
+    static JSONObject stepFor(String action, JSONObject payload) throws Exception {
         JSONObject step = new JSONObject();
         switch (action) {
             case "snapshot":
@@ -195,6 +200,49 @@ final class JobExecutor {
                 step.put("uri", uri);
                 break;
             }
+            case "wifi_on": case "wifi_off": case "bluetooth_on": case "bluetooth_off":
+            case "dnd_on": case "dnd_off": case "flashlight_on": case "flashlight_off":
+                step.put("action", action);
+                break;
+            case "volume_set": case "brightness_set": {
+                int pct = payload.optInt("percent", -1);
+                if (pct < 0 || pct > 100) throw new IllegalArgumentException("bad_percent");
+                step.put("action", action);
+                step.put("percent", pct);
+                break;
+            }
+            case "youtube_play": {
+                String query = payload.optString("query", "").trim();
+                String url = payload.optString("url", "").trim();
+                String videoId = payload.optString("video_id", "").trim();
+                if (query.isEmpty() && url.isEmpty() && videoId.isEmpty()) {
+                    throw new IllegalArgumentException("youtube_needs_query_or_url");
+                }
+                step.put("action", action);
+                step.put("query", query);
+                step.put("url", url);
+                step.put("video_id", videoId);
+                break;
+            }
+            case "notify": {
+                String text = payload.optString("text", "").trim();
+                if (text.isEmpty()) throw new IllegalArgumentException("notify_needs_text");
+                step.put("action", action);
+                step.put("text", text);
+                break;
+            }
+            case "checkpoint": {
+                step.put("action", action);
+                step.put("question", payload.optString("question", ""));
+                step.put("timeout_seconds", Math.min(Math.max(
+                        payload.optLong("timeout_seconds", 120), 5), 600));
+                String onTimeout = payload.optString("on_timeout", "stop_and_report");
+                if (!onTimeout.equals("stop_and_report") && !onTimeout.equals("continue")) {
+                    throw new IllegalArgumentException("bad_on_timeout");
+                }
+                step.put("on_timeout", onTimeout);
+                break;
+            }
             default:
                 throw new SecurityException("action_not_allowed_stage1: " + action);
         }
@@ -217,6 +265,10 @@ final class JobExecutor {
     }
 
     static JSONObject execute(JSONObject job, StopCheck stop) {
+        return execute(null, job, stop);
+    }
+
+    static JSONObject execute(Context ctx, JSONObject job, StopCheck stop) {
         JSONObject result = new JSONObject();
         JSONArray stepResults = new JSONArray();
         try {
@@ -233,14 +285,24 @@ final class JobExecutor {
             String targetPkg = job.optString("target_pkg", "").trim();
 
             HandService hand = HandService.instance;
-            if (hand == null) throw new IllegalStateException("accessibility_off");
+            // 시스템 액션만인 고정 루틴은 접근성 없이도 돈다.
+            boolean needsHand = false;
+            for (int i = 0; i < steps.length(); i++) {
+                String a = steps.getJSONObject(i).optString("action", "");
+                if (!isSystemAction(a) && !"wait".equals(a) && !"checkpoint".equals(a)) {
+                    needsHand = true;
+                }
+            }
+            if (hand == null && needsHand) {
+                throw new IllegalStateException("accessibility_off");
+            }
 
             for (int i = 0; i < steps.length(); i++) {
                 if (stop.stopped()) throw new IllegalStateException("stopped_by_user");
                 JSONObject step = steps.getJSONObject(i);
                 String action = step.optString("action", "");
                 guard(hand, targetPkg, action, step);
-                JSONObject r = runStep(hand, action, step, stop);
+                JSONObject r = runStep(ctx, hand, action, step, stop, job.optString("routine_id", ""));
                 r.put("action", action);
                 stepResults.put(r);
                 if (!"wait".equals(action) && !"wait_text".equals(action)) {
@@ -262,8 +324,21 @@ final class JobExecutor {
         return result;
     }
 
+    static boolean isSystemAction(String action) {
+        switch (action) {
+            case "wifi_on": case "wifi_off": case "bluetooth_on": case "bluetooth_off":
+            case "dnd_on": case "dnd_off": case "volume_set": case "brightness_set":
+            case "flashlight_on": case "flashlight_off": case "youtube_play":
+            case "notify":
+                return true;
+            default:
+                return false;
+        }
+    }
+
     private static void guard(HandService hand, String targetPkg, String action, JSONObject step) {
-        if (targetPkg.isEmpty()) return;
+        if (targetPkg.isEmpty() || hand == null) return;
+        if (isSystemAction(action) || "checkpoint".equals(action)) return;
         if ("wait".equals(action)) return;
         if ("deep_link".equals(action)) return; // 링크가 여는 앱은 도착 후 단계에서 가드
         if ("open_app".equals(action)) {
@@ -279,8 +354,16 @@ final class JobExecutor {
         }
     }
 
-    private static JSONObject runStep(HandService hand, String action, JSONObject step, StopCheck stop)
+    private static JSONObject runStep(Context ctx, HandService hand, String action,
+                                      JSONObject step, StopCheck stop, String routineId)
             throws Exception {
+        if (isSystemAction(action)) {
+            if (ctx == null) throw new IllegalStateException("system_action_needs_context");
+            return SystemActions.run(ctx, action, step);
+        }
+        if ("checkpoint".equals(action)) {
+            return checkpoint(ctx, hand, step, stop, routineId);
+        }
         switch (action) {
             case "snapshot":
                 return hand.snapshot();
@@ -321,6 +404,68 @@ final class JobExecutor {
             default:
                 throw new IllegalArgumentException("unknown_action: " + action);
         }
+    }
+
+    /**
+     * 체크포인트: snapshot을 릴레이에 올리고 Muse 판단을 기다린다.
+     * continue=다음 단계, branch=대체 단계 실행, stop/ask_user=중단+보고.
+     * 응답 없으면 on_timeout 정책(기본 stop_and_report).
+     */
+    private static JSONObject checkpoint(Context ctx, HandService hand, JSONObject step,
+                                         StopCheck stop, String routineId) throws Exception {
+        String question = step.optString("question", "");
+        long timeoutSec = step.optLong("timeout_seconds", 120);
+        String onTimeout = step.optString("on_timeout", "stop_and_report");
+        JSONObject out = new JSONObject();
+        out.put("question", question);
+        if (ctx == null || !Config.configured(ctx)) {
+            out.put("decision", "no_relay_" + onTimeout);
+            if ("continue".equals(onTimeout)) return out.put("ok", true);
+            throw new IllegalStateException("checkpoint_no_relay_stop");
+        }
+        RelayClient client = new RelayClient(Config.relayUrl(ctx), Config.deviceToken(ctx));
+        JSONObject snapshot = hand == null ? null : hand.snapshot();
+        String cpId = client.postCheckpoint(routineId, question, snapshot);
+        out.put("checkpoint_id", cpId);
+        long deadline = System.currentTimeMillis() + timeoutSec * 1000L;
+        while (System.currentTimeMillis() < deadline) {
+            if (stop.stopped()) throw new IllegalStateException("stopped_by_user");
+            JSONObject got = client.pollCheckpoint(cpId);
+            if (got != null && "decided".equals(got.optString("status", ""))) {
+                String decision = got.optString("decision", "stop");
+                out.put("decision", decision);
+                if ("continue".equals(decision)) return out.put("ok", true);
+                if ("branch".equals(decision)) {
+                    JSONArray branch = got.optJSONArray("branch_steps");
+                    if (branch == null || branch.length() == 0) {
+                        throw new IllegalStateException("checkpoint_branch_empty");
+                    }
+                    JSONArray steps = new JSONArray();
+                    for (int i = 0; i < branch.length(); i++) {
+                        JSONObject st = branch.getJSONObject(i);
+                        JSONObject p = st.optJSONObject("payload");
+                        steps.put(stepFor(st.optString("action", ""),
+                                p == null ? new JSONObject() : p));
+                    }
+                    JSONObject job = new JSONObject();
+                    job.put("id", "checkpoint-branch:" + cpId);
+                    job.put("steps", steps);
+                    job.put("routine_id", routineId);
+                    JSONObject branchResult = execute(ctx, job, stop);
+                    out.put("branch_result", branchResult);
+                    if (!branchResult.optBoolean("ok", false)) {
+                        throw new IllegalStateException("checkpoint_branch_failed: "
+                                + branchResult.optString("error", ""));
+                    }
+                    return out.put("ok", true);
+                }
+                throw new IllegalStateException("checkpoint_" + decision);
+            }
+            Thread.sleep(3000);
+        }
+        out.put("decision", "timeout_" + onTimeout);
+        if ("continue".equals(onTimeout)) return out.put("ok", true);
+        throw new IllegalStateException("checkpoint_timeout_stop");
     }
 
     private static JSONObject ok(boolean v) throws Exception {

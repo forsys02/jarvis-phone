@@ -1,4 +1,4 @@
-# 냥손 (Nyangson) 0.2.0 — 자비스 폰 단계1
+# 냥손 (Nyangson) 0.3.0 — 자비스 폰 단계1
 
 설계: `~/workspace/proactivity/jarvis-phone-only-design-20261223.md` 단계1
 (페어링 + snapshot + 승인된 탭/입력/스크롤/배치). 외부 의존성 0, Java 단일 패키지
@@ -7,7 +7,7 @@
 ## 빌드
 
 ```sh
-./build.sh   # 출력: ../dist/nyangson-0.2.0.apk + ../docs/ 복사 + MANIFEST sha256 갱신
+./build.sh   # 출력: ../dist/nyangson-0.3.0.apk + ../docs/ 복사 + MANIFEST sha256 갱신
 ```
 
 - SDK `~/android-tools/sdk` (build-tools 36, platforms android-37.0), JDK `~/android-tools/jdk`
@@ -80,3 +80,6 @@ POST {relay}/tasks/{id}/result      Authorization: Bearer <device_token>
 3. 2번 버튼으로 배터리 최적화 예외
 4. 릴레이 URL + 공간에 뜬 페어링 코드 입력 → 연결 시작 (코드는 저장 안 함, 기기 토큰만 저장)
 5. 이후 안 쳐다봐도 됨. 중지는 앱 버튼 또는 상시 알림의 중지 버튼.
+| `RoutineStore`/`RoutineScheduler`/`RoutineReceiver` | 루틴 폰 저장, AlarmManager 예약(정확 알람 폴백 표시), 재부팅·시간대 복구, 감사 로그 |
+| `RoutineManager` | routine_create/list/delete/set_enabled/run 처리, 예시 루틴(08:00 와이파이 끄기, 09:00 오늘자 뉴스공장) |
+| `SystemActions` | wifi/bluetooth(패널+접근성 검증)/dnd/volume/brightness/flashlight/youtube_play/notify |

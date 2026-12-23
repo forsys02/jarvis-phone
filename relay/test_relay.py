@@ -222,6 +222,57 @@ class RelayTest(unittest.TestCase):
         self.assertNotIn(claimed["device_token"], raw)
         self.assertNotIn('"%s"' % created["code"], raw)
 
+    def test_routine_create_and_danger_step_blocked(self):
+        created, claimed = self.pair()
+        muse = created["muse_token"]
+        routine = {"id": "news-0900", "name": "아침 9시 뉴스공장", "enabled": True,
+                   "trigger": {"type": "time", "time": "09:00", "days": []},
+                   "missed_policy": "skip",
+                   "steps": [{"action": "volume_set", "payload": {"percent": 40}},
+                             {"action": "youtube_play", "payload": {"query": "오늘자 뉴스공장"}},
+                             {"action": "checkpoint", "payload": {
+                                 "question": "재생 시작됐는지 판단",
+                                 "timeout_seconds": 120,
+                                 "on_timeout": "stop_and_report"}}]}
+        status, _ = call(self.base, "POST", "/tasks",
+                         {"action": "routine_create", "payload": {"routine": routine}},
+                         token=muse)
+        self.assertEqual(status, 201)
+        bad = dict(routine, id="bad-1", steps=[
+            {"action": "tap", "payload": {"label": "구매하기"}}])
+        status, _ = call(self.base, "POST", "/tasks",
+                         {"action": "routine_create", "payload": {"routine": bad}},
+                         token=muse)
+        self.assertEqual(status, 403)
+        bad_time = dict(routine, id="bad-2",
+                        trigger={"type": "time", "time": "25:00", "days": []})
+        status, _ = call(self.base, "POST", "/tasks",
+                         {"action": "routine_create", "payload": {"routine": bad_time}},
+                         token=muse)
+        self.assertEqual(status, 400)
+
+    def test_checkpoint_round_trip(self):
+        created, claimed = self.pair()
+        muse, device = created["muse_token"], claimed["device_token"]
+        status, cp = call(self.base, "POST", "/checkpoints",
+                          {"routine_id": "news-0900", "question": "재생?",
+                           "snapshot": {"nodes": []}}, token=device)
+        self.assertEqual(status, 201)
+        _, listed = call(self.base, "GET", "/checkpoints", token=muse)
+        self.assertEqual(len(listed["checkpoints"]), 1)
+        status, _ = call(self.base, "POST",
+                         "/checkpoints/%s/decision" % cp["id"],
+                         {"decision": "branch", "branch_steps": [
+                             {"action": "tap", "payload": {"label": "구매하기"}}]},
+                         token=muse)
+        self.assertEqual(status, 403)
+        status, _ = call(self.base, "POST",
+                         "/checkpoints/%s/decision" % cp["id"],
+                         {"decision": "continue"}, token=muse)
+        self.assertEqual(status, 200)
+        _, got = call(self.base, "GET", "/checkpoints/" + cp["id"], token=device)
+        self.assertEqual(got["decision"], "continue")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -24,8 +24,11 @@ API (JSON, Authorization: Bearer <token>):
   POST /tasks/{id}/result (device) -> task
   GET  /tasks/{id}     (muse)      -> task
 
-Stage-1 guard: snapshot/tap/type/scroll/wait/wait_text/back/home/
-open_app/deep_link/batch actions; dangerous tap/type targets
+Stage-1+routine guard: snapshot/tap/type/scroll/wait/wait_text/back/home/
+open_app/deep_link/batch + system actions (wifi/bluetooth/dnd/volume/
+brightness/flashlight/youtube_play/notify) + routine_create/list/delete/
+set_enabled/run (Muse-authored time routines stored on phone, checkpoint
+steps pause for Muse decision via /checkpoints); dangerous tap/type targets
 (purchase/payment/delete/transfer/password, Korean equivalents) are
 rejected at enqueue time and cannot be unlocked by any flag.
 """
@@ -41,9 +44,16 @@ import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 ALLOWED_ACTIONS = {"snapshot", "tap", "type", "scroll", "wait",
-                   "wait_text", "back", "home", "open_app", "deep_link", "batch"}
+                   "wait_text", "back", "home", "open_app", "deep_link", "batch",
+                   "wifi_on", "wifi_off", "bluetooth_on", "bluetooth_off",
+                   "dnd_on", "dnd_off", "volume_set", "brightness_set",
+                   "flashlight_on", "flashlight_off", "youtube_play", "notify",
+                   "routine_create", "routine_list", "routine_delete",
+                   "routine_set_enabled", "routine_run"}
+ROUTINE_STEP_ACTIONS = (ALLOWED_ACTIONS - {"batch", "routine_create", "routine_list",
+                        "routine_delete", "routine_set_enabled", "routine_run"}) | {"checkpoint"}
 BLOCKED_SCHEMES = {"file", "content", "intent", "javascript", "data", "blob", "about"}
 DANGER_WORDS = (
     "구매", "결제", "삭제", "송금", "이체", "비밀번호", "인증번호",
@@ -65,7 +75,7 @@ class Store:
     def __init__(self, path: str):
         self.path = path
         self.lock = threading.Lock()
-        self.data = {"pairs": {}, "tasks": {}}
+        self.data = {"pairs": {}, "tasks": {}, "checkpoints": {}}
         if os.path.exists(path):
             try:
                 with open(path, "r", encoding="utf-8") as f:
@@ -73,6 +83,7 @@ class Store:
                 if isinstance(loaded, dict):
                     self.data["pairs"] = loaded.get("pairs", {})
                     self.data["tasks"] = loaded.get("tasks", {})
+                    self.data["checkpoints"] = loaded.get("checkpoints", {})
             except (OSError, ValueError):
                 pass  # corrupt state file: start empty rather than crash
 
@@ -183,7 +194,7 @@ class Relay:
     # ---- tasks --------------------------------------------------------
     @classmethod
     def _danger_check(cls, action, payload):
-        if action not in ALLOWED_ACTIONS:
+        if action not in ALLOWED_ACTIONS and action != "checkpoint":
             return "action_not_allowed_stage1"
         if action == "batch":
             steps = payload.get("steps")
@@ -250,6 +261,69 @@ class Relay:
                 return "bad_uri_scheme"
             if scheme in BLOCKED_SCHEMES:
                 return "danger_blocked_scheme"
+        elif action in ("volume_set", "brightness_set"):
+            try:
+                pct = int(payload.get("percent"))
+            except (TypeError, ValueError):
+                return "bad_percent"
+            if not 0 <= pct <= 100:
+                return "bad_percent"
+        elif action == "youtube_play":
+            if not any(str(payload.get(k, "")).strip() for k in ("query", "url", "video_id")):
+                return "youtube_needs_query_or_url"
+            if len(str(payload.get("query", ""))) > 200:
+                return "bad_query"
+        elif action == "notify":
+            if not str(payload.get("text", "")).strip():
+                return "notify_needs_text"
+        elif action == "checkpoint":
+            if str(payload.get("on_timeout", "stop_and_report")) not in (
+                    "stop_and_report", "continue"):
+                return "bad_on_timeout"
+        elif action.startswith("routine_"):
+            return cls._routine_check(action, payload)
+        return None
+
+    @classmethod
+    def _routine_check(cls, action, payload):
+        if action == "routine_list":
+            return None
+        if action in ("routine_delete", "routine_set_enabled", "routine_run"):
+            rid = str(payload.get("id", ""))
+            return None if re.fullmatch(r"[A-Za-z0-9_-]{1,64}", rid) else "bad_routine_id"
+        routine = payload.get("routine")
+        if not isinstance(routine, dict):
+            return "routine_required"
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", str(routine.get("id", ""))):
+            return "bad_routine_id"
+        if not str(routine.get("name", "")).strip() or len(str(routine["name"])) > 100:
+            return "bad_routine_name"
+        trigger = routine.get("trigger") or {}
+        if trigger.get("type") != "time" or not re.fullmatch(
+                r"([01]\d|2[0-3]):[0-5]\d", str(trigger.get("time", ""))):
+            return "bad_trigger_time"
+        days = trigger.get("days") or []
+        if not isinstance(days, list) or any(
+                not isinstance(d, int) or d < 1 or d > 7 for d in days):
+            return "bad_trigger_days"
+        if routine.get("missed_policy", "skip") not in ("skip", "run_late"):
+            return "bad_missed_policy"
+        steps = routine.get("steps")
+        if not isinstance(steps, list) or not 1 <= len(steps) <= 20:
+            return "bad_routine_steps"
+        for st in steps:
+            if not isinstance(st, dict):
+                return "routine_step_must_be_object"
+            step_action = str(st.get("action", ""))
+            if step_action not in ROUTINE_STEP_ACTIONS:
+                return "routine_action_not_allowed: " + step_action
+            step_payload = st.get("payload") or {}
+            if not isinstance(step_payload, dict):
+                return "payload_must_be_object"
+            err = cls._danger_check(step_action, step_payload) \
+                if step_action != "checkpoint" else cls._danger_check("checkpoint", step_payload)
+            if err:
+                return err
         return None
 
     def task_create(self, pair, body):
@@ -382,6 +456,62 @@ class Relay:
             "idempotency_key", "status", "result", "result_purged", "created_at",
             "expires_at", "delivered_at", "completed_at")}
 
+    # ---- checkpoints (routine brain intervention) ----------------------
+    def checkpoint_create(self, pair, body):
+        question = str(body.get("question", ""))[:500]
+        cp = {"id": uuid.uuid4().hex, "pair_id": pair["pair_id"],
+              "routine_id": str(body.get("routine_id", ""))[:64],
+              "question": question, "snapshot": body.get("snapshot"),
+              "status": "pending", "decision": None, "branch_steps": None,
+              "created_at": _now()}
+        with self.store.lock:
+            self.store.data.setdefault("checkpoints", {})[cp["id"]] = cp
+            self.store.save_locked()
+        return {k: cp[k] for k in ("id", "routine_id", "question", "status", "created_at")}
+
+    def checkpoint_list(self, pair):
+        with self.store.lock:
+            return [{k: cp.get(k) for k in ("id", "routine_id", "question", "snapshot",
+                                             "status", "created_at")}
+                    for cp in self.store.data.get("checkpoints", {}).values()
+                    if cp["pair_id"] == pair["pair_id"] and cp["status"] == "pending"]
+
+    def checkpoint_decide(self, pair, cp_id, body):
+        decision = str(body.get("decision", ""))
+        if decision not in ("continue", "branch", "stop", "ask_user"):
+            return None, (400, "bad_decision")
+        branch = body.get("branch_steps") or []
+        if decision == "branch":
+            if not isinstance(branch, list) or not 1 <= len(branch) <= 10:
+                return None, (400, "bad_branch_steps")
+            for st in branch:
+                if not isinstance(st, dict) or str(st.get("action", "")) not in ROUTINE_STEP_ACTIONS - {"checkpoint"}:
+                    return None, (403, "branch_action_not_allowed")
+                err = self._danger_check(str(st["action"]), st.get("payload") or {})
+                if err:
+                    return None, (403, err)
+        with self.store.lock:
+            cp = self.store.data.get("checkpoints", {}).get(cp_id)
+            if not cp or cp["pair_id"] != pair["pair_id"]:
+                return None, (404, "checkpoint_not_found")
+            cp["status"] = "decided"; cp["decision"] = decision
+            cp["branch_steps"] = branch if decision == "branch" else None
+            cp["snapshot"] = None  # screen content does not linger
+            self.store.save_locked()
+            return {"id": cp_id, "status": "decided", "decision": decision}, None
+
+    def checkpoint_get_device(self, pair, cp_id):
+        with self.store.lock:
+            cp = self.store.data.get("checkpoints", {}).get(cp_id)
+            if not cp or cp["pair_id"] != pair["pair_id"]:
+                return None, (404, "checkpoint_not_found")
+            out = {"id": cp_id, "status": cp["status"], "decision": cp["decision"],
+                   "branch_steps": cp["branch_steps"]}
+            if cp["status"] == "decided":
+                del self.store.data["checkpoints"][cp_id]
+                self.store.save_locked()
+            return out, None
+
     def health(self):
         with self.store.lock:
             if self._purge_old_results_locked():
@@ -395,7 +525,8 @@ class Relay:
                         "claim_rate_limit": self.claim_max_failures,
                         "result_purge_after_read": True,
                         "result_ttl_seconds": self.result_ttl,
-                        "allowed_actions": sorted(ALLOWED_ACTIONS)}}
+                        "allowed_actions": sorted(ALLOWED_ACTIONS),
+                        "routines": True, "checkpoints": True}}
 
 
 def make_handler(relay: Relay):
@@ -446,6 +577,17 @@ def make_handler(relay: Relay):
                     timeout = 5.0
                 task = relay.task_next(pair, max(0.0, min(timeout, 10.0)))
                 return self._send(204) if task is None else self._send(200, task)
+            if path == "/checkpoints":
+                pair = relay.pair_for_muse(self._token())
+                if not pair:
+                    return self._send(401, {"error": "bad_muse_token"})
+                return self._send(200, {"checkpoints": relay.checkpoint_list(pair)})
+            if path.startswith("/checkpoints/"):
+                pair = relay.pair_for_device(self._token())
+                if not pair:
+                    return self._send(401, {"error": "bad_device_token"})
+                cp, err = relay.checkpoint_get_device(pair, path[len("/checkpoints/"):])
+                return self._send(err[0], {"error": err[1]}) if err else self._send(200, cp)
             if path.startswith("/tasks/"):
                 pair = relay.pair_for_muse(self._token())
                 if not pair:
@@ -467,6 +609,18 @@ def make_handler(relay: Relay):
                 result, err = relay.pair_claim(body.get("code"), body.get("device"),
                                                self.client_address[0])
                 return self._send(err[0], {"error": err[1]}) if err else self._send(200, result)
+            if path == "/checkpoints":
+                pair = relay.pair_for_device(self._token())
+                if not pair:
+                    return self._send(401, {"error": "bad_device_token"})
+                return self._send(201, relay.checkpoint_create(pair, body))
+            if path.startswith("/checkpoints/") and path.endswith("/decision"):
+                pair = relay.pair_for_muse(self._token())
+                if not pair:
+                    return self._send(401, {"error": "bad_muse_token"})
+                cp_id = path[len("/checkpoints/"):-len("/decision")]
+                cp, err = relay.checkpoint_decide(pair, cp_id, body)
+                return self._send(err[0], {"error": err[1]}) if err else self._send(200, cp)
             if path == "/tasks":
                 pair = relay.pair_for_muse(self._token())
                 if not pair:

@@ -60,6 +60,7 @@ public class RelayService extends Service {
             return START_NOT_STICKY;
         }
         Config.setDesiredOn(this, true);
+        RoutineScheduler.scheduleAll(this);
         stopRequested = false;
         ensureChannel();
         startForegroundCompat(buildNotification("연결 중…"));
@@ -91,8 +92,9 @@ public class RelayService extends Service {
                     String taskId = task.optString("id", "");
                     setStatus("작업 중: " + taskId);
                     updateNotification("작업 중…");
-                    JSONObject result = JobExecutor.executeRelayTask(
-                            task, () -> stopRequested);
+                    JSONObject result = task.optString("action", "").startsWith("routine_")
+                            ? RoutineManager.handleTask(this, task)
+                            : JobExecutor.executeRelayTask(this, task, () -> stopRequested);
                     client.postResult(taskId, result);
                     setStatus(result.optBoolean("ok", false)
                             ? "작업 완료: " + taskId

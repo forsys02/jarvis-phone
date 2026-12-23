@@ -81,3 +81,10 @@ python3 -m unittest test_relay -v
 
 실제 HTTP 서버를 띄워 페어링→작업→결과 왕복, 멱등키, 코드 1회용,
 위험 가드, 토큰 해시 저장을 검증한다.
+- 루틴(0.3.0): `routine_create/list/delete/set_enabled/run` 작업과 시스템 액션
+  (`wifi_on/off` 등, `youtube_play`, `notify`)을 허용한다. 루틴 단계는
+  작성 시 검증(시각/요일/액션 허용목록/위험 단계 거부)한다.
+- 체크포인트: 폰이 `POST /checkpoints`(device)로 snapshot+질문을 올리고,
+  Muse가 `GET /checkpoints`로 보고 `POST /checkpoints/{id}/decision`
+  (continue/branch/stop/ask_user)으로 답한다. 폰은 `GET /checkpoints/{id}`로
+  판단을 받아 이어 실행한다. snapshot은 판단 후 릴레이에서 지운다.

@@ -26,7 +26,7 @@ PC 없이 내 Muse와 안드로이드 핸드폰만으로, 화면 읽기·승인 
 
 - 저장소: https://github.com/forsys02/jarvis-phone
 - 앱 소스: `android/` · 릴레이 소스: `relay/relay.py`
-- APK 파일: `docs/nyangson-0.2.0.apk` · 버전·SHA-256 해시: `docs/MANIFEST.json`
+- APK 파일: `docs/nyangson-0.3.0.apk` · 버전·SHA-256 해시: `docs/MANIFEST.json`
 - 설치 페이지 소스: `docs/index.html`, `docs/install.html`
 
 APK 안전검사는 설치 전 처음 1회 합니다. Muse가 위 소스 위치의 앱·릴레이 코드, APK 권한, `MANIFEST.json`의 버전·해시가 설명과 맞는지 확인해 사용자에게 설명하고, 통과 후 사용자 승인을 받아 설치 안내로 넘어갑니다. 같은 버전·같은 해시인 동안에는 단계마다 검사를 처음부터 다시 하며 멈추지 않고, 버전이나 해시가 바뀌면 그때 다시 1회 검사합니다. 설명과 다르거나 확인할 수 없으면 설치하지 않고 멈춥니다.
@@ -59,7 +59,7 @@ E2E 한계도 처음에 말해줘: 현재 단계1은 E2E 암호화가 아니어�
 
 연결 후 첫 명령 예시는 Muse에게 “메모장 열어서 안녕 써줘”라고 말해보는 것입니다. 메모장을 여는 승인 탭과 화면 읽기로 연결을 확인한 뒤, 텍스트 입력 액션(`type`)으로 “안녕”까지 실제로 써집니다. 비밀번호 칸에는 입력하지 않습니다.
 
-직접 설치하려면 [`docs/install.html`](docs/install.html) 안내를 따라 APK([`docs/nyangson-0.2.0.apk`](docs/nyangson-0.2.0.apk), 버전·SHA-256은 [`docs/MANIFEST.json`](docs/MANIFEST.json))를 받으면 됩니다. 안드로이드 8 이상(minSdk 26) 전용입니다.
+직접 설치하려면 [`docs/install.html`](docs/install.html) 안내를 따라 APK([`docs/nyangson-0.3.0.apk`](docs/nyangson-0.3.0.apk), 버전·SHA-256은 [`docs/MANIFEST.json`](docs/MANIFEST.json))를 받으면 됩니다. 안드로이드 8 이상(minSdk 26) 전용입니다.
 
 ## 구조 — 뇌 / 관제판 / 손 / 신경
 
@@ -147,8 +147,8 @@ Gradle 없이 수동 빌드합니다. JDK와 Android SDK(build-tools, platforms)
 ```bash
 cd android
 ./build.sh
-# 출력: ../dist/nyangson-0.2.0.apk
-#       ../docs/nyangson-0.2.0.apk 복사 (GitHub Pages에서 바로 받게)
+# 출력: ../dist/nyangson-0.3.0.apk
+#       ../docs/nyangson-0.3.0.apk 복사 (GitHub Pages에서 바로 받게)
 #       ../docs/MANIFEST.json sha256 갱신
 ```
 
@@ -161,12 +161,12 @@ cd android
 배포본을 설치하기 전에 최소한 아래를 대조합니다.
 
 ```bash
-python3 tools/verify_apk.py docs/nyangson-0.2.0.apk --manifest docs/MANIFEST.json
+python3 tools/verify_apk.py docs/nyangson-0.3.0.apk --manifest docs/MANIFEST.json
 # 소스를 다시 빌드했다면 배포본과 내용 해시 비교(서명 파일·zip 타임스탬프 제외)
-python3 tools/verify_apk.py docs/nyangson-0.2.0.apk --manifest docs/MANIFEST.json --compare dist/nyangson-0.2.0.apk
-apksigner verify --print-certs docs/nyangson-0.2.0.apk
-aapt2 dump badging docs/nyangson-0.2.0.apk
-aapt2 dump permissions docs/nyangson-0.2.0.apk
+python3 tools/verify_apk.py docs/nyangson-0.3.0.apk --manifest docs/MANIFEST.json --compare dist/nyangson-0.3.0.apk
+apksigner verify --print-certs docs/nyangson-0.3.0.apk
+aapt2 dump badging docs/nyangson-0.3.0.apk
+aapt2 dump permissions docs/nyangson-0.3.0.apk
 ```
 
 `tools/verify_apk.py`는 MANIFEST SHA-256 일치와 APK 내부 항목(dex·리소스·AndroidManifest 등)의 내용 해시를 비교합니다. 서명 파일과 zip 타임스탬프 차이는 제외하므로, 전체 APK 바이트가 완전히 같은 재현 빌드까지 보장하지는 않습니다. 항목 해시가 다르면 어떤 항목이 다른지 출력하고 실패로 끝납니다.
@@ -176,3 +176,45 @@ aapt2 dump permissions docs/nyangson-0.2.0.apk
 - 안드로이드 전용입니다. iOS는 접근성 서비스 상당물이 없어 같은 방식이 안 됩니다.
 - 보안 키보드/생체인증/결제 비밀번호 화면은 읽지도 누르지도 않습니다.
 - 앱 UI가 바뀌면 플레이북 갱신이 필요합니다. 실패 지점에서 멈추고 묻는 구조를 유지합니다.
+
+## 루틴 — 똑똑한 Tasker (0.3.0)
+
+대화로 루틴을 만들면 Muse가 작성하고, 폰이 정해진 때에 스스로 실행하고,
+판단이 필요한 지점(체크포인트)에서는 Muse가 snapshot을 보고 개입합니다.
+
+- 등급: A 고정(폰 단독, 오프라인 OK — 아침 8시 와이파이 끄기, 볼륨, 방해금지) /
+  B 체크포인트(폰+중간 판단 — 아침 9시 오늘자 뉴스공장 틀기) /
+  C 감독(Muse 주도 — 쿠팡 담기 등).
+- 작성: Muse가 `routine_create` 작업으로 루틴 JSON(트리거 시각/요일, 단계,
+  체크포인트, 실패 정책)을 보내고, 승인 카드 1회로 승인받습니다. 승인된 루틴은
+  매번 다시 묻지 않지만 수정·새 액션·대상 앱 변경은 재승인입니다.
+- 실행: 루틴 원본은 폰에 저장되고 AlarmManager가 예약합니다(재부팅·시간대 변경 시
+  복구, 정확 알람 권한 없으면 부정확 폴백을 앱에 표시). `routine_list/delete/
+  set_enabled/run`으로 관리합니다.
+- 시스템 액션: `wifi_on/off`, `bluetooth_on/off`, `dnd_on/off`, `volume_set`,
+  `brightness_set`, `flashlight_on/off`, `youtube_play`(query/url/video_id),
+  `notify`. Android 10+는 와이파이/블루투스를 앱이 직접 못 꺼서 시스템 패널을
+  열고 접근성으로 스위치를 눌러 실제 상태를 검증합니다.
+- 체크포인트: 단계에서 멈춰 snapshot+질문을 릴레이 `/checkpoints`에 올리고
+  Muse 판단을 기다립니다(continue/branch/stop/ask_user). 응답이 없으면
+  `on_timeout` 정책(기본 stop_and_report)대로 멈춥니다. 판단이 필요한데 뇌가
+  없으면 멈추는 게 안전합니다.
+- 위험 가드는 루틴에서도 그대로입니다. 구매/결제/삭제/송금/비밀번호 단계는
+  작성 검증(릴레이)과 실행(APK) 양쪽에서 거부됩니다.
+- 예시: 앱 화면에 "아침 8시 와이파이 끄기", "아침 9시 오늘자 뉴스공장 틀기"
+  예시 루틴 버튼이 있습니다. 뉴스공장은 볼륨 40% → 유튜브에서 "오늘자 뉴스공장"
+  검색 첫 영상 탭 시도 → 체크포인트(재생/광고/로그인 판단) 순서입니다.
+  화면이 잠겨 있으면 앱 실행이 막힐 수 있어 잠금 해제는 사용자 몫입니다.
+
+### 검토: "아침 9시에 전화 걸어 녹음 그대로 틀어줘"
+
+- 전화 걸기는 상대에게 실제 발신되는 외부 행위라 루틴 자동 실행에서 제외합니다.
+  가능한 경계는 승인 카드+사용자 확인 후 다이얼 화면까지 여는 것(`tel:` 딥링크)이고,
+  발신 버튼은 사용자가 누릅니다. 새벽에 혼자 전화 거는 루틴은 만들지 않습니다.
+- 녹음 재생은 파일 위치(다운로드/녹음 앱)와 접근 권한이 필요해 현재 단계에는
+  없습니다. 다음 단계에 지정 파일만 재생하는 `media_play` 액션(삭제·편집 금지)으로
+  추가할 수 있습니다.
+- 통화 중에 녹음을 틀어 상대에게 들려주는 것은 기기·통신사 제약과 상대 동의
+  문제로 보장할 수 없습니다. 스피커로 틀어 마이크로줍는 우회는 품질·하울링
+  문제로 권장하지 않습니다.
+- 그래서 이 예시의 안전 경계는 "9시에 전화 걸 준비 화면+녹음 재생 대기 알림"까지입니다.

@@ -1,5 +1,6 @@
 package com.binu.nyangson;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.BufferedReader;
@@ -102,6 +103,40 @@ final class RelayClient {
         }
     }
 
+    /** 체크포인트 등록. 반환 checkpoint id. */
+    String postCheckpoint(String routineId, String question, JSONObject snapshot)
+            throws Exception {
+        JSONObject payload = new JSONObject();
+        payload.put("routine_id", routineId == null ? "" : routineId);
+        payload.put("question", question == null ? "" : question);
+        if (snapshot != null) payload.put("snapshot", snapshot);
+        HttpURLConnection conn = open(base + "/checkpoints", "POST");
+        writeJson(conn, payload);
+        int status = conn.getResponseCode();
+        String body = readBody(conn, status);
+        conn.disconnect();
+        if (status == 401) throw new UnauthorizedException("bad_device_token");
+        if (status < 200 || status >= 300) {
+            throw new IllegalStateException("checkpoint_http_" + status + errorSuffix(body));
+        }
+        return new JSONObject(body).optString("id", "");
+    }
+
+    /** 판단이 왔으면 {status:decided, decision, branch_steps}, 아직이면 pending. */
+    JSONObject pollCheckpoint(String cpId) throws Exception {
+        String path = "/checkpoints/" + URLEncoder.encode(cpId, "UTF-8");
+        HttpURLConnection conn = open(base + path, "GET");
+        int status = conn.getResponseCode();
+        String body = readBody(conn, status);
+        conn.disconnect();
+        if (status == 401) throw new UnauthorizedException("bad_device_token");
+        if (status != 200) {
+            throw new IllegalStateException("checkpoint_poll_http_" + status
+                    + errorSuffix(body));
+        }
+        return new JSONObject(body);
+    }
+
     private HttpURLConnection open(String url, String method) throws Exception {
         return openRaw(url, method, deviceToken);
     }
@@ -115,7 +150,7 @@ final class RelayClient {
         if (bearer != null && !bearer.isEmpty()) {
             conn.setRequestProperty("Authorization", "Bearer " + bearer);
         }
-        conn.setRequestProperty("X-Nyangson-Version", "0.2.0");
+        conn.setRequestProperty("X-Nyangson-Version", "0.3.0");
         return conn;
     }
 

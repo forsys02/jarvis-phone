@@ -25,6 +25,7 @@ import android.widget.TextView;
 public class MainActivity extends Activity {
 
     private TextView checklist;
+    private TextView routineList;
     private TextView status;
     private EditText urlInput;
     private EditText codeInput;
@@ -93,6 +94,24 @@ public class MainActivity extends Activity {
         root.addView(button("중지", v -> {
             RelayService.stop(this);
             refresh();
+        }));
+
+        TextView routineLabel = new TextView(this);
+        routineLabel.setText("루틴 (똑똑한 Tasker)");
+        routineLabel.setTextSize(16);
+        routineLabel.setPadding(0, dp(20), 0, dp(4));
+        root.addView(routineLabel);
+
+        routineList = new TextView(this);
+        root.addView(routineList);
+
+        root.addView(button("예시 루틴: 아침 8시 와이파이 끄기", v -> addExample(true)));
+        root.addView(button("예시 루틴: 아침 9시 오늘자 뉴스공장 틀기", v -> addExample(false)));
+        root.addView(button("정확 알람 권한 설정 열기", v -> {
+            if (Build.VERSION.SDK_INT >= 31) {
+                startActivity(new Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+                        Uri.parse("package:" + getPackageName())));
+            }
         }));
 
         status = new TextView(this);
@@ -170,7 +189,52 @@ public class MainActivity extends Activity {
         return name.isEmpty() ? "android" : name;
     }
 
+    private void addExample(boolean wifi) {
+        try {
+            org.json.JSONObject routine = wifi
+                    ? RoutineManager.exampleWifiOff()
+                    : RoutineManager.exampleNewsFactory();
+            RoutineManager.validate(routine);
+            RoutineStore.upsert(this, routine);
+            RoutineScheduler.schedule(this, routine);
+            refresh();
+        } catch (Exception e) {
+            status.setText("루틴 추가 실패: " + e.getMessage());
+        }
+    }
+
+    private void refreshRoutines() {
+        if (routineList == null) return;
+        org.json.JSONArray arr = RoutineStore.all(this);
+        if (arr.length() == 0) {
+            routineList.setText("아직 루틴 없음 — Muse에게 말로 만들거나 아래 예시를 눌러보세요.");
+            return;
+        }
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < arr.length(); i++) {
+            org.json.JSONObject r = arr.optJSONObject(i);
+            if (r == null) continue;
+            org.json.JSONObject trigger = r.optJSONObject("trigger");
+            sb.append(r.optBoolean("enabled", true) ? "✅ " : "⬜ ")
+                    .append(trigger == null ? "" : trigger.optString("time", ""))
+                    .append(" ").append(r.optString("name", r.optString("id", "")));
+            long next = r.optLong("next_run_at", 0);
+            if (next > 0) {
+                sb.append(" · 다음 ").append(new java.text.SimpleDateFormat(
+                        "MM/dd HH:mm", java.util.Locale.KOREA)
+                        .format(new java.util.Date(next * 1000L)));
+                if (!r.optBoolean("exact_alarm", true)) sb.append(" (정확 알람 권한 없음)");
+            }
+            if (r.has("last_ok")) {
+                sb.append(r.optBoolean("last_ok", false) ? " · 마지막 성공" : " · 마지막 실패");
+            }
+            sb.append("\n");
+        }
+        routineList.setText(sb.toString().trim());
+    }
+
     private void refresh() {
+        refreshRoutines();
         boolean a11y = isAccessibilityEnabled();
         boolean battery = isBatteryExempt();
         boolean connected = RelayService.running;
