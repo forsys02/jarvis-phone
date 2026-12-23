@@ -1,8 +1,8 @@
 {
-  "apk_url": "nyangson-0.9.2.apk",
+  "apk_url": "nyangson-0.9.3.apk",
   "min_android": "8",
   "name": "냥손 (자비스 폰)",
-  "notes": "공간 업데이트 버튼·프롬프트 동기화 0.9.2: 공간 생성 프롬프트에 search/tap_best/scroll_find_tap/wait_package·batch observe=diff+expect·결과 롱폴링·elapsed_ms 표시 반영, 상태 카드 [업데이트 확인] 버튼(MANIFEST·릴레이 health·앱 표시 버전 3자 대조), 릴레이 health blueprint_version/space_prompt_version/update_manifest_url, 기존 공간 갱신 절차 복사 문구. 속도 알고리즘·랑데부·설치모드·접근성 마법사·루틴 유지. 구매/결제/삭제/비밀번호/자동 전화는 자동 실행하지 않습니다.",
-  "sha256": "35ae280ea18e1c5c5aca35bc63db029ac4b10cc4bd98912e9ac30169cbb4b17b",
-  "version": "0.9.2"
+  "notes": "기능 카탈로그·속도 규칙 관제 동기화 0.9.3: 릴레이 GET /health capabilities에 화면/시스템/루틴 액션·payload·제한·속도 규칙·가드·미지원 전부 수록, 관제 Muse는 작업 전 카탈로그 확인, 공간 [기능 확인] 버튼. 속도 알고리즘·랑데부·설치모드·접근성 마법사·루틴 유지. 구매/결제/삭제/비밀번호/자동 전화는 자동 실행하지 않습니다.",
+  "sha256": "db1304d8e38e7197018e12373eb49460be1944f574a8e4b52d8560c606379b7e",
+  "version": "0.9.3"
 }

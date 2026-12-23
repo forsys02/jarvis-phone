@@ -72,10 +72,20 @@ class RelayTest(unittest.TestCase):
         status, body = call(self.base, "GET", "/health")
         self.assertEqual(status, 200)
         self.assertTrue(body["ok"])
-        self.assertEqual(body["version"], "0.9.2")
-        self.assertEqual(body["blueprint_version"], "0.9.2")
-        self.assertEqual(body["space_prompt_version"], "0.9.2")
+        self.assertEqual(body["version"], "0.9.3")
+        self.assertEqual(body["blueprint_version"], "0.9.3")
+        self.assertEqual(body["space_prompt_version"], "0.9.3")
         self.assertTrue(body["update_manifest_url"].endswith("/MANIFEST.json"))
+        cap = body["capabilities"]
+        self.assertEqual(cap["catalog_version"], "0.9.3")
+        for group in ("screen", "system", "routines"):
+            self.assertIn(group, cap)
+        self.assertIn("search", cap["screen"])
+        self.assertIn("tap_best", cap["screen"])
+        self.assertIn("youtube_play", cap["system"])
+        self.assertIn("routine_create", cap["routines"])
+        self.assertTrue(cap["speed_rules_for_muse"])
+        self.assertIn("셸/임의 명령", cap["not_supported"])
 
     def test_pair_task_result_round_trip(self):
         created, claimed = self.pair()

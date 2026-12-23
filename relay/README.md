@@ -1,6 +1,8 @@
 # 자비스 폰 릴레이 (단계1)
 
-현재 버전 **0.9.2** (`relay.py`의 `VERSION`/`BLUEPRINT_VERSION`, health로 공간 업데이트 버튼에 제공)
+기능 카탈로그: `GET /health`의 `capabilities`에 화면/시스템/루틴 액션·payload·제한·속도 규칙·가드·미지원이 전부 들어 있다. 관제 Muse는 작업 전 이걸 읽는다.
+
+현재 버전 **0.9.3** (`relay.py`의 `VERSION`/`BLUEPRINT_VERSION`, health로 공간 업데이트 버튼에 제공)
 
 Muse ↔ 폰(APK) 사이 작업 큐. 폰이 밖으로 폴링하는 아웃바운드 방식이라
 폰에 인바운드 포트를 열지 않는다. Python 표준 라이브러리만 쓴다.
@@ -60,7 +62,7 @@ RELAY_PORT=8787 RELAY_DATA=./relay_data.json python3 relay.py
 
 ## 위험 가드 (단계1, 해제 불가)
 
-- 허용 액션은 `snapshot`/`tap`/`type`/`search`/`tap_best`/`scroll_find_tap`/`scroll`/`wait`/`wait_text`/`wait_package`/`back`/`home`/`open_app`/`deep_link`/`batch` 뿐이다. 셸 등 그 외 액션은 `403`. `type` payload는 `{"value":"안녕"}`(선택 `target`/`label`/`hint`, `clear`)이며 비밀번호 칸·위험 라벨 칸은 `403`, 값 누락/2000자 초과는 `400`. `batch` steps는 최대 50·중첩 금지·observe=diff 기본, 단계마다 같은 가드 적용.
+- 허용 액션 전체는 `GET /health` capabilities 카탈로그 기준(화면+시스템+루틴)이다. 셸 등 그 외 액션은 `403`. `type` payload는 `{"value":"안녕"}`(선택 `target`/`label`/`hint`, `clear`)이며 비밀번호 칸·위험 라벨 칸은 `403`, 값 누락/2000자 초과는 `400`. `batch` steps는 최대 50·중첩 금지·observe=diff 기본, 단계마다 같은 가드 적용.
 - `tap` 대상 라벨에 구매/결제/삭제/송금/이체/비밀번호/인증번호
   (영문 purchase/payment/delete/transfer/password 등 포함)가 있으면 `403`.
 - `payload.is_password=true` 인 탭은 `403`.

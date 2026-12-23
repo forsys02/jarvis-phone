@@ -1,6 +1,6 @@
-# 냥손 자비스 폰 — 설계도 (단계1, 0.9.2)
+# 냥손 자비스 폰 — 설계도 (단계1, 0.9.3)
 
-현재 버전 **0.9.2** — APK·릴레이·설계도·공간 프롬프트 숫자를 전부 같게 맞춘다.
+현재 버전 **0.9.3** — APK·릴레이·설계도·공간 프롬프트 숫자를 전부 같게 맞춘다.
 버전 기준은 `docs/MANIFEST.json`과 릴레이 `GET /health`의 `version`·
 `blueprint_version` 대조 결과다. 표시가 뒤처져 보여도 해시가 일치하면 그 버전으로
 진행하고, 멈추는 경우는 MANIFEST와 APK 해시가 서로 다를 때만이다.
@@ -30,7 +30,7 @@
 - snapshot: 현재 화면 구조(노드·라벨·클릭 가능 영역)를 읽어 Muse에 반환.
 - 승인 후 탭 1회: Muse가 계획 카드를 공간에 띄우고, 사용자가 승인한 뒤에만
   `tap` 작업을 릴레이에 넣는다.
-- 위험 가드(해제 불가): 허용 액션 `snapshot`/`tap`/`type`/`search`/`tap_best`/`scroll_find_tap`/`scroll`/`wait`/`wait_text`/`wait_package`/`back`/`home`/`open_app`/`deep_link`/`batch`뿐. `type`은 비밀번호 칸·위험 라벨 칸 차단, batch는 단계마다 검증. 구매/결제/삭제/송금/
+- 위험 가드(해제 불가): 허용 액션은 health capabilities 카탈로그의 화면+시스템+루틴 액션뿐. `type`은 비밀번호 칸·위험 라벨 칸 차단, batch는 단계마다 검증. 구매/결제/삭제/송금/
   비밀번호/인증번호 라벨 탭과 비밀번호 칸 탭은 릴레이가 `403`으로 거부한다.
 - 작업 허가증: 대상 앱 패키지, 허용 액션, 만료 시간(기본 10분), 멱등 키.
   만료된 작업은 실행하지 않고 보고한다(늦은 실행 방지).
@@ -66,7 +66,7 @@
    비밀번호/인증 화면은 캡쳐 금지.
 6. **설치 안내 링크**: 설치 페이지(`install.html`)로 가는 버튼 하나.
    알 수 없는 앱 허용 → 냥손 앱 마법사(1단계 접근성 켜보기 → 2단계 앱 정보 ⋮ 제한된 설정 허용 → 3단계 접근성 다시 열기) → 배터리 예외 → 페어링 순서 안내. 접근성 켜짐 확인 전에는 페어링 링크를 발급하지 않는다.
-7. **업데이트 버튼 (0.9.2)**: 상태 카드에 [업데이트 확인] 버튼을 둔다. 누르면
+7. **업데이트 버튼 (0.9.2 도입, 현재 0.9.3)**: 상태 카드에 [업데이트 확인] 버튼을 둔다. 누르면
    ① 설치 페이지 `MANIFEST.json`(최신 버전·apk_url·sha256) ② 릴레이 `GET /health`
    (`version`·`blueprint_version`/`space_prompt_version`·`update_manifest_url`)
    ③ 냥손 앱 화면에 표시된 실제 설치 버전(사용자가 읽어주거나 snapshot으로 확인)을
@@ -109,10 +109,11 @@
 5) 감사 로그 — 무엇을 눌렀는지 시간순으로 보여줘.
    비밀번호/인증 화면은 캡쳐하지 마.
 6) 설치 안내 링크 버튼 — 설치 페이지로 이동. 온보딩 순서는 접근성 켜기 → 배터리 예외 → 페어링이고, “제한된 설정”은 안드로이드 13+ 사이드로드 정상 절차라고 먼저 말해줘. 냥손 앱 마법사 1단계 접근성에서 켜보기 → 2단계 앱 정보 바로 열기 ⋮ 제한된 설정 허용 → 3단계 접근성 다시 열기 순서로 안내하고, ⋮가 안 보이면 1단계 토글을 먼저 눌러보라고 해줘. 접근성 켜짐 확인 전에는 페어링 링크를 발급하지 마.
-7) 업데이트 버튼 — 상태 카드에 [업데이트 확인] 버튼을 둬. 누르면 설치 페이지 MANIFEST.json(최신 버전·apk_url·sha256), 릴레이 GET /health(version·blueprint_version·space_prompt_version·update_manifest_url), 냥손 앱 화면 표시 버전을 3자 대조해줘. 전부 같으면 "최신이에요" 한 줄만, 다르면 어긋난 항목만 펼쳐서 APK 옛것이면 설치 다운로드 버튼, 릴레이 옛것이면 "릴레이 업데이트해줘" 복사 문구, 공간 프롬프트 옛것이면 "설계도 다시 읽고 공간 갱신해줘" 복사 문구를 버튼과 짝으로 보여줘. 확인은 읽기 전용이고 실제 설치 확인·접근성 재활성화는 내가 직접 눌러. 공간이 스스로 설치하거나 코드를 바꾸지는 마.
+7) 기능 확인 — 상태 카드에 [기능 확인]을 둬 GET /health capabilities를 읽어 화면/시스템/루틴 액션과 속도 규칙을 그룹별로 펼쳐 보여줘. 평소엔 한 줄만 차지해.
+8) 업데이트 버튼 — 상태 카드에 [업데이트 확인] 버튼을 둬. 누르면 설치 페이지 MANIFEST.json(최신 버전·apk_url·sha256), 릴레이 GET /health(version·blueprint_version·space_prompt_version·update_manifest_url), 냥손 앱 화면 표시 버전을 3자 대조해줘. 전부 같으면 "최신이에요" 한 줄만, 다르면 어긋난 항목만 펼쳐서 APK 옛것이면 설치 다운로드 버튼, 릴레이 옛것이면 "릴레이 업데이트해줘" 복사 문구, 공간 프롬프트 옛것이면 "설계도 다시 읽고 공간 갱신해줘" 복사 문구를 버튼과 짝으로 보여줘. 확인은 읽기 전용이고 실제 설치 확인·접근성 재활성화는 내가 직접 눌러. 공간이 스스로 설치하거나 코드를 바꾸지는 마.
 
 작업 규칙:
-- 허용 액션은 snapshot, tap, type, search, tap_best, scroll_find_tap, scroll, wait, wait_text, wait_package, back, home, open_app, deep_link, batch뿐이야. type은 payload.value를 입력칸에 써줘(비밀번호 칸 차단). batch로 앱열기→대기→입력→snapshot을 한큐로 묶어줘. 구매·결제·삭제·송금·비밀번호·인증번호 입력은
+- 작업 전 릴레이 GET /health의 capabilities 기능 카탈로그를 먼저 읽어 실제 제공 기능·payload·제한·속도 규칙을 확인해. 카탈로그에 없는 액션은 없다고 판단해. 허용 액션은 화면(snapshot/tap/type/search/tap_best/scroll_find_tap/scroll/wait/wait_text/wait_package/back/home/open_app/deep_link/batch), 시스템(wifi_on/off, bluetooth_on/off, dnd_on/off, volume_set, brightness_set, flashlight_on/off, youtube_play, notify), 루틴(routine_create/list/delete/set_enabled/run, 단계 안 checkpoint)이야. type은 payload.value를 입력칸에 써줘(비밀번호 칸 차단). batch로 앱열기→대기→입력→snapshot을 한큐로 묶어줘. 구매·결제·삭제·송금·비밀번호·인증번호 입력은
   절대 자동으로 하지 말고, 그런 요청은 승인 카드를 만들지 말고 직접 누르라고 안내해.
 - 속도 규칙(0.9.0+): 검색은 search 한큐(잔제 교체+IME 엔터, 재클릭 없음), 후보 선택은 tap_best/scroll_find_tap으로 폰 안에서 점수 매겨 바로 눌러줘. batch는 최대 50단계, observe=diff 기본(compact/touchable/full/summary/none 선택), 단계마다 expect_text/expect_absent_text/expect_package 신호를 이벤트로 기다리고 if_package로 창이 다르면 건너뛰어줘. snapshot은 full을 기본으로 쓰지 말고 diff/compact/touchable을 먼저 써줘.
 - 결과 대기는 짧게 폴링하지 말고 GET /tasks/{id}?timeout=10 롱폴링으로 기다려줘. 체크포인트도 GET /checkpoints?timeout=10, 판단 대기는 GET /checkpoints/{id}?timeout=5 롱폴링이야.
@@ -131,7 +132,7 @@
 사용자가 눈으로 보고 치게 하지 말고 복사 버튼/코드블록으로 제공한다.
 
 ```text
-냥손 설계도(https://github.com/forsys02/jarvis-phone 의 docs/blueprint.md)를 다시 읽고, 내 자비스 공간을 최신 설계도로 갱신해줘. 허용 액션에 search/tap_best/scroll_find_tap/wait_package를 넣고, batch는 observe=diff+expect 신호로 한 작업 완결, 결과 대기는 GET /tasks/{id}?timeout=10 롱폴링, 진행 카드에 단계별 elapsed_ms 표시, 상태 카드에 [업데이트 확인] 버튼(MANIFEST·릴레이 health·앱 표시 버전 3자 대조)을 넣어줘. 기존 페어링·릴레이 주소·랑데부는 그대로 유지하고, 갱신 뒤 공간 프롬프트 버전을 상태 카드에 표시해줘.
+냥손 설계도(https://github.com/forsys02/jarvis-phone 의 docs/blueprint.md)를 다시 읽고, 내 자비스 공간을 최신 설계도로 갱신해줘. 작업 전 GET /health capabilities 기능 카탈로그를 읽게 하고 허용 액션에 search/tap_best/scroll_find_tap/wait_package와 시스템·루틴 액션을 넣고, batch는 observe=diff+expect 신호로 한 작업 완결, 결과 대기는 GET /tasks/{id}?timeout=10 롱폴링, 진행 카드에 단계별 elapsed_ms 표시, 상태 카드에 [업데이트 확인] 버튼(MANIFEST·릴레이 health·앱 표시 버전 3자 대조)을 넣어줘. 기존 페어링·릴레이 주소·랑데부는 그대로 유지하고, 갱신 뒤 공간 프롬프트 버전을 상태 카드에 표시해줘.
 ```
 
 ## 승인·터널·주소 규칙
@@ -174,6 +175,25 @@
 - 앱 UI가 바뀌면 플레이북 갱신이 필요하다. 실패 지점에서 멈추고 묻는 구조를 유지한다.
 - 단계1 릴레이는 E2E 암호화 전 단계다. 민감 정보를 작업 payload에 넣지 않는다.
 
+
+## 기능 카탈로그 — 관제 Muse는 여기서 확인 (0.9.3)
+
+관제 공간/Muse는 기억이나 옛 프롬프트로 기능을 추측하지 않는다. 작업 전
+릴레이 `GET /health`를 읽으면 `capabilities`에 실제 제공 기능이 전부 들어 있다:
+화면 액션(snapshot 모드·tap·type 직접입력·search 한큐·tap_best/scroll_find_tap
+두 번째 큐·scroll·wait_text/wait_package 이벤트 대기·back/home·open_app·deep_link·
+batch 최대 50단계), 시스템 액션(wifi/bluetooth/dnd/volume/brightness/flashlight/
+youtube_play/notify), 루틴(routine_create/list/delete/set_enabled/run+checkpoint),
+각 payload·제한·속도 규칙·가드·미지원 목록까지다. 카탈로그에 없는 액션은 없는
+기능으로 판단한다(셸·스크린샷/이미지 분석·구매/결제/삭제/송금/비밀번호·자동 전화·
+음성·내부 ADB·iOS 미지원).
+
+속도 규칙도 카탈로그 `speed_rules_for_muse`에 있다: 단계마다 snapshot 왕복 금지,
+batch 한큐+observe=diff+expect 신호, 검색 search, 후보 tap_best/scroll_find_tap,
+고정 sleep 대신 이벤트 대기, 결과·체크포인트 롱폴링, 실패 지점부터 재개,
+elapsed_ms로 구간 확인. 공간 상태 카드에는 [기능 확인]으로 health capabilities를
+읽어 그룹별 액션 목록을 펼쳐 보여줄 수 있게 한다(평소엔 한 줄, 미사용 UI 무점유).
+
 ## 루틴 — 똑똑한 Tasker (0.3.0)
 
 대화로 루틴을 만들면 Muse가 작성하고, 폰이 정해진 때에 스스로 실행하고,
@@ -201,7 +221,7 @@
 - 예시: 앱 화면에 "아침 8시 와이파이 끄기", "아침 9시 오늘자 뉴스공장 틀기"
   예시 루틴 버튼이 있습니다. 뉴스공장은 볼륨 40% → 유튜브에서 "오늘자 뉴스공장"
   검색 첫 영상 탭 시도 → 체크포인트(재생/광고/로그인 판단) 순서입니다.
-- 앱 화면 버전 표시(0.9.1 도입, 현재 0.9.2) — 냥손 첫 화면 제목 아래에 실제 설치된 버전(versionName·versionCode)을 표시한다. 최신 여부는 이 숫자와 설치 페이지 MANIFEST 버전을 비교하면 된다.
+- 앱 화면 버전 표시(0.9.1 도입, 현재 0.9.3) — 냥손 첫 화면 제목 아래에 실제 설치된 버전(versionName·versionCode)을 표시한다. 최신 여부는 이 숫자와 설치 페이지 MANIFEST 버전을 비교하면 된다.
 - 속도(0.9.0) — 그동안의 속도 알고리즘 전부 반영:
   ① 이벤트 기반 대기: 접근성 이벤트 generation으로 화면이 바뀐 순간
   깨어난다. 고정 sleep/settle 대기는 없다(wait_text/wait_package/expect/

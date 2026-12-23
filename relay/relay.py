@@ -22,7 +22,7 @@ Env:
                         without re-pairing. See README "랑데부 포인터".
 
 API (JSON, Authorization: Bearer <token>):
-  GET  /health                     -> {ok, version, ...counts}
+  GET  /health                     -> {ok, version, capabilities, ...counts}
   POST /pair/new {relay_url?, rendezvous_url?}
                                    -> {pair_id, code, muse_token, expires_at,
                                        pairing_link, pairing_text}  (one-tap pairing)
@@ -37,8 +37,8 @@ API (JSON, Authorization: Bearer <token>):
   POST /tasks/{id}/result (device) -> task
   GET  /tasks/{id}     (muse)      -> task
 
-Stage-1+routine guard: snapshot/tap/type/scroll/wait/wait_text/back/home/
-open_app/deep_link/batch + system actions (wifi/bluetooth/dnd/volume/
+Stage-1+routine guard: snapshot/tap/type/search/tap_best/scroll_find_tap/
+scroll/wait/wait_text/wait_package/back/home/open_app/deep_link/batch + system actions (wifi/bluetooth/dnd/volume/
 brightness/flashlight/youtube_play/notify) + routine_create/list/delete/
 set_enabled/run (Muse-authored time routines stored on phone, checkpoint
 steps pause for Muse decision via /checkpoints); dangerous tap/type targets
@@ -57,8 +57,8 @@ import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs, quote
 
-VERSION = "0.9.2"
-BLUEPRINT_VERSION = "0.9.2"  # 공간 생성 프롬프트/설계도 버전 (공간 업데이트 버튼 대조용)
+VERSION = "0.9.3"
+BLUEPRINT_VERSION = "0.9.3"  # 공간 생성 프롬프트/설계도 버전 (공간 업데이트 버튼 대조용)
 UPDATE_MANIFEST_URL = os.environ.get(
     "RELAY_UPDATE_MANIFEST_URL",
     "https://forsys02.github.io/jarvis-phone/MANIFEST.json")
@@ -71,6 +71,80 @@ ALLOWED_ACTIONS = {"snapshot", "tap", "type", "search", "tap_best",
                    "flashlight_on", "flashlight_off", "youtube_play", "notify",
                    "routine_create", "routine_list", "routine_delete",
                    "routine_set_enabled", "routine_run"}
+# 관제 Muse가 GET /health 한 번으로 실제 제공 기능을 확인하는 카탈로그.
+# 설명은 구현과 같은 파일에 둬서 기능 추가 시 함께 갱신한다.
+CAPABILITIES = {
+    "catalog_version": VERSION,
+    "how_to_use": "작업 전 GET /health의 capabilities를 읽고, 여기 없는 액션은 없다고 판단한다. 한 작업은 batch 한큐로 완결하고 결과는 GET /tasks/{id}?timeout=10 롱폴링으로 받는다.",
+    "screen": {
+        "snapshot": {"payload": {"mode": "diff|compact|touchable|summary|full (기본 full, 관제 기본은 diff/compact)"},
+                     "returns": "화면 구조·라벨·클릭 영역·generation·screen_hash·captured_at, 비밀번호 마스킹, 최대 200노드 우선순위 절단",
+                     "note": "이미지 분석이 아니라 접근성 구조 분석. 스크린샷 없음"},
+        "tap": {"payload": {"label": "정확한 라벨 우선", "exact": True, "x/y": "좌표는 최후수단"}},
+        "type": {"payload": {"value": "최대 2000자", "target/label/hint": "입력칸 지정", "clear": "true면 교체"},
+                 "note": "키보드 앱과 무관하게 ACTION_SET_TEXT 직접 입력, 비밀번호/위험 라벨 칸 차단"},
+        "search": {"payload": {"value": "검색어", "target/label/hint": "검색칸 지정"},
+                   "speed": "잔제 교체 입력(재클릭 없음)+IME 엔터/검색 제출 한큐"},
+        "tap_best": {"payload": {"query": "후보 핵심어"},
+                     "speed": "폰 안에서 후보 점수(토큰·가격·평점·카드 면적, 편집칸/헤더/위험 제외) 매겨 바로 탭"},
+        "scroll_find_tap": {"payload": {"query": "후보 핵심어", "max_scrolls": "0~20, 기본 8", "direction": "down|up|left|right"},
+                            "speed": "스크롤 탐색+후보 선택+탭을 폰 안에서 완결"},
+        "scroll": {"payload": {"direction": "down|up|left|right"}},
+        "wait": {"payload": {"ms": "고정 대기, 가능하면 expect/wait_text로 대체"}},
+        "wait_text": {"payload": {"text": "기다릴 문구"}, "speed": "접근성 이벤트 generation으로 즉시 깨어남"},
+        "wait_package": {"payload": {"package": "기다릴 앱 패키지"}, "speed": "이벤트 기반"},
+        "back": {}, "home": {},
+        "open_app": {"payload": {"package": "앱 패키지명"}},
+        "deep_link": {"payload": {"uri": "URI, file/content/intent/javascript/data/blob/about 차단"}},
+        "batch": {"payload": {"steps": "최대 50단계, 중첩 금지, snapshot 최대 2", "observe": "diff 기본|compact|touchable|full|summary|none"},
+                  "speed": "act+observe 한큐, 단계마다 expect_text/expect_absent_text/expect_package 신호·if_package 창 조건, 실패 지점 관찰 동봉·전체 재실행 금지, 단계별 elapsed_ms"},
+    },
+    "system": {
+        "wifi_on/wifi_off": "패널+접근성 토글 후 실제 상태 검증",
+        "bluetooth_on/bluetooth_off": "패널+접근성 토글 후 실제 상태 검증",
+        "dnd_on/dnd_off": "방해금지", "volume_set": {"percent": "0~100"},
+        "brightness_set": {"percent": "0~100"},
+        "flashlight_on/flashlight_off": "손전등",
+        "youtube_play": {"payload": {"query": "검색어(최대 200자)|url|video_id"}, "note": "검색 결과 카드 뜨는 즉시 탭, 광고/로그인 판단은 checkpoint"},
+        "notify": {"payload": {"text": "알림 문구"}},
+    },
+    "routines": {
+        "routine_create": {"payload": {"routine": {"id": "영숫자_- 1~64", "name": "최대 100자",
+            "trigger": {"type": "time", "time": "HH:MM", "days": "1~7 배열(선택)"},
+            "missed_policy": "skip|run_late", "steps": "1~20단계, batch/routine_* 제외, checkpoint 허용"}}},
+        "routine_list": {}, "routine_delete": {"payload": {"id": "루틴 id"}},
+        "routine_set_enabled": {"payload": {"id": "루틴 id", "enabled": True}},
+        "routine_run": {"payload": {"id": "루틴 id"}},
+        "checkpoint": {"where": "루틴 단계 전용", "payload": {"question": "판단 질문", "on_timeout": "stop_and_report 기본|continue"},
+                       "flow": "폰이 snapshot+질문 업로드→Muse 롱폴링 판단(continue/branch/stop/ask_user)→재개, 판단 후 snapshot 삭제"},
+        "note": "폰 저장·AlarmManager·재부팅/시간대 복구·정확알람 없으면 부정확 폴백 표시·감사 로그. 수정/새 액션/대상 변경은 재승인",
+    },
+    "speed_rules_for_muse": [
+        "단계마다 snapshot 왕복 금지: batch 최대 50단계 한큐 + observe=diff + expect 신호로 완결",
+        "검색은 search, 후보 선택은 tap_best/scroll_find_tap으로 폰 안에서 끝내기",
+        "고정 sleep 대신 wait_text/wait_package/expect_* 이벤트 대기",
+        "snapshot은 diff/compact/touchable 먼저, full은 필요할 때만",
+        "결과·체크포인트는 ?timeout=10 롱폴링, 짧은 폴링 금지",
+        "실패하면 실패 지점 관찰로 그 단계부터 이어가기, 전체 재실행 금지",
+        "단계별 elapsed_ms로 느린 구간을 숫자로 확인",
+    ],
+    "guards": {
+        "danger_blocked": "구매·결제·삭제·송금·이체·비밀번호·인증번호 라벨 탭/입력은 릴레이+APK 양쪽 차단, 해제 스위치 없음",
+        "window_guard": "target_package 불일치 시 즉시 중단(if_package 단계는 건너뜀)",
+        "task_permit": "대상 앱·허용 액션·만료(기본 10분)·멱등 키, 만료 작업 실행 안 함",
+        "install_mode": "사용자가 앱에서 직접 켠 10분만 허용 패키지 전이 창가드 완화, 요약·마스킹 snapshot 최대 30회, 입력/좌표탭 금지, 위험가드 고정",
+        "keyword_limit": "아이콘/이미지 버튼·다른 표현은 키워드 가드가 놓칠 수 있음. 승인 카드에 대상 앱·라벨 표시",
+    },
+    "connection": {
+        "pairing": "pairing_link 한 번 탭/복사로 자동 연결, URL·코드 따로 입력 없음",
+        "rendezvous": "VM 리셋·터널 주소 변경 시 서명 포인터 검증 후 재페어링 없이 주소만 교체",
+        "update_check": "MANIFEST·health version/blueprint_version·앱 표시 버전 3자 대조",
+        "onboarding": "접근성 마법사(제한된 설정 허용)→배터리 예외→페어링, 앱 화면 실제 버전 표시",
+    },
+    "not_supported": ["셸/임의 명령", "스크린샷·이미지 분석", "구매·결제·삭제·송금·비밀번호/인증번호 자동 입력",
+                      "자동 전화 걸기·통화 중 음성 재생", "음성 인식/TTS(냥손 자체)", "내부 ADB", "iOS"],
+}
+
 ROUTINE_STEP_ACTIONS = (ALLOWED_ACTIONS - {"batch", "routine_create", "routine_list",
                         "routine_delete", "routine_set_enabled", "routine_run"}) | {"checkpoint"}
 BLOCKED_SCHEMES = {"file", "content", "intent", "javascript", "data", "blob", "about"}
@@ -681,6 +755,7 @@ class Relay:
                     "blueprint_version": BLUEPRINT_VERSION,
                     "space_prompt_version": BLUEPRINT_VERSION,
                     "update_manifest_url": UPDATE_MANIFEST_URL,
+                    "capabilities": CAPABILITIES,
                     "pairs": len(self.store.data["pairs"]),
                     "queued": sum(1 for t in tasks if t["status"] == "queued"),
                     "safeguards": {

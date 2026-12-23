@@ -1,6 +1,6 @@
 # 냥손 — 폰+Muse 자비스 (단계1)
 
-현재 버전 **0.9.2** · APK `docs/nyangson-0.9.2.apk` · 설계도/공간 프롬프트 0.9.2 · 릴레이 0.9.2 (숫자 전부 동일, 기준은 `docs/MANIFEST.json`)
+현재 버전 **0.9.3** · APK `docs/nyangson-0.9.3.apk` · 설계도/공간 프롬프트 0.9.3 · 릴레이 0.9.3 (숫자 전부 동일, 기준은 `docs/MANIFEST.json`)
 
 PC 없이 내 Muse와 안드로이드 핸드폰만으로, 화면 읽기·승인 후 탭·텍스트 입력·스크롤·배치를 맡기는 하이브리드 자비스입니다.
 
@@ -28,7 +28,7 @@ PC 없이 내 Muse와 안드로이드 핸드폰만으로, 화면 읽기·승인 
 
 - 저장소: https://github.com/forsys02/jarvis-phone
 - 앱 소스: `android/` · 릴레이 소스: `relay/relay.py`
-- APK 파일: `docs/nyangson-0.9.2.apk` · 버전·SHA-256 해시: `docs/MANIFEST.json`
+- APK 파일: `docs/nyangson-0.9.3.apk` · 버전·SHA-256 해시: `docs/MANIFEST.json`
 - 설치 페이지 소스: `docs/index.html`, `docs/install.html`
 
 APK 안전검사는 설치 전 처음 1회 합니다. Muse가 위 소스 위치의 앱·릴레이 코드, APK 권한, `MANIFEST.json`의 버전·해시가 설명과 맞는지 확인해 사용자에게 설명하고, 통과 후 사용자 승인을 받아 설치 안내로 넘어갑니다. 같은 버전·같은 해시인 동안에는 단계마다 검사를 처음부터 다시 하며 멈추지 않고, 버전이나 해시가 바뀌면 그때 다시 1회 검사합니다. 설명과 다르거나 확인할 수 없으면 설치하지 않고 멈춥니다.
@@ -52,7 +52,7 @@ E2E 한계도 처음에 말해줘: 현재 단계1은 E2E 암호화가 아니어�
    HTTPS 릴레이 URL을 준비하고 health가 정상인지 확인해줘.
 사용자가 입력해야 하는 값은 절대 눈으로 보고 치게 하지 마: 페어링은 URL과 코드를 따로 주지 말고 릴레이 POST /pair/new 에 relay_url(공개 HTTPS 주소)을 넣어 받은 pairing_link 하나만 줘. 채팅에서는 탭하면 냥손이 바로 연결되는 링크로, 동시에 복사 가능한 코드블록 한 줄로도 보여줘. 공간에서는 큰 연결 버튼(링크)+복사 버튼+같은 링크의 QR로 보여줘. 사용자는 링크 탭, 또는 복사 후 냥손에서 ‘복사한 페어링 링크로 한 번에 연결’ 버튼 한 번이면 끝나야 해. 부탁 문구·릴레이 URL 등 다른 사용자 입력값도 전부 복사 버튼/코드블록으로 제공해.
 3) 자비스 공간(관제판)을 만들어서 한 번에 연결 버튼(페어링 링크+복사 버튼+QR), 작업 승인 카드,
-   진행/결과 표시(단계별 elapsed_ms 포함), 상태 카드 [업데이트 확인] 버튼을 넣어줘. 공간 설계는 저장소의 docs/blueprint.md 프롬프트를 써줘. 작업 규칙도 설계도대로: 허용 액션에 search/tap_best/scroll_find_tap/wait_package 포함, 검색은 search 한큐, 후보 선택은 tap_best로 폰 안에서, batch는 observe=diff+expect 신호로 한 작업 완결, 결과 대기는 GET /tasks/{id}?timeout=10 롱폴링(짧게 폴링 금지), 체크포인트도 롱폴링. 업데이트 버튼은 MANIFEST·릴레이 health(version·blueprint_version)·앱 표시 버전을 3자 대조해 같으면 한 줄, 다르면 어긋난 항목만 다운로드 버튼/복사 문구와 짝으로 펼쳐줘.
+   진행/결과 표시(단계별 elapsed_ms 포함), 상태 카드 [업데이트 확인] 버튼을 넣어줘. 공간 설계는 저장소의 docs/blueprint.md 프롬프트를 써줘. 작업 전 GET /health capabilities 기능 카탈로그를 읽고, 작업 규칙도 설계도대로: 허용 액션에 search/tap_best/scroll_find_tap/wait_package와 시스템·루틴 액션 포함, 검색은 search 한큐, 후보 선택은 tap_best로 폰 안에서, batch는 observe=diff+expect 신호로 한 작업 완결, 결과 대기는 GET /tasks/{id}?timeout=10 롱폴링(짧게 폴링 금지), 체크포인트도 롱폴링. 업데이트 버튼은 MANIFEST·릴레이 health(version·blueprint_version)·앱 표시 버전을 3자 대조해 같으면 한 줄, 다르면 어긋난 항목만 다운로드 버튼/복사 문구와 짝으로 펼쳐줘.
 4) 내 VM 릴레이에서 POST /pair/new 에 relay_url을 넣어 pairing_link를 발급해 이 채팅과 공간에
    탭 가능한 링크+복사 가능한 코드블록으로 보여줘. 내가 링크를 탭하거나 복사해서 냥손 버튼 한 번으로
    연결할게. URL과 코드를 따로 입력하게 하지 마. 링크는 10분·1회용이야.
@@ -64,7 +64,7 @@ E2E 한계도 처음에 말해줘: 현재 단계1은 E2E 암호화가 아니어�
 
 연결 후 첫 명령 예시는 Muse에게 “메모장 열어서 안녕 써줘”라고 말해보는 것입니다. 메모장을 여는 승인 탭과 화면 읽기로 연결을 확인한 뒤, 텍스트 입력 액션(`type`)으로 “안녕”까지 실제로 써집니다. 비밀번호 칸에는 입력하지 않습니다.
 
-직접 설치하려면 [`docs/install.html`](docs/install.html) 안내를 따라 APK([`docs/nyangson-0.9.2.apk`](docs/nyangson-0.9.2.apk), 버전·SHA-256은 [`docs/MANIFEST.json`](docs/MANIFEST.json))를 받으면 됩니다. 안드로이드 8 이상(minSdk 26) 전용입니다.
+직접 설치하려면 [`docs/install.html`](docs/install.html) 안내를 따라 APK([`docs/nyangson-0.9.3.apk`](docs/nyangson-0.9.3.apk), 버전·SHA-256은 [`docs/MANIFEST.json`](docs/MANIFEST.json))를 받으면 됩니다. 안드로이드 8 이상(minSdk 26) 전용입니다.
 
 ## 구조 — 뇌 / 관제판 / 손 / 신경
 
@@ -92,7 +92,7 @@ E2E 한계도 처음에 말해줘: 현재 단계1은 E2E 암호화가 아니어�
 
 안 되는 것 (가드 해제 불가):
 
-- 허용 액션은 `snapshot`/`tap`/`type`/`search`/`tap_best`/`scroll_find_tap`/`scroll`/`wait`/`wait_text`/`wait_package`/`back`/`home`/`open_app`/`deep_link`/`batch`뿐입니다. 셸은 받지 않습니다. `type`은 `payload.value`를 입력칸에 쓰며(선택 `target`/`label`/`hint`, `clear:true`면 교체), 비밀번호 칸·위험 라벨 칸은 릴레이와 APK 양쪽에서 차단합니다. `batch`는 `payload.steps` 최대 50단계(중첩 금지, observe=diff 기본)를 단계마다 검증해 한큐로 실행하고 실패 지점에서 멈춥니다. `scroll`은 방향+선택 대상, `wait`/`wait_text`는 대기, `open_app`은 패키지명, `deep_link`는 URI(위험 스킴 차단)입니다.
+- 허용 액션 전체와 payload·제한은 릴레이 `GET /health`의 `capabilities` 카탈로그가 기준입니다(화면+시스템+루틴). 셸은 받지 않습니다. `type`은 `payload.value`를 입력칸에 쓰며(선택 `target`/`label`/`hint`, `clear:true`면 교체), 비밀번호 칸·위험 라벨 칸은 릴레이와 APK 양쪽에서 차단합니다. `batch`는 `payload.steps` 최대 50단계(중첩 금지, observe=diff 기본)를 단계마다 검증해 한큐로 실행하고 실패 지점에서 멈춥니다. `scroll`은 방향+선택 대상, `wait`/`wait_text`는 대기, `open_app`은 패키지명, `deep_link`는 URI(위험 스킴 차단)입니다.
 - **구매·결제·삭제·송금·이체·비밀번호·인증번호** 라벨 탭과 비밀번호 칸 탭은 릴레이가 enqueue에서 `403`으로 거부하고, APK도 라벨과 실제 노드 글자를 다시 검사해 거부합니다. 가드를 푸는 플래그는 없습니다. 그 구간은 항상 사용자가 직접 누릅니다.
 - 비밀번호/인증 화면 캡쳐, 화면 꺼짐·잠금 중 몰래 작업은 하지 않습니다. 작업 중에는 상시 알림과 중지 버튼이 떠 있고, 접근성을 끄면 즉시 무력화되는 것이 킬 스위치입니다.
 
@@ -101,7 +101,7 @@ E2E 한계도 처음에 말해줘: 현재 단계1은 E2E 암호화가 아니어�
 - 코드 발급(`POST /pair/new`)은 관리자 전용입니다. `RELAY_ADMIN_TOKEN`을 설정하면 그 Bearer 토큰이 필요하고, 설정하지 않으면 루프백(같은 VM 안)에서만 발급됩니다. 공개 프록시로 이 경로를 열지 마세요.
 - 페어링 시도 제한: 같은 IP에서 10분 안에 10회 실패하면 이후 시도는 `429`로 막힙니다.
 - 화면 내용 보관 최소화: Muse가 완료 결과를 읽으면 릴레이가 결과·payload를 지우고 상태 메타데이터만 남깁니다. 읽지 않아도 최대 1시간(`RELAY_RESULT_TTL`) 뒤 지워집니다.
-- 폰용 릴레이 URL은 HTTPS만 씁니다. 단계1 허용 액션은 snapshot/tap/type/search/tap_best/scroll_find_tap/scroll/wait/wait_text/wait_package/back/home/open_app/deep_link/batch뿐이고, 구매·결제·삭제·송금·비밀번호·인증번호는 가드로 차단됩니다.
+- 폰용 릴레이 URL은 HTTPS만 씁니다. 허용 액션은 health capabilities 카탈로그의 화면+시스템+루틴 액션뿐이고, 구매·결제·삭제·송금·비밀번호·인증번호는 가드로 차단됩니다.
 - APK 동일성 한계: 패키지·권한·클래스와 MANIFEST 해시는 대조할 수 있지만, 소스를 다시 빌드해 바이너리가 완전히 같은지(재현 빌드)까지는 보장하지 않습니다. 해시가 MANIFEST와 다르면 설치하지 마세요.
 
 ## 승인·터널·주소 고정 (사용자 개입 최소화)
@@ -141,7 +141,7 @@ API 요약 (자세한 내용은 [`relay/README.md`](relay/README.md)):
 
 단계1 릴레이는 E2E 암호화 전 단계입니다. 민감 정보·비밀번호·토큰을 작업 payload에 넣지 마세요.
 
-## 공간(관제판) 생성·업데이트 (0.9.2)
+## 공간(관제판) 생성·업데이트 (0.9.2, 기능 카탈로그 0.9.3)
 
 [`docs/blueprint.md`](docs/blueprint.md)의 "공간 생성 프롬프트 (전문)"을 그대로 Muse에게 보내면 관제판 공간을 만듭니다. 상태/페어링/승인/진행·결과(단계별 `elapsed_ms`)/감사 로그/설치 링크/업데이트 확인 버튼 구성이 들어 있습니다.
 
@@ -156,8 +156,8 @@ Gradle 없이 수동 빌드합니다. JDK와 Android SDK(build-tools, platforms)
 ```bash
 cd android
 ./build.sh
-# 출력: ../dist/nyangson-0.9.2.apk
-#       ../docs/nyangson-0.9.2.apk 복사 (GitHub Pages에서 바로 받게)
+# 출력: ../dist/nyangson-0.9.3.apk
+#       ../docs/nyangson-0.9.3.apk 복사 (GitHub Pages에서 바로 받게)
 #       ../docs/MANIFEST.json sha256 갱신
 ```
 
@@ -170,12 +170,12 @@ cd android
 배포본을 설치하기 전에 최소한 아래를 대조합니다.
 
 ```bash
-python3 tools/verify_apk.py docs/nyangson-0.9.2.apk --manifest docs/MANIFEST.json
+python3 tools/verify_apk.py docs/nyangson-0.9.3.apk --manifest docs/MANIFEST.json
 # 소스를 다시 빌드했다면 배포본과 내용 해시 비교(서명 파일·zip 타임스탬프 제외)
-python3 tools/verify_apk.py docs/nyangson-0.9.2.apk --manifest docs/MANIFEST.json --compare dist/nyangson-0.9.2.apk
-apksigner verify --print-certs docs/nyangson-0.9.2.apk
-aapt2 dump badging docs/nyangson-0.9.2.apk
-aapt2 dump permissions docs/nyangson-0.9.2.apk
+python3 tools/verify_apk.py docs/nyangson-0.9.3.apk --manifest docs/MANIFEST.json --compare dist/nyangson-0.9.3.apk
+apksigner verify --print-certs docs/nyangson-0.9.3.apk
+aapt2 dump badging docs/nyangson-0.9.3.apk
+aapt2 dump permissions docs/nyangson-0.9.3.apk
 ```
 
 `tools/verify_apk.py`는 MANIFEST SHA-256 일치와 APK 내부 항목(dex·리소스·AndroidManifest 등)의 내용 해시를 비교합니다. 서명 파일과 zip 타임스탬프 차이는 제외하므로, 전체 APK 바이트가 완전히 같은 재현 빌드까지 보장하지는 않습니다. 항목 해시가 다르면 어떤 항목이 다른지 출력하고 실패로 끝납니다.
@@ -185,6 +185,25 @@ aapt2 dump permissions docs/nyangson-0.9.2.apk
 - 안드로이드 전용입니다. iOS는 접근성 서비스 상당물이 없어 같은 방식이 안 됩니다.
 - 보안 키보드/생체인증/결제 비밀번호 화면은 읽지도 누르지도 않습니다.
 - 앱 UI가 바뀌면 플레이북 갱신이 필요합니다. 실패 지점에서 멈추고 묻는 구조를 유지합니다.
+
+
+## 기능 카탈로그 — 관제 Muse는 여기서 확인 (0.9.3)
+
+관제 공간/Muse는 기억이나 옛 프롬프트로 기능을 추측하지 않는다. 작업 전
+릴레이 `GET /health`를 읽으면 `capabilities`에 실제 제공 기능이 전부 들어 있다:
+화면 액션(snapshot 모드·tap·type 직접입력·search 한큐·tap_best/scroll_find_tap
+두 번째 큐·scroll·wait_text/wait_package 이벤트 대기·back/home·open_app·deep_link·
+batch 최대 50단계), 시스템 액션(wifi/bluetooth/dnd/volume/brightness/flashlight/
+youtube_play/notify), 루틴(routine_create/list/delete/set_enabled/run+checkpoint),
+각 payload·제한·속도 규칙·가드·미지원 목록까지다. 카탈로그에 없는 액션은 없는
+기능으로 판단한다(셸·스크린샷/이미지 분석·구매/결제/삭제/송금/비밀번호·자동 전화·
+음성·내부 ADB·iOS 미지원).
+
+속도 규칙도 카탈로그 `speed_rules_for_muse`에 있다: 단계마다 snapshot 왕복 금지,
+batch 한큐+observe=diff+expect 신호, 검색 search, 후보 tap_best/scroll_find_tap,
+고정 sleep 대신 이벤트 대기, 결과·체크포인트 롱폴링, 실패 지점부터 재개,
+elapsed_ms로 구간 확인. 공간 상태 카드에는 [기능 확인]으로 health capabilities를
+읽어 그룹별 액션 목록을 펼쳐 보여줄 수 있게 한다(평소엔 한 줄, 미사용 UI 무점유).
 
 ## 루틴 — 똑똑한 Tasker (0.3.0)
 
@@ -213,7 +232,7 @@ aapt2 dump permissions docs/nyangson-0.9.2.apk
 - 예시: 앱 화면에 "아침 8시 와이파이 끄기", "아침 9시 오늘자 뉴스공장 틀기"
   예시 루틴 버튼이 있습니다. 뉴스공장은 볼륨 40% → 유튜브에서 "오늘자 뉴스공장"
   검색 첫 영상 탭 시도 → 체크포인트(재생/광고/로그인 판단) 순서입니다.
-- 앱 화면 버전 표시(0.9.1 도입, 현재 0.9.2) — 냥손 첫 화면 제목 아래에 실제 설치된 버전(versionName·versionCode)을 표시한다. 최신 여부는 이 숫자와 설치 페이지 MANIFEST 버전을 비교하면 된다.
+- 앱 화면 버전 표시(0.9.1 도입, 현재 0.9.3) — 냥손 첫 화면 제목 아래에 실제 설치된 버전(versionName·versionCode)을 표시한다. 최신 여부는 이 숫자와 설치 페이지 MANIFEST 버전을 비교하면 된다.
 - 속도(0.9.0) — 그동안의 속도 알고리즘 전부 반영:
   ① 이벤트 기반 대기: 접근성 이벤트 generation으로 화면이 바뀐 순간
   깨어난다. 고정 sleep/settle 대기는 없다(wait_text/wait_package/expect/
