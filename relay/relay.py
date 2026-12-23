@@ -77,8 +77,8 @@ from urllib.error import URLError
 from urllib.parse import urlparse, parse_qs, quote, urljoin
 from urllib.request import ProxyHandler, Request, build_opener, urlopen
 
-VERSION = "0.10.8"
-BLUEPRINT_VERSION = "0.10.13"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
+VERSION = "0.10.9"
+BLUEPRINT_VERSION = "0.10.14"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
 SPACE_VERSION = BLUEPRINT_VERSION  # 같은 값의 별칭
 PROTOCOL_VERSION = "1.0"  # APK-릴레이 규약. 메이저가 다르면 호환 불가
 UPDATE_MANIFEST_URL = os.environ.get(
@@ -167,7 +167,7 @@ CAPABILITIES = {
         "update_check": "구성요소별 대조: 앱 표시 버전 vs MANIFEST apk_version, health relay_version vs MANIFEST relay_version, 공간 안내 버전 vs MANIFEST space_version. 숫자 동일 여부는 보지 않는다. 관제는 열 때와 보이는 동안 30초마다 health+MANIFEST를 다시 읽어 저장 기록이 아니라 지금 값을 보여주고, 조회 실패 시 기록 시각을 붙여 흐리게 표시한다",
         "autoupdate": "릴레이가 스스로 업데이트한다(Muse 신경 불필요): 부팅 20초 뒤와 6시간마다 MANIFEST 확인, relay_version이 더 새것이고 프로토콜 메이저가 같을 때만, relay_sha256 검증+구문/--check 통과+작업 큐·체크포인트가 비었을 때만 백업 후 원자 교체하고 재시작한다. 실패하면 옛 파일 그대로. RELAY_AUTOUPDATE=0으로 끌 수 있다. 자동 업데이트가 없는 옛 릴레이(0.10.3 이하)는 bootstrap_relay.py 한 줄 실행으로 끌어올린다(curl -fsSL https://forsys02.github.io/jarvis-phone/bootstrap_relay.py -o /tmp/bootstrap_relay.py && python3 /tmp/bootstrap_relay.py). 설치·업데이트 완료는 health relay_version이 MANIFEST와 일치하고 공개 주소가 고정 주소일 때만 선언한다",
         "hello": "냥손은 업데이트 후 실행·앱 열기·활성화 버튼 터치·접근성 켜짐/꺼짐·릴레이 서비스 시작 때 POST /hello 광고 패킷을 스스로 보낸다(apk_version/version_code/accessibility_enabled/desired_on/service_running). 폴링 헤더만 기다리지 않는다. 공개 프록시 허용목록에는 POST /hello(기기 토큰)를 health/pair claim/tasks와 함께 열고, pair/new·status는 열지 않는다",
-        "status": "GET /status(관리자 전용: 루프백 또는 RELAY_ADMIN_TOKEN) = 폰별 마지막 접속·온라인(90초 이내 폴링)·APK 보고 버전·접근성·hello 시각·자동 업데이트 상태. 공개 health에는 기기명 없이 device_summary(온라인 수·가장 최근 폰의 apk_version/accessibility_enabled/last_seen_at/hello_at)만 나간다. 관제 상태 카드는 열 때+30초마다 health device_summary를 읽어 저장 기록이 아니라 지금 값을 보여주고, 옛 저장 기록을 현재값처럼 보여주지 않는다",
+        "status": "GET /status(관리자 전용: 루프백 또는 RELAY_ADMIN_TOKEN) = 폰별 마지막 접속·온라인·APK 보고 버전·접근성·hello 시각·자동 업데이트 상태. 폰 수는 정확히 나눈다: online_devices=최근 90초 안에 닿은 폰만(연결된 폰 수), paired_devices=페어링 완료 누적, offline_devices=페어링됐지만 지금 안 닿는 폰, pending_pairs=아직 claim 안 된 유효 코드, pairs=옛 호환용 전체 기록 수(연결 수로 표시 금지). 만료된 미claim 코드는 집계 때 정리한다. 공개 health에는 기기명 없이 device_summary(같은 개수+가장 최근 폰 상태)만 나간다. 관제는 열 때+30초마다 health device_summary를 읽고 '연결된 폰'은 online_devices만 쓴다",
         "onboarding": "접근성 마법사(제한된 설정 허용)→배터리 예외→페어링, 앱 화면 실제 버전 표시",
     },
     "page2_booster": {
@@ -927,11 +927,40 @@ class Relay:
         devices.sort(key=lambda d: d["last_seen_at"] or 0, reverse=True)
         return devices
 
+    def _purge_expired_pending_locked(self):
+        """만료된 미claim 페어링 기록 정리. 안 지우면 pairs가 계속 불어나
+        '연결된 폰 13대'처럼 누적 기록을 연결 수로 오인하게 된다.
+        claim 완료 폰은 오프라인이어도 지우지 않는다(돌아올 수 있다)."""
+        now = _now()
+        dead = [pid for pid, pair in self.store.data["pairs"].items()
+                if not pair.get("device_token_hash")
+                and now > pair.get("code_expires_at", 0)]
+        for pid in dead:
+            del self.store.data["pairs"][pid]
+        return len(dead)
+
+    def _counts_locked(self):
+        """폰 수 정확 집계. 연결됨=online_devices 하나뿐이다."""
+        self._purge_expired_pending_locked()
+        devices = self._devices_locked()
+        online = sum(1 for d in devices if d["online"])
+        pending = sum(1 for pair in self.store.data["pairs"].values()
+                      if not pair.get("device_token_hash"))
+        return {
+            "online_devices": online,
+            "paired_devices": len(devices),
+            "offline_devices": len(devices) - online,
+            "pending_pairs": pending,
+            "pairs": len(self.store.data["pairs"]),
+        }
+
     def _device_summary_locked(self):
         devices = self._devices_locked()
         latest = devices[0] if devices else {}
+        counts = self._counts_locked()
         return {
-            "online": sum(1 for d in devices if d["online"]),
+            "online": counts["online_devices"],
+            **counts,
             "apk_version": latest.get("apk_version"),
             "version_code": latest.get("version_code"),
             "accessibility_enabled": latest.get("accessibility_enabled"),
@@ -944,15 +973,16 @@ class Relay:
     def status(self):
         """관리자 전용 상세 상태. 공개 health에는 집계만 나간다."""
         with self.store.lock:
+            counts = self._counts_locked()
             devices = self._devices_locked()
             tasks = self.store.data["tasks"].values()
             return {"ok": True, "relay_version": VERSION,
                     "space_version": BLUEPRINT_VERSION,
                     "protocol_version": PROTOCOL_VERSION,
                     "checked_at": _now(),
-                    "pairs": len(self.store.data["pairs"]),
+                    **counts,
                     "devices": devices,
-                    "online": sum(1 for d in devices if d["online"]),
+                    "online": counts["online_devices"],
                     "queued": sum(1 for t in tasks if t["status"] == "queued"),
                     "autoupdate": dict(self.autoupdate_state)}
 
@@ -970,6 +1000,7 @@ class Relay:
 
     def health(self):
         with self.store.lock:
+            counts = self._counts_locked()
             if self._purge_old_results_locked():
                 self.store.save_locked()
             tasks = self.store.data["tasks"].values()
@@ -984,8 +1015,8 @@ class Relay:
                                    "protocol": PROTOCOL_VERSION},
                     "update_manifest_url": UPDATE_MANIFEST_URL,
                     "capabilities": CAPABILITIES,
-                    "pairs": len(self.store.data["pairs"]),
-                    "online": sum(1 for d in self._devices_locked() if d["online"]),
+                    **counts,
+                    "online": counts["online_devices"],
                     # 관제가 관리자 토큰 없이도 광고 패킷 결과를 바로 읽는
                     # 공개 요약. 기기명·pair_id·토큰은 넣지 않는다.
                     "device_summary": self._device_summary_locked(),

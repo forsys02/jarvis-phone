@@ -72,12 +72,12 @@ class RelayTest(unittest.TestCase):
         status, body = call(self.base, "GET", "/health")
         self.assertEqual(status, 200)
         self.assertTrue(body["ok"])
-        self.assertEqual(body["version"], "0.10.8")
-        self.assertEqual(body["blueprint_version"], "0.10.13")
-        self.assertEqual(body["space_prompt_version"], "0.10.13")
+        self.assertEqual(body["version"], "0.10.9")
+        self.assertEqual(body["blueprint_version"], "0.10.14")
+        self.assertEqual(body["space_prompt_version"], "0.10.14")
         self.assertTrue(body["update_manifest_url"].endswith("/MANIFEST.json"))
         cap = body["capabilities"]
-        self.assertEqual(cap["catalog_version"], "0.10.13")
+        self.assertEqual(cap["catalog_version"], "0.10.14")
         for group in ("screen", "system", "routines"):
             self.assertIn(group, cap)
         self.assertIn("search", cap["screen"])
@@ -632,6 +632,37 @@ class LiveStatusTest(unittest.TestCase):
             status = relay.status()
             self.assertEqual(status["devices"][0]["device"], "Xiaomi 22101316UG")
             self.assertTrue(status["devices"][0]["service_running"])
+
+    def test_phone_counts_exact_not_accumulated_pairs(self):
+        # "연결된 폰 13대" 병: 누적 페어링 기록을 연결 수로 세면 안 된다.
+        with tempfile.TemporaryDirectory() as tmp:
+            relay = relay_mod.Relay(os.path.join(tmp, "relay_data.json"))
+            # 온라인 1대
+            c1 = relay.pair_new()
+            claimed, err = relay.pair_claim(c1["code"], "online-phone")
+            self.assertIsNone(err)
+            # 오프라인 페어링 1대 (마지막 접속 1시간 전)
+            c2 = relay.pair_new()
+            claimed2, err = relay.pair_claim(c2["code"], "offline-phone")
+            self.assertIsNone(err)
+            relay.pair_for_device(claimed2["device_token"])["last_seen_at"] = time.time() - 3600
+            # 유효한 미claim 코드 1개 + 만료된 미claim 코드 1개
+            relay.pair_new()
+            c4 = relay.pair_new()
+            relay.store.data["pairs"][c4["pair_id"]]["code_expires_at"] = time.time() - 1
+            health = relay.health()
+            self.assertEqual(health["online_devices"], 1)
+            self.assertEqual(health["online"], 1)
+            self.assertEqual(health["paired_devices"], 2)
+            self.assertEqual(health["offline_devices"], 1)
+            self.assertEqual(health["pending_pairs"], 1)
+            self.assertEqual(health["pairs"], 3)  # 만료 미claim은 정리됨
+            summary = health["device_summary"]
+            self.assertEqual(summary["online_devices"], 1)
+            self.assertEqual(summary["paired_devices"], 2)
+            status = relay.status()
+            self.assertEqual(status["online_devices"], 1)
+            self.assertEqual(len(status["devices"]), 2)
 
 
 if __name__ == "__main__":
