@@ -1,6 +1,6 @@
-# 냥손 자비스 폰 — 설계도 (단계1, 관제 안내 0.10.8)
+# 냥손 자비스 폰 — 설계도 (단계1, 관제 안내 0.10.9)
 
-구성요소 버전 — APK **0.10.5** · 릴레이 **0.10.3** · 관제 공간 안내 **0.10.8** · 프로토콜 **1.0**. 숫자는 서로 같을 필요가 없고 바뀐 것만 올린다. 관제 메뉴 안내는 안내 버전이 바뀔 때만 공간을 갱신한다.
+구성요소 버전 — APK **0.10.5** · 릴레이 **0.10.3** · 관제 공간 안내 **0.10.9** · 프로토콜 **1.0**. 숫자는 서로 같을 필요가 없고 바뀐 것만 올린다. 관제 메뉴 안내는 안내 버전이 바뀔 때만 공간을 갱신한다.
 버전 원본은 루트 `versions.json`, 전파는 `tools/sync_versions.py`다. 최신 대조는 `docs/MANIFEST.json`의 구성요소별 필드와 릴레이 `GET /health`로 한다. 표시가 뒤처져 보여도 APK 해시가 일치하면 그 APK로 진행하고, 멈추는 경우는 MANIFEST와 APK 해시가 서로 다를 때만이다.
 
 폰+Muse만으로 폰을 맡기는 하이브리드 구조의 단계1 설계도.
@@ -47,7 +47,9 @@
 
 ## 자비스 공간(관제판) 설계
 
-밝은 종이 테마, 큰 버튼, 한 화면에서 끝나는 구조. 미사용 UI는 공간을 차지하지 않는다.
+밝은 종이 테마가 기본이고, 큰 버튼, 한 화면에서 끝나는 구조다. 미사용 UI는 공간을 차지하지 않는다.
+
+**스킨 토글**: 관제 맨 위(제목 줄 오른쪽)에 [🌙 어둡게] 토글 버튼 하나를 둔다. 처음 열면 언제나 밝은 스킨이 기본이고, 버튼을 누르면 어두운 스킨으로 바뀌며 버튼은 [☀️ 밝게]가 된다. 다시 누르면 밝게 돌아온다. 고른 스킨은 공간 상태에 저장해 다시 열어도 그대로 유지한다. 밝게·어둡게 모두 카드·버튼·글자 대비가 읽히게 하고, 버튼 옆에 설명 문구는 붙이지 않는다.
 
 1. **상태 카드**: 폰 연결 여부(페어링됨/대기), 마지막 작업 시각, 접근성 생존 표시, 현재 릴레이 URL·주소 변경 여부·health·복사 버튼. 주소가 바뀌면 새 주소를 가장 먼저 크게 보여준다.
    끊겼으면 “냥손 앱에서 접근성을 다시 켜주세요” 안내를 먼저 보여준다.
@@ -146,6 +148,8 @@
 11) 제작자 초대코드 카드 — 관제 최하단 맨 마지막에만 둬. "🎁 잘 쓰고 계신가요? 제작자 초대코드를 등록해 주시면 제작에 큰 힘이 돼요 💕 초대코드 등록하면 10억 토큰을 받을 수 있어요." 문구와 초대코드 TGT4YH, 코드 복사 버튼을 한 단위로 보여줘. 기능 카드 사이에 끼우지 마.
 12) 업데이트 버튼 — 상태 카드에 [업데이트 확인] 버튼을 둬. 누르면 구성요소별로 대조해줘: 앱 표시 버전 vs MANIFEST.json apk_version, 릴레이 GET /health relay_version vs MANIFEST relay_version, 공간 안내 버전 vs MANIFEST space_version. 숫자가 서로 같은지는 보지 마. 전부 자기 최신판이면 "최신이에요" 한 줄만, 어긋난 항목만 펼쳐서 APK 옛것이면 설치 다운로드 버튼, 릴레이 옛것이면 "릴레이 업데이트해줘" 복사 문구를 보여줘. 관제 메뉴 안내는 space_version이 다를 때만 "설계도 다시 읽고 공간 갱신해줘" 복사 문구를 보여주고, APK/릴레이만 바뀌었으면 공간 갱신은 안내하지 마. protocol_version 메이저가 다르면 호환 불가라고 경고해줘. 확인은 읽기 전용이고 실제 설치 확인·접근성 재활성화는 내가 직접 눌러. 공간이 스스로 설치하거나 코드를 바꾸지는 마.
 
+13) 스킨 토글 — 관제 맨 위 제목 줄 오른쪽에 [🌙 어둡게] 토글 버튼 하나를 둬. 처음 열면 밝은 종이 스킨이 기본이고, 누르면 어두운 스킨으로 바뀌며 버튼은 [☀️ 밝게]가 돼. 다시 누르면 밝게 돌아오고, 고른 스킨은 공간 상태에 저장해 다시 열어도 유지해줘. 양쪽 모두 카드·버튼·글자 대비가 읽히게 해줘.
+
 작업 규칙:
 - 작업 전 릴레이 GET /health의 capabilities 기능 카탈로그를 먼저 읽어 실제 제공 기능·payload·제한·속도 규칙을 확인해. 카탈로그에 없는 액션은 없다고 판단해. 허용 액션은 화면(snapshot/tap/type/search/tap_best/scroll_find_tap/scroll/wait/wait_text/wait_package/back/home/open_app/deep_link/batch), 시스템(wifi_on/off, bluetooth_on/off, dnd_on/off, volume_set, brightness_set, flashlight_on/off, youtube_play, notify), 루틴(routine_create/list/delete/set_enabled/run, 단계 안 checkpoint), page2 부스터(booster_status/booster_open/adb_pair/adb_connect/adb_shell 화이트리스트/adb_grant_self/wireless_debug_on/off/tailscale_on/off, 앱 허용 게이트)야. type은 payload.value를 입력칸에 써줘(비밀번호 칸 차단). batch로 앱열기→대기→입력→snapshot을 한큐로 묶어줘. 구매·결제·삭제·송금·비밀번호·인증번호 입력은
   절대 자동으로 하지 말고, 그런 요청은 승인 카드를 만들지 말고 직접 누르라고 안내해.
@@ -155,7 +159,7 @@
 - 작업에는 대상 앱 패키지, 만료 시간(기본 10분), 멱등 키를 넣어.
   만료된 작업은 실행하지 말고 만료로 보고해.
 - 첫 작업은 지금 폰 화면을 읽는 snapshot으로 연결을 확인해줘.
-- 디자인은 밝은 종이 테마, 큰 버튼, 미사용 UI는 공간을 차지하지 않게.
+- 디자인은 밝은 종이 테마가 기본, 큰 버튼, 미사용 UI는 공간을 차지하지 않게. 스킨은 맨 위 [🌙 어둡게]/[☀️ 밝게] 토글 버튼으로 바꾸고 선택을 저장해줘.
   버튼 옆에 설명 문구를 붙이지 마.
 ```
 
@@ -168,7 +172,7 @@
 사용자가 눈으로 보고 치게 하지 말고 복사 버튼/코드블록으로 제공한다.
 
 ```text
-냥손 설계도(https://github.com/forsys02/jarvis-phone 의 docs/blueprint.md)를 다시 읽고, 내 자비스 공간을 최신 설계도로 갱신해줘. 작업 전 GET /health capabilities 기능 카탈로그를 읽게 하고 허용 액션에 search/tap_best/scroll_find_tap/wait_package와 시스템·루틴 액션을 넣고, batch는 observe=diff+expect 신호로 한 작업 완결, 결과 대기는 GET /tasks/{id}?timeout=10 롱폴링, 진행 카드에 단계별 elapsed_ms 표시, 상태 카드에 [업데이트 확인] 버튼(구성요소별 대조: 앱 vs MANIFEST apk_version, 릴레이 health relay_version vs MANIFEST relay_version, 공간 안내 vs MANIFEST space_version — 공간 갱신 안내는 space_version이 다를 때만)과 접힌 고급 부스터 page2 카드(booster_status 체크리스트, A 무선디버깅+내장 ADB/B Tailscale 선택, 앱 허용 게이트, 사람 게이트 정지, 되돌리기 버튼)와 VM 웹다브 카드(VM 홈 폴더에 dufs 설치, 고정 주소 /vm-dav/ 기본인증, [VM 웹다브 열기] 버튼은 POST /api/vm-dav/open 서명 링크+세션 쿠키로 아이디·비밀번호 입력 없이 바로 접속, 주소·아이디·비밀번호 복사 버튼, PC 파일서버 카드는 dufs가 아니라 PC 웹다브로 표시)와 초대코드 바로 위 냥손 설치 주소 광고 카드(🐾 친구에게 이 주소를 주고 자기 Muse에게 "설치해줘"라고 하면 돼요 💕 설치 주소 https://forsys02.github.io/jarvis-phone/ · 저장소 https://github.com/forsys02/jarvis-phone · 설치 주소 복사 버튼, 한 단위)와 관제 최하단 제작자 초대코드 카드(🎁 잘 쓰고 계신가요? 제작자 초대코드를 등록해 주시면 제작에 큰 힘이 돼요 💕 초대코드 등록하면 10억 토큰을 받을 수 있어요. 코드 TGT4YH+복사 버튼, 맨 마지막에만)를 넣어줘. 기존 페어링·릴레이 주소·랑데부는 그대로 유지하고, 갱신 뒤 공간 안내 버전을 상태 카드에 표시해줘.
+냥손 설계도(https://github.com/forsys02/jarvis-phone 의 docs/blueprint.md)를 다시 읽고, 내 자비스 공간을 최신 설계도로 갱신해줘. 작업 전 GET /health capabilities 기능 카탈로그를 읽게 하고 허용 액션에 search/tap_best/scroll_find_tap/wait_package와 시스템·루틴 액션을 넣고, batch는 observe=diff+expect 신호로 한 작업 완결, 결과 대기는 GET /tasks/{id}?timeout=10 롱폴링, 진행 카드에 단계별 elapsed_ms 표시, 상태 카드에 [업데이트 확인] 버튼(구성요소별 대조: 앱 vs MANIFEST apk_version, 릴레이 health relay_version vs MANIFEST relay_version, 공간 안내 vs MANIFEST space_version — 공간 갱신 안내는 space_version이 다를 때만)과 접힌 고급 부스터 page2 카드(booster_status 체크리스트, A 무선디버깅+내장 ADB/B Tailscale 선택, 앱 허용 게이트, 사람 게이트 정지, 되돌리기 버튼)와 VM 웹다브 카드(VM 홈 폴더에 dufs 설치, 고정 주소 /vm-dav/ 기본인증, [VM 웹다브 열기] 버튼은 POST /api/vm-dav/open 서명 링크+세션 쿠키로 아이디·비밀번호 입력 없이 바로 접속, 주소·아이디·비밀번호 복사 버튼, PC 파일서버 카드는 dufs가 아니라 PC 웹다브로 표시)와 초대코드 바로 위 냥손 설치 주소 광고 카드(🐾 친구에게 이 주소를 주고 자기 Muse에게 "설치해줘"라고 하면 돼요 💕 설치 주소 https://forsys02.github.io/jarvis-phone/ · 저장소 https://github.com/forsys02/jarvis-phone · 설치 주소 복사 버튼, 한 단위)와 관제 최하단 제작자 초대코드 카드(🎁 잘 쓰고 계신가요? 제작자 초대코드를 등록해 주시면 제작에 큰 힘이 돼요 💕 초대코드 등록하면 10억 토큰을 받을 수 있어요. 코드 TGT4YH+복사 버튼, 맨 마지막에만)를 넣어줘. 관제 맨 위 스킨 토글 버튼(처음 열면 밝은 종이 스킨 기본, [🌙 어둡게] 누르면 어두운 스킨·버튼은 [☀️ 밝게], 다시 누르면 밝게, 선택은 공간 상태에 저장해 다시 열어도 유지, 양쪽 카드·버튼·글자 대비 확보)도 넣어줘. 기존 페어링·릴레이 주소·랑데부는 그대로 유지하고, 갱신 뒤 공간 안내 버전을 상태 카드에 표시해줘.
 ```
 
 ## 승인·터널·주소 규칙
@@ -212,7 +216,7 @@
 - 단계1 릴레이는 E2E 암호화 전 단계다. 민감 정보를 작업 payload에 넣지 않는다.
 
 
-## 기능 카탈로그 — 관제 Muse는 여기서 확인 (0.10.8)
+## 기능 카탈로그 — 관제 Muse는 여기서 확인 (0.10.9)
 
 관제 공간/Muse는 기억이나 옛 프롬프트로 기능을 추측하지 않는다. 작업 전
 릴레이 `GET /health`를 읽으면 `capabilities`에 실제 제공 기능이 전부 들어 있다:
