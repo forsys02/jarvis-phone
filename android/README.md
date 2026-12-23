@@ -1,4 +1,4 @@
-# 냥손 (Nyangson) 0.5.0 — 자비스 폰 단계1
+# 냥손 (Nyangson) 0.6.0 — 자비스 폰 단계1
 
 설계: `~/workspace/proactivity/jarvis-phone-only-design-20261223.md` 단계1
 (페어링 + snapshot + 승인된 탭/입력/스크롤/배치). 외부 의존성 0, Java 단일 패키지
@@ -7,7 +7,7 @@
 ## 빌드
 
 ```sh
-./build.sh   # 출력: ../dist/nyangson-0.5.0.apk + ../docs/ 복사 + MANIFEST sha256 갱신
+./build.sh   # 출력: ../dist/nyangson-0.6.0.apk + ../docs/ 복사 + MANIFEST sha256 갱신
 ```
 
 - SDK `~/android-tools/sdk` (build-tools 36, platforms android-37.0), JDK `~/android-tools/jdk`
@@ -83,3 +83,13 @@ POST {relay}/tasks/{id}/result      Authorization: Bearer <device_token>
 | `RoutineStore`/`RoutineScheduler`/`RoutineReceiver` | 루틴 폰 저장, AlarmManager 예약(정확 알람 폴백 표시), 재부팅·시간대 복구, 감사 로그 |
 | `RoutineManager` | routine_create/list/delete/set_enabled/run 처리, 예시 루틴(08:00 와이파이 끄기, 09:00 오늘자 뉴스공장) |
 | `SystemActions` | wifi/bluetooth(패널+접근성 검증)/dnd/volume/brightness/flashlight/youtube_play/notify |
+
+### 설치 모드 허가증 (0.6.0)
+
+설치 중 냥손↔설정↔앱 정보를 오갈 때 창 가드에 막히지 않도록, 사용자가 냥손 앱에서 직접 **“설치 도움 시작 (10분)”**을 누른 경우에만 10분짜리 허가증이 발급됩니다. 릴레이/Muse가 임의로 켤 수 없습니다.
+
+- 완화되는 것은 허용 패키지(냥손·설정·설치 프로그램·Play 스토어·브라우저 등) 전이 안의 창 가드뿐입니다.
+- snapshot은 요약·마스킹 모드(입력값 제외, 비밀번호 desc/hint까지 마스킹, 최대 30회·1초 간격)로만 받습니다. 허용 목록 밖 앱은 전체 화면 없이 패키지만 보고하고 멈춥니다.
+- 입력·좌표 탭은 설치 모드에서 금지되고, 탭은 정확한 허용 라벨(다음/계속/완료/열기/확인/닫기)만 됩니다.
+- 구매·결제·삭제·송금·비밀번호 위험 가드는 설치 모드에서도 그대로 고정됩니다. 제한된 설정 허용·설치 확인·지문/PIN은 본인이 직접 누릅니다.
+- 만료·상한 도달·사용자 중지 시 자동 폐기되고, 상시 알림과 앱 상태에 남은 시간이 표시됩니다.

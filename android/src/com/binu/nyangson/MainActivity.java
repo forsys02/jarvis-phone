@@ -99,6 +99,18 @@ public class MainActivity extends Activity {
 
         root.addView(button("4. 배터리 최적화 예외 요청", v -> requestBatteryExemption()));
 
+        TextView installLabel = new TextView(this);
+        installLabel.setText("설치 도움 (설치 모드 허가증)");
+        installLabel.setTextSize(16);
+        installLabel.setPadding(0, dp(16), 0, dp(4));
+        root.addView(installLabel);
+        TextView installHelp = new TextView(this);
+        installHelp.setText("설치 중 설정·앱 정보를 오갈 때만, 10분 동안 창 가드를 좁게 풀고 화면은 요약·마스킹으로만 읽어요. "
+                + "구매·결제·삭제·송금·비밀번호 차단은 그대로예요. 제한된 설정 허용·설치 확인·지문은 직접 눌러주세요.");
+        root.addView(installHelp);
+        root.addView(button("설치 도움 시작 (10분)", v -> { InstallMode.start(this); refresh(); }));
+        root.addView(button("설치 도움 중지", v -> { InstallMode.stop(this); refresh(); }));
+
         TextView relayLabel = new TextView(this);
         relayLabel.setText("5. 한 번에 연결 (접근성 켠 뒤, URL·코드 따로 입력 안 함)");
         relayLabel.setTextSize(16);
@@ -370,7 +382,11 @@ public class MainActivity extends Activity {
                     ? "✅ 접근성이 켜졌어요. 이제 배터리 예외를 확인하고, 마지막에 페어링 링크로 연결하세요."
                     : "아직 접근성이 꺼져 있어요. 1단계에서 냥손을 켜보고, “제한된 설정”이 뜨면 2단계 앱 정보에서 ⋮ → 제한된 설정 허용 후 3단계로 돌아오세요.");
         }
-        status.setText("상태: " + (connected ? RelayService.statusText : Config.lastStatus(this)));
+        String install = InstallMode.active(this)
+                ? "\n🛠 설치 도움 중 · 남은 " + Math.max(1, InstallMode.remainingMs(this) / 60000) + "분"
+                        + " · 화면 읽기 " + InstallMode.snapshotsUsed(this) + "/" + InstallMode.MAX_SNAPSHOTS
+                : "";
+        status.setText("상태: " + (connected ? RelayService.statusText : Config.lastStatus(this)) + install);
     }
 
     private boolean isAccessibilityEnabled() {

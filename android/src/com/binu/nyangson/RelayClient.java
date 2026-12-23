@@ -150,7 +150,7 @@ final class RelayClient {
         if (bearer != null && !bearer.isEmpty()) {
             conn.setRequestProperty("Authorization", "Bearer " + bearer);
         }
-        conn.setRequestProperty("X-Nyangson-Version", "0.5.0");
+        conn.setRequestProperty("X-Nyangson-Version", "0.6.0");
         return conn;
     }
 

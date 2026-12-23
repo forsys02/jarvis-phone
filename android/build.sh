@@ -11,7 +11,7 @@ BT="$SDK/build-tools/36.0.0"
 ANDROID_JAR="$SDK/platforms/android-37.0/android.jar"
 OUT_DIR="$(cd .. && pwd)/dist"
 DOCS_DIR="$(cd .. && pwd)/docs"
-APK="$OUT_DIR/nyangson-0.5.0.apk"
+APK="$OUT_DIR/nyangson-0.6.0.apk"
 KEYSTORE="$PWD/nyangson.keystore"
 # 주의: 아래 비밀번호는 실제 비밀이 아니다. 사이드로드 개발용 기본값이며,
 # 정식 배포 시에는 자기 키스토어+비밀번호로 교체할 것 (README 참고).
@@ -63,7 +63,7 @@ echo "[6/6] apksigner sign+verify"
 
 # GitHub Pages(docs/)에서 바로 받게 복사하고 MANIFEST sha256을 맞춘다.
 mkdir -p "$DOCS_DIR"
-cp "$APK" "$DOCS_DIR/nyangson-0.5.0.apk"
+cp "$APK" "$DOCS_DIR/nyangson-0.6.0.apk"
 SHA256="$(sha256sum "$APK" | cut -d' ' -f1)"
 if command -v python3 >/dev/null 2>&1 && [ -f "$DOCS_DIR/MANIFEST.json" ]; then
   SHA256="$SHA256" MANIFEST="$DOCS_DIR/MANIFEST.json" python3 - <<'PY'
@@ -72,7 +72,7 @@ path = os.environ["MANIFEST"]
 with open(path, encoding="utf-8") as f:
     manifest = json.load(f)
 manifest["sha256"] = os.environ["SHA256"]
-manifest["apk_url"] = "nyangson-0.5.0.apk"
+manifest["apk_url"] = "nyangson-0.6.0.apk"
 with open(path, "w", encoding="utf-8") as f:
     json.dump(manifest, f, ensure_ascii=False, indent=2)
     f.write("\n")
@@ -81,6 +81,6 @@ else
   echo "주의: python3/MANIFEST.json이 없어 sha256을 손으로 채워야 한다: $SHA256"
 fi
 
-ls -l "$APK" "$DOCS_DIR/nyangson-0.5.0.apk"
-sha256sum "$APK" "$DOCS_DIR/nyangson-0.5.0.apk"
+ls -l "$APK" "$DOCS_DIR/nyangson-0.6.0.apk"
+sha256sum "$APK" "$DOCS_DIR/nyangson-0.6.0.apk"
 echo "완료: $APK (+ docs/ 복사, MANIFEST sha256=$SHA256)"

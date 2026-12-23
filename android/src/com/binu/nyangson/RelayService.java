@@ -141,6 +141,10 @@ public class RelayService extends Service {
     }
 
     private Notification buildNotification(String text) {
+        if (InstallMode.active(this)) {
+            text = text + " · 설치 도움 중(남은 "
+                    + Math.max(1, InstallMode.remainingMs(this) / 60000) + "분)";
+        }
         Intent open = new Intent(this, MainActivity.class);
         PendingIntent openPi = PendingIntent.getActivity(this, 0, open,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
@@ -150,7 +154,7 @@ public class RelayService extends Service {
         return new Notification.Builder(this, CHANNEL)
                 .setContentTitle("냥손")
                 .setContentText(text)
-                .setSmallIcon(android.R.drawable.ic_menu_compass)
+                .setSmallIcon(R.drawable.ic_stat_nyangson)
                 .setContentIntent(openPi)
                 .setOngoing(true)
                 .addAction(new Notification.Action.Builder(null, "중지", stopPi).build())

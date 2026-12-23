@@ -104,8 +104,10 @@ public class HandService extends AccessibilityService {
             }
             String text = str(n.getText());
             String desc = str(n.getContentDescription());
-            // 비밀번호 칸은 내용을 절대 내보내지 않는다.
-            if (n.isPassword()) text = "***";
+            // 비밀번호 칸은 text뿐 아니라 desc/hint까지 내용을 절대 내보내지 않는다.
+            if (n.isPassword()) { text = "***"; desc = "***"; }
+            text = maskSensitive(truncate(text, 200));
+            desc = maskSensitive(truncate(desc, 200));
             Rect b = new Rect();
             n.getBoundsInScreen(b);
             boolean interesting = !text.isEmpty() || !desc.isEmpty() || n.isClickable();
@@ -120,7 +122,7 @@ public class HandService extends AccessibilityService {
                 if (isEditable(n)) o.put("editable", true);
                 if (n.isScrollable()) o.put("scrollable", true);
                 if (n.isFocused()) o.put("focused", true);
-                String hint = str(n.getHintText());
+                String hint = n.isPassword() ? "***" : maskSensitive(truncate(str(n.getHintText()), 200));
                 if (!hint.isEmpty()) o.put("hint", hint);
                 if (n.isPassword()) o.put("password", true);
                 nodes.put(o);
@@ -134,6 +136,80 @@ public class HandService extends AccessibilityService {
         out.put("nodes", nodes);
         out.put("truncated", truncated);
         return out;
+    }
+
+    /**
+     * 설치 모드용 요약 snapshot: 클릭 가능/입력칸/라벨만, 입력값 제외,
+     * 비밀번호·민감 패턴 마스킹, 긴 본문 절단. 전체 덤프보다 노출이 적다.
+     */
+    JSONObject snapshotSummary() throws Exception {
+        AccessibilityNodeInfo root = getRootInActiveWindow();
+        JSONObject out = new JSONObject();
+        out.put("mode", "summary");
+        out.put("captured_at", System.currentTimeMillis());
+        if (root == null) {
+            out.put("pkg", JSONObject.NULL);
+            out.put("nodes", new JSONArray());
+            out.put("error", "no_active_window");
+            return out;
+        }
+        out.put("pkg", String.valueOf(root.getPackageName()));
+        JSONArray nodes = new JSONArray();
+        ArrayDeque<AccessibilityNodeInfo> queue = new ArrayDeque<>();
+        queue.add(root);
+        boolean truncated = false;
+        StringBuilder hashSeed = new StringBuilder();
+        while (!queue.isEmpty()) {
+            AccessibilityNodeInfo n = queue.poll();
+            Rect b = new Rect();
+            n.getBoundsInScreen(b);
+            boolean editable = isEditable(n);
+            String text = n.isPassword() || editable ? "" : maskSensitive(truncate(str(n.getText()), 80));
+            String desc = n.isPassword() ? "***" : maskSensitive(truncate(str(n.getContentDescription()), 80));
+            boolean interesting = n.isClickable() || editable || !text.isEmpty() || !desc.isEmpty();
+            if (interesting && b.width() > 0 && b.height() > 0) {
+                if (nodes.length() >= 80) {
+                    truncated = true;
+                } else {
+                    JSONObject o = new JSONObject();
+                    if (!text.isEmpty()) o.put("text", text);
+                    if (!desc.isEmpty()) o.put("desc", desc);
+                    o.put("cls", shortClass(str(n.getClassName())));
+                    o.put("bounds", new JSONArray().put(b.left).put(b.top).put(b.right).put(b.bottom));
+                    o.put("clickable", n.isClickable());
+                    o.put("enabled", n.isEnabled());
+                    if (editable) o.put("editable", true);
+                    if (n.isPassword()) o.put("password", true);
+                    String hint = n.isPassword() ? "***" : maskSensitive(truncate(str(n.getHintText()), 80));
+                    if (!hint.isEmpty()) o.put("hint", hint);
+                    nodes.put(o);
+                    hashSeed.append(text).append('|').append(desc).append(';');
+                }
+            }
+            for (int i = 0; i < n.getChildCount(); i++) {
+                AccessibilityNodeInfo child = n.getChild(i);
+                if (child != null) queue.add(child);
+            }
+            n.recycle();
+        }
+        out.put("nodes", nodes);
+        out.put("truncated", truncated);
+        out.put("screen_hash", Integer.toHexString(hashSeed.toString().hashCode()));
+        return out;
+    }
+
+    private static String truncate(String s, int max) {
+        if (s == null) return "";
+        return s.length() <= max ? s : s.substring(0, max) + "…";
+    }
+
+    /** 이메일·전화·긴 숫자열(카드/계좌처럼 보이는 것) 마스킹. */
+    static String maskSensitive(String s) {
+        if (s == null || s.isEmpty()) return s == null ? "" : s;
+        s = s.replaceAll("[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}", "***@***");
+        s = s.replaceAll("01[016789][- ]?\\d{3,4}[- ]?\\d{4}", "***-****-****");
+        s = s.replaceAll("\\d[\\d -]{11,}\\d", "***");
+        return s;
     }
 
     // ---------- tap ----------

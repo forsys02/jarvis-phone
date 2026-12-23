@@ -21,6 +21,8 @@ import org.json.JSONObject;
  *                            -> steps[{action:type_text, value, target, clear}]
  *                              비밀번호 칸/위험 라벨 칸은 HandService가 다시 막는다.
  * 창 가드: target_package가 있으면 현재 앱이 일치해야 한다. 어긋나면 즉시 중단.
+ * 설치 모드(사용자가 앱에서 직접 켠 10분 허가증)에서는 허용 패키지 전이에 한해
+ * 창 가드만 완화하고 snapshot은 요약·마스킹으로 받는다. 위험 가드는 그대로다.
  * 위험 가드: 릴레이가 enqueue에서 막고, 여기서도 라벨/비밀번호 칸을 다시 막으며,
  * 실제 노드 글자는 HandService가 한 번 더 검사한다.
  */
@@ -301,7 +303,7 @@ final class JobExecutor {
                 if (stop.stopped()) throw new IllegalStateException("stopped_by_user");
                 JSONObject step = steps.getJSONObject(i);
                 String action = step.optString("action", "");
-                guard(hand, targetPkg, action, step);
+                guard(ctx, hand, targetPkg, action, step);
                 JSONObject r = runStep(ctx, hand, action, step, stop, job.optString("routine_id", ""));
                 r.put("action", action);
                 stepResults.put(r);
@@ -336,7 +338,25 @@ final class JobExecutor {
         }
     }
 
-    private static void guard(HandService hand, String targetPkg, String action, JSONObject step) {
+    private static void guard(Context ctx, HandService hand, String targetPkg, String action, JSONObject step) {
+        if (hand != null && InstallMode.active(ctx)) {
+            // 설치 모드: 입력/좌표 탭 금지, 탭은 정확한 허용 라벨만.
+            if ("type_text".equals(action) || "tap_xy".equals(action)) {
+                throw new SecurityException("install_mode_action_blocked: " + action);
+            }
+            if ("tap_text".equals(action) && !InstallMode.tapLabelAllowed(step.optString("text", ""))) {
+                throw new SecurityException("install_mode_tap_not_allowed: " + step.optString("text", ""));
+            }
+            String cur = hand.currentPackage();
+            if (("snapshot".equals(action) || "wait_text".equals(action)
+                    || "tap_text".equals(action) || "back".equals(action))
+                    && InstallMode.packageAllowed(cur)) {
+                return;  // 허용 전이 안에서는 창 가드 완화
+            }
+            if ("snapshot".equals(action) && !InstallMode.packageAllowed(cur)) {
+                return;  // runStep에서 패키지만 보고하고 멈춘다
+            }
+        }
         if (targetPkg.isEmpty() || hand == null) return;
         if (isSystemAction(action) || "checkpoint".equals(action)) return;
         if ("wait".equals(action)) return;
@@ -366,6 +386,26 @@ final class JobExecutor {
         }
         switch (action) {
             case "snapshot":
+                if (InstallMode.active(ctx)) {
+                    String cur = hand.currentPackage();
+                    if (!InstallMode.packageAllowed(cur)) {
+                        JSONObject out = new JSONObject();
+                        out.put("ok", false);
+                        out.put("mode", "summary");
+                        out.put("pkg", cur == null ? JSONObject.NULL : cur);
+                        out.put("nodes", new JSONArray());
+                        out.put("error", "install_mode_outside_allowlist");
+                        out.put("install_mode_remaining_ms", InstallMode.remainingMs(ctx));
+                        return out;
+                    }
+                    InstallMode.consumeSnapshot(ctx);
+                    JSONObject summary = hand.snapshotSummary();
+                    summary.put("ok", true);
+                    summary.put("install_mode", true);
+                    summary.put("install_mode_remaining_ms", InstallMode.remainingMs(ctx));
+                    summary.put("install_mode_snapshots_used", InstallMode.snapshotsUsed(ctx));
+                    return summary;
+                }
                 return hand.snapshot();
             case "tap_text":
                 return hand.tapText(step.optString("text", ""), step.optBoolean("exact", false));
@@ -424,7 +464,7 @@ final class JobExecutor {
             throw new IllegalStateException("checkpoint_no_relay_stop");
         }
         RelayClient client = new RelayClient(Config.relayUrl(ctx), Config.deviceToken(ctx));
-        JSONObject snapshot = hand == null ? null : hand.snapshot();
+        JSONObject snapshot = hand == null ? null : (InstallMode.active(ctx) ? hand.snapshotSummary() : hand.snapshot());
         String cpId = client.postCheckpoint(routineId, question, snapshot);
         out.put("checkpoint_id", cpId);
         long deadline = System.currentTimeMillis() + timeoutSec * 1000L;
