@@ -2,7 +2,7 @@
 
 기능 카탈로그: `GET /health`의 `capabilities`에 화면/시스템/루틴/page2 부스터 액션·payload·제한·속도 규칙·가드·미지원이 전부 들어 있다. 관제 Muse는 작업 전 이걸 읽는다.
 
-현재 릴레이 버전 — 릴레이 **0.10.2** · 관제 공간 안내 **0.10.2** · 프로토콜 **1.0** (`versions.json` 원본, `tools/sync_versions.py` 전파. health로 공간 업데이트 버튼에 제공)
+현재 릴레이 버전 — 릴레이 **0.10.3** · 관제 공간 안내 **0.10.3** · 프로토콜 **1.0** (`versions.json` 원본, `tools/sync_versions.py` 전파. health로 공간 업데이트 버튼에 제공)
 
 Muse ↔ 폰(APK) 사이 작업 큐. 폰이 밖으로 폴링하는 아웃바운드 방식이라
 폰에 인바운드 포트를 열지 않는다. Python 표준 라이브러리만 쓴다.
@@ -76,8 +76,8 @@ RELAY_PORT=8787 RELAY_DATA=./relay_data.json python3 relay.py
 - 단계1은 내용 암호화(E2E) 전 단계다. 민감 정보·비밀번호·토큰을
   작업 payload에 넣지 않는다.
 
-- 터널은 하나로 고정한다: ① 내 도메인 HTTPS 리버스 프록시(VM에서 TLS 종료) ② 내 도메인 네임드 터널 ③ 무료 퀵터널 `localhost.run`(`lhr.life`) 하나만. 업체를 바꾸면 사이트 정보 공유 카드가 도메인마다 새로 뜨고 주소도 바뀔 수 있으므로, 변경 이유와 새 도메인을 먼저 알리고 승인받는다.
-- 고정 주소가 기본이다. 퀵터널 주소가 바뀌거나 VM이 리셋되면 랑데부 포인터(0.7.0)로 폰이 자동 재연결한다. 공간 상태 카드에 현재 URL·변경 여부·health·복사 버튼·랑데부 켜짐 여부를 보여준다.
+- 주소는 DDNS처럼 고정한다: ① 내 서버 리버스 프록시+역 SSH 터널 ② Cloudflare 네임드 터널(고정 호스트네임) ③ DDNS(DuckDNS)는 공인 인바운드+TLS 실측 시만 ④ 퀵터널은 임시 시험용+랑데부 동반 시만. `tools/fixed_relay.py ensure`를 부팅 직후+1분마다 돌리고 설정·키는 홈 폴더에 둔다.
+- VM이 교체돼도 고정 주소는 그대로다. 첫 keepalive가 커넥터를 다시 띄워 같은 주소가 살아난다. 랑데부는 퀵터널 폴백용이다. 공간 상태 카드에 고정 URL·health·복사 버튼을 보여준다.
 - E2E가 아니므로 릴레이 VM은 평문을 보고, 제3자 터널 제공자는 TLS 종료 지점에서 작업·결과를 볼 수 있다. 장기 사용은 VM에서 TLS가 종료되는 내 도메인 주소를 쓴다.
 - 키워드 가드는 라벨 기반이라 아이콘·이미지 버튼과 다른 표현을 놓칠 수 있다. 승인 카드의 대상 앱·라벨 확인과 중지 버튼이 함께 있어야 한다.
 
@@ -96,6 +96,41 @@ python3 -m unittest test_relay -v
   Muse가 `GET /checkpoints`로 보고 `POST /checkpoints/{id}/decision`
   (continue/branch/stop/ask_user)으로 답한다. 폰은 `GET /checkpoints/{id}`로
   판단을 받아 이어 실행한다. snapshot은 판단 후 릴레이에서 지운다.
+
+## 고정 주소 — DDNS처럼 (릴레이 0.10.3)
+
+폰은 고정 HTTPS 주소 하나만 압니다. VM이 교체돼도 주소는 바뀌지 않고,
+홈 폴더에 남은 설정으로 첫 keepalive가 그 주소를 지금 VM에 다시 연결합니다.
+
+```bash
+# ① 내 서버가 있으면 (권장): 서버 nginx가 고정 도메인을 127.0.0.1:18787로 프록시
+python3 tools/fixed_relay.py init --mode ssh-reverse \
+    --fixed-url https://relay.example.com/phone-relay \
+    --ssh-host server.example.com --ssh-user me --remote-port 18787
+
+# ② 내 도메인+Cloudflare면: 네임드 터널 고정 호스트네임 (토큰은 파일로만)
+python3 tools/fixed_relay.py init --mode cloudflare-named \
+    --fixed-url https://relay.example.com \
+    --cloudflare-token-file ~/.config/nyangson/cloudflare-token
+
+# ③ DuckDNS는 공인 IP+포트포워딩+TLS가 실측될 때만
+python3 tools/fixed_relay.py init --mode duckdns \
+    --fixed-url https://me.duckdns.org \
+    --duckdns-domain me --duckdns-token-file ~/.config/nyangson/duckdns-token
+
+python3 tools/fixed_relay.py ensure   # 부팅 직후 + 1분 cron에서 반복
+python3 tools/fixed_relay.py status
+```
+
+- `ensure`는 로컬 릴레이와 고정 주소 health를 실제로 확인하고, 고정 주소가
+  안 닿을 때만 커넥터(역 SSH/네임드 터널)를 다시 띄우거나 DDNS 레코드를
+  갱신한 뒤 health가 돌아올 때까지 기다립니다. 실패하면 실패로 보고합니다.
+- DDNS 자체는 DNS 레코드만 바꿉니다. 인바운드 길이 없으면 이름만으로는
+  닿지 않으므로, 그 경우 ①/②가 정답입니다.
+- 설정(`~/.config/nyangson/fixed-relay.json`, 600)·SSH 키·토큰 파일은 홈
+  폴더에 둡니다. VM 교체에도 남아 재페어링·링크 탭 없이 같은 주소가 삽니다.
+- 퀵터널은 임시 시험용입니다. 쓸 수밖에 없으면 랑데부 포인터를 동반하고,
+  고정 주소로 옮기는 것을 남은 작업으로 표시합니다.
 
 ## 랑데부 포인터 (0.7.0) — VM 리셋·주소 변경 자동 재연결
 

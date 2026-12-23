@@ -57,8 +57,8 @@ import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs, quote
 
-VERSION = "0.10.2"
-BLUEPRINT_VERSION = "0.10.2"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
+VERSION = "0.10.3"
+BLUEPRINT_VERSION = "0.10.3"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
 SPACE_VERSION = BLUEPRINT_VERSION  # 같은 값의 별칭
 PROTOCOL_VERSION = "1.0"  # APK-릴레이 규약. 메이저가 다르면 호환 불가
 UPDATE_MANIFEST_URL = os.environ.get(

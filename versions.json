@@ -8,9 +8,9 @@
     "version": "1.0"
   },
   "relay": {
-    "version": "0.10.2"
+    "version": "0.10.3"
   },
   "space": {
-    "version": "0.10.2"
+    "version": "0.10.3"
   }
 }
