@@ -5,6 +5,7 @@ dist/*.idsig
 # 릴레이 런타임 데이터 (토큰 해시 포함 — 커밋 금지)
 relay/relay_data.json
 relay/relay_data.json.tmp
+relay/relay.log
 relay_data.json
 relay_data.json.tmp
 
