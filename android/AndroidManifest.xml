@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.binu.nyangson"
-    android:versionCode="19"
-    android:versionName="0.10.6">
+    android:versionCode="20"
+    android:versionName="0.10.7">
 
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35" />
 
@@ -25,6 +25,8 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
     <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" />
+    <!-- 고정 주소에서 새 APK를 가져와 설치 화면 열기 (설치 확인은 본인) -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <!-- open_app: 런처 인텐트가 있는 앱만 보이게 (QUERY_ALL_PACKAGES 안 씀) -->
     <queries>
@@ -108,5 +110,10 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="User-paired relay polling that executes accessibility actions the user approved" />
         </service>
+        <provider
+            android:name=".ApkProvider"
+            android:authorities="com.binu.nyangson.apkprovider"
+            android:exported="false"
+            android:grantUriPermissions="true" />
     </application>
 </manifest>
