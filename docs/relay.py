@@ -70,9 +70,9 @@ import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.error import URLError
 from urllib.parse import urlparse, parse_qs, quote, urljoin
-from urllib.request import Request, urlopen
+from urllib.request import ProxyHandler, Request, build_opener, urlopen
 
-VERSION = "0.10.4"
+VERSION = "0.10.5"
 BLUEPRINT_VERSION = "0.10.10"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
 SPACE_VERSION = BLUEPRINT_VERSION  # 같은 값의 별칭
 PROTOCOL_VERSION = "1.0"  # APK-릴레이 규약. 메이저가 다르면 호환 불가
@@ -941,10 +941,44 @@ def _version_tuple(v):
         return None
 
 
+def _proxies_from_etc_environment(path="/etc/environment"):
+    """시스템 프록시 설정을 지금 값으로 다시 읽는다.
+
+    Muse VM의 egress 프록시 자격은 교체될 수 있어, 오래 사는 릴레이
+    프로세스가 시작 때 받은 환경변수 프록시는 낡아서 실패한다. 값은
+    로그·상태에 남기지 않는다.
+    """
+    proxies = {}
+    try:
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                key, value = line.split("=", 1)
+                key = key.strip().lower()
+                if key in ("http_proxy", "https_proxy", "all_proxy"):
+                    proxies[key[:-6]] = value.strip().strip('"').strip("'")
+    except OSError:
+        pass
+    return proxies
+
+
 def _fetch_bytes(url, max_bytes, timeout=15):
     req = Request(url, headers={"User-Agent": "nyangson-relay-autoupdate"})
-    with urlopen(req, timeout=timeout) as resp:
-        data = resp.read(max_bytes + 1)
+    try:
+        with urlopen(req, timeout=timeout) as resp:
+            data = resp.read(max_bytes + 1)
+    except URLError:
+        # 낡은 프록시 환경변수로 실패했을 수 있다: 시스템 설정을 새로
+        # 읽어 한 번만 다시 시도한다.
+        proxies = _proxies_from_etc_environment()
+        if not proxies:
+            raise
+        opener = build_opener(ProxyHandler(proxies))
+        req = Request(url, headers={"User-Agent": "nyangson-relay-autoupdate"})
+        with opener.open(req, timeout=timeout) as resp:
+            data = resp.read(max_bytes + 1)
     if len(data) > max_bytes:
         raise ValueError("too_large")
     return data
@@ -1073,7 +1107,12 @@ class SelfUpdater:
             return
         while not self._stop.is_set():
             result = self.check_once()
-            wait = 60 if result == "deferred_busy" else self.interval
+            if result == "deferred_busy":
+                wait = 60
+            elif result.startswith(("check_failed", "download_failed")):
+                wait = 600  # 일시 실패는 6시간 기다리지 않고 10분 뒤 재시도
+            else:
+                wait = self.interval
             if self._stop.wait(wait):
                 return
 

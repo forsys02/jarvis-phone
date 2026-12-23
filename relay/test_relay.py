@@ -72,7 +72,7 @@ class RelayTest(unittest.TestCase):
         status, body = call(self.base, "GET", "/health")
         self.assertEqual(status, 200)
         self.assertTrue(body["ok"])
-        self.assertEqual(body["version"], "0.10.4")
+        self.assertEqual(body["version"], "0.10.5")
         self.assertEqual(body["blueprint_version"], "0.10.10")
         self.assertEqual(body["space_prompt_version"], "0.10.10")
         self.assertTrue(body["update_manifest_url"].endswith("/MANIFEST.json"))
@@ -564,6 +564,20 @@ class AutoUpdateTest(unittest.TestCase):
             fetch=lambda url, max_bytes: files[url], restart=boom)
         self.assertEqual(up.check_once(), "restart_failed_rolled_back")
         self.assertIn(relay_mod.VERSION, self.target_text())
+
+
+class FetchProxyTest(unittest.TestCase):
+    def test_etc_environment_proxies_parsed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "environment")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write('# comment\nhttps_proxy="http://proxy.test:3128"\n'
+                        "HTTP_PROXY=http://proxy.test:3128\nOTHER=x\n")
+            proxies = relay_mod._proxies_from_etc_environment(path)
+            self.assertEqual(proxies, {"https": "http://proxy.test:3128",
+                                       "http": "http://proxy.test:3128"})
+            self.assertEqual(
+                relay_mod._proxies_from_etc_environment(path + ".none"), {})
 
 
 class LiveStatusTest(unittest.TestCase):
