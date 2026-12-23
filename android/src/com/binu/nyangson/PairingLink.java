@@ -9,6 +9,9 @@ import java.util.regex.Pattern;
  * 한 번에 페어링: URL과 6자리 코드를 따로 입력하지 않는다.
  * 아래 중 아무거나 통째로 붙여넣거나, 링크를 탭하면 된다.
  *   nyangson://pair?relay=https%3A%2F%2Frelay.example.com&code=123456
+ *       &rendezvous=https%3A%2F%2Fexample.github.io%2Frendezvous.json (선택)
+ *   nyangson://rendezvous?pointer=https%3A%2F%2F... (이미 페어링된 폰에
+ *       랑데부 자동 재연결만 켜기, 재페어링 없음)
  *   https://relay.example.com/phone-relay/pair?code=123456
  *   (채팅 문장 통째로) 릴레이 https://relay.example.com 코드 123456
  */
@@ -16,9 +19,14 @@ final class PairingLink {
     static final class Parsed {
         final String relayUrl;
         final String code;
+        final String rendezvousUrl;
         Parsed(String relayUrl, String code) {
+            this(relayUrl, code, null);
+        }
+        Parsed(String relayUrl, String code, String rendezvousUrl) {
             this.relayUrl = relayUrl;
             this.code = code;
+            this.rendezvousUrl = rendezvousUrl;
         }
     }
 
@@ -30,6 +38,8 @@ final class PairingLink {
             Pattern.compile("[?&]code=(\\d{6})(?:&|$)");
     private static final Pattern QUERY_RELAY_RE =
             Pattern.compile("[?&]relay=([^&\\s]+)");
+    private static final Pattern QUERY_RENDEZVOUS_RE =
+            Pattern.compile("[?&](?:rendezvous|pointer)=([^&\\s]+)");
 
     private PairingLink() {}
 
@@ -42,6 +52,9 @@ final class PairingLink {
         String relay = null;
         String code = null;
 
+        String rendezvous = null;
+        Matcher vm = QUERY_RENDEZVOUS_RE.matcher(text);
+        if (vm.find()) rendezvous = stripTrailing(decode(vm.group(1)).trim());
         Matcher rm = QUERY_RELAY_RE.matcher(text);
         if (rm.find()) relay = decode(rm.group(1));
         Matcher cm = QUERY_CODE_RE.matcher(text);
@@ -63,9 +76,9 @@ final class PairingLink {
             Matcher dm = CODE_RE.matcher(withoutUrl);
             if (dm.find()) code = dm.group(1);
         }
-        if (code == null && relay == null) return null;
+        if (code == null && relay == null && rendezvous == null) return null;
         if (relay != null) relay = stripTrailing(relay.trim());
-        return new Parsed(relay, code);
+        return new Parsed(relay, code, rendezvous);
     }
 
     private static String stripTrailing(String s) {

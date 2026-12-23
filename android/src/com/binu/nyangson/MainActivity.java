@@ -36,6 +36,7 @@ public class MainActivity extends Activity {
     private EditText codeInput;
     private LinearLayout manualBox;
     private boolean pairingInProgress;
+    private String pendingRendezvousUrl;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable refresher = new Runnable() {
         @Override public void run() {
@@ -130,6 +131,14 @@ public class MainActivity extends Activity {
         root.addView(pairInput);
         root.addView(button("붙여넣은 링크로 연결", v -> connectFromText(pairInput.getText().toString())));
 
+        TextView rendezvousHelp = new TextView(this);
+        rendezvousHelp.setText("VM이 리셋되거나 터널 주소가 바뀌어도, 랑데부 자동 재연결이 켜져 있으면 "
+                + "냥손이 고정 주소에서 서명된 새 릴레이 주소를 읽어 스스로 갈아탑니다. 재페어링·탭이 필요 없어요. "
+                + "페어링 링크에 랑데부 주소가 들어 있으면 자동으로 켜집니다.");
+        rendezvousHelp.setPadding(0, dp(12), 0, 0);
+        root.addView(rendezvousHelp);
+        root.addView(button("복사한 랑데부 주소로 자동 재연결 켜기", v -> enableRendezvousFromClipboard()));
+
         root.addView(button("직접 입력 (링크가 안 될 때만)", v ->
                 manualBox.setVisibility(manualBox.getVisibility() == android.view.View.VISIBLE
                         ? android.view.View.GONE : android.view.View.VISIBLE)));
@@ -195,15 +204,53 @@ public class MainActivity extends Activity {
         handlePairingIntent(intent);
     }
 
-    /** nyangson://pair?relay=...&code=... 링크 탭 = 그 자리에서 자동 연결. */
+    /** nyangson://pair?relay=...&code=... 링크 탭 = 그 자리에서 자동 연결.
+     *  nyangson://rendezvous?pointer=... 탭 = 이미 페어링된 폰에 자동 재연결만 켜기. */
     private void handlePairingIntent(Intent intent) {
         if (intent == null || intent.getData() == null) return;
         PairingLink.Parsed parsed = PairingLink.parse(intent.getDataString());
-        if (parsed != null && parsed.code != null) {
+        if (parsed == null) return;
+        if (parsed.code != null) {
             if (pairInput != null) pairInput.setText(intent.getDataString());
             intent.setData(null);  // 1회용 코드라 재개 때 다시 쓰지 않는다
             connectParsed(parsed);
+        } else if (parsed.rendezvousUrl != null) {
+            intent.setData(null);
+            enableRendezvous(parsed.rendezvousUrl);
         }
+    }
+
+    private void enableRendezvous(String pointerUrl) {
+        if (pointerUrl == null || !pointerUrl.startsWith("https://")) {
+            status.setText("랑데부 주소는 https 주소여야 해요. Muse가 준 링크를 통째로 복사해주세요.");
+            return;
+        }
+        Config.saveRendezvousUrl(this, pointerUrl);
+        status.setText("상태: 랑데부 자동 재연결 켜짐 — 주소가 바뀌면 스스로 갈아탑니다.");
+        if (Config.configured(this)) {
+            Config.setDesiredOn(this, true);
+            RelayService.start(this);
+        }
+        refresh();
+    }
+
+    private void enableRendezvousFromClipboard() {
+        ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+        ClipData clip = cm == null ? null : cm.getPrimaryClip();
+        if (clip == null || clip.getItemCount() == 0) {
+            status.setText("복사한 내용이 없어요. Muse가 준 랑데부 링크를 먼저 복사해주세요.");
+            return;
+        }
+        CharSequence text = clip.getItemAt(0).coerceToText(this);
+        PairingLink.Parsed parsed = text == null ? null : PairingLink.parse(text.toString());
+        String pointer = parsed == null ? null
+                : parsed.rendezvousUrl != null ? parsed.rendezvousUrl
+                : parsed.code == null ? parsed.relayUrl : null;
+        if (pointer == null) {
+            status.setText("랑데부 주소를 찾지 못했어요. Muse가 준 링크를 통째로 복사해주세요.");
+            return;
+        }
+        enableRendezvous(pointer);
     }
 
     private void connectFromClipboard() {
@@ -238,6 +285,7 @@ public class MainActivity extends Activity {
             status.setText("링크에 릴레이 주소가 없어요. 링크를 통째로 다시 받아주세요.");
             return;
         }
+        pendingRendezvousUrl = parsed.rendezvousUrl;
         urlInput.setText(url);
         codeInput.setText(parsed.code);
         connect();
@@ -298,8 +346,10 @@ public class MainActivity extends Activity {
         String device = deviceName();
         new Thread(() -> {
             try {
-                String token = RelayClient.claim(url, code, device);
-                Config.savePairing(this, url, token);
+                RelayClient.ClaimResult claimed = RelayClient.claim(url, code, device);
+                Config.savePairing(this, url, claimed.deviceToken, claimed.pairId,
+                        claimed.rendezvousUrl != null
+                                ? claimed.rendezvousUrl : pendingRendezvousUrl);
                 runOnUiThread(() -> {
                     pairingInProgress = false;
                     codeInput.setText("");
@@ -376,7 +426,9 @@ public class MainActivity extends Activity {
         checklist.setText(
                 (a11y ? "✅" : "⬜") + " 접근성 켜짐\n"
                         + (battery ? "✅" : "⬜") + " 배터리 최적화 예외\n"
-                        + (connected ? "✅" : "⬜") + " 릴레이 연결 중");
+                        + (connected ? "✅" : "⬜") + " 릴레이 연결 중\n"
+                        + (!Config.rendezvousUrl(this).isEmpty() ? "✅" : "⬜")
+                        + " 랑데부 자동 재연결 (VM 리셋·주소 변경)");
         if (wizardGuide != null) {
             wizardGuide.setText(a11y
                     ? "✅ 접근성이 켜졌어요. 이제 배터리 예외를 확인하고, 마지막에 페어링 링크로 연결하세요."

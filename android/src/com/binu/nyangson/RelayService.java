@@ -24,7 +24,11 @@ public class RelayService extends Service {
     private static final String CHANNEL = "nyangson_relay";
     private static final int NOTIF_ID = 1;
     private static final long POLL_IDLE_MS = 3_000;
-    private static final long POLL_ERROR_MS = 10_000;
+    /** 연결 오류 백오프: 2→4→8→16→30초. VM 리셋 복구를 빨리 감지한다. */
+    private static final long[] POLL_BACKOFF_MS = {2_000, 4_000, 8_000, 16_000, 30_000};
+    /** 연속 실패 이만큼이면 랑데부 포인터에서 새 주소를 찾아본다. */
+    private static final int RENDEZVOUS_AFTER_FAILURES = 3;
+    private static final long RENDEZVOUS_MIN_INTERVAL_MS = 60_000;
 
     static volatile boolean running;
     static volatile String statusText = "중지됨";
@@ -73,6 +77,8 @@ public class RelayService extends Service {
 
     private void loop() {
         running = true;
+        int failures = 0;
+        long lastRendezvousAt = 0;
         try {
             while (!stopRequested) {
                 try {
@@ -85,6 +91,7 @@ public class RelayService extends Service {
                             Config.relayUrl(this), Config.deviceToken(this));
                     setStatus("대기 중 (릴레이 폴링)");
                     JSONObject task = client.pollTask();
+                    failures = 0;
                     if (task == null) {
                         sleep(POLL_IDLE_MS);
                         continue;
@@ -101,7 +108,14 @@ public class RelayService extends Service {
                             : "작업 실패: " + result.optString("error", ""));
                     updateNotification("대기 중");
                 } catch (RelayClient.UnauthorizedException e) {
-                    // 토큰 거부: 재시도해도 안 풀린다. 새 페어링 코드를 받아야 한다.
+                    // 주소가 낡아 엉뚱한 릴레이에 붙은 경우일 수 있다.
+                    // 랑데부 포인터로 새 주소를 한 번 찾아보고, 주소가 실제로
+                    // 바뀔 때만 계속한다. 그래도 거부면 토큰 자체가 죽은 것이라
+                    // 재페어링이 필요하다.
+                    if (tryRendezvous("토큰 거부")) {
+                        failures = 0;
+                        continue;
+                    }
                     Config.setDesiredOn(this, false);
                     setStatus("기기 토큰 거부됨 — 새 페어링 코드를 입력하세요");
                     stopRequested = true;
@@ -110,12 +124,48 @@ public class RelayService extends Service {
                     break;
                 } catch (Exception e) {
                     if (stopRequested) break;
+                    failures++;
+                    // VM 리셋/터널 주소 변경: 연속 실패하면 고정 랑데부
+                    // 포인터를 읽어 서명 검증 후 주소만 갈아탄다(탭 0번).
+                    long now = System.currentTimeMillis();
+                    if (failures >= RENDEZVOUS_AFTER_FAILURES
+                            && now - lastRendezvousAt >= RENDEZVOUS_MIN_INTERVAL_MS) {
+                        lastRendezvousAt = now;
+                        if (tryRendezvous("연결 실패 " + failures + "회")) {
+                            failures = 0;
+                            continue;
+                        }
+                    }
                     setStatus("연결 오류, 재시도 대기: " + e.getMessage());
-                    sleep(POLL_ERROR_MS);
+                    sleep(POLL_BACKOFF_MS[Math.min(failures - 1, POLL_BACKOFF_MS.length - 1)]);
                 }
             }
         } finally {
             running = false;
+        }
+    }
+
+    /**
+     * 랑데부 포인터에서 새 릴레이 주소를 받아 검증 후 적용한다.
+     * 주소가 실제로 바뀌었을 때만 true. 포인터가 없거나 검증에 실패하면
+     * 기존 주소를 그대로 두고 false (옛 주소 재시도는 백오프로 계속된다).
+     */
+    private boolean tryRendezvous(String reason) {
+        String pointerUrl = Config.rendezvousUrl(this);
+        if (pointerUrl.isEmpty() || !Config.configured(this)) return false;
+        try {
+            RelayClient.Pointer pointer = RelayClient.fetchRendezvous(
+                    pointerUrl, Config.deviceToken(this),
+                    Config.pairId(this), Config.rendezvousSeq(this));
+            boolean changed = !pointer.relayUrl.equals(Config.relayUrl(this));
+            Config.applyRendezvous(this, pointer.relayUrl, pointer.pairId, pointer.seq);
+            setStatus(changed
+                    ? "새 릴레이 주소로 자동 재연결 중 (" + reason + ")"
+                    : "랑데부 확인: 주소 그대로 (" + reason + ")");
+            return changed;
+        } catch (Exception e) {
+            setStatus("랑데부 포인터 확인 실패(" + e.getMessage() + ") — 기존 주소로 재시도");
+            return false;
         }
     }
 

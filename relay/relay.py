@@ -15,12 +15,23 @@ Env:
   RELAY_PUBLIC_URL      public HTTPS relay URL; used to build one-tap pairing_link
   RELAY_RESULT_TTL      seconds a completed result is kept before purge
                         (default 3600; also purged once Muse reads it)
+  RELAY_RENDEZVOUS_URL  fixed HTTPS URL of the signed rendezvous pointer
+                        file (e.g. a GitHub Pages JSON). Included in the
+                        pairing link so the phone can find the relay again
+                        after a VM reset / quick-tunnel address change,
+                        without re-pairing. See README "랑데부 포인터".
 
 API (JSON, Authorization: Bearer <token>):
   GET  /health                     -> {ok, version, ...counts}
-  POST /pair/new {relay_url?}      -> {pair_id, code, muse_token, expires_at,
+  POST /pair/new {relay_url?, rendezvous_url?}
+                                   -> {pair_id, code, muse_token, expires_at,
                                        pairing_link, pairing_text}  (one-tap pairing)
-  POST /pair/claim {code, device}  -> {pair_id, device_token, device}
+  POST /pair/claim {code, device}  -> {pair_id, device_token, device,
+                                       rendezvous_url}
+  POST /rendezvous/pointer {relay_url, pair_id?}   (admin only)
+                                   -> signed pointer JSON to publish at the
+                                      fixed rendezvous URL. The phone verifies
+                                      the HMAC before switching relay address.
   POST /tasks          (muse)      -> task   (idempotency_key supported)
   GET  /tasks/next     (device)    -> task | 204   (?timeout=5 long-poll, max 10)
   POST /tasks/{id}/result (device) -> task
@@ -46,7 +57,7 @@ import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs, quote
 
-VERSION = "0.6.0"
+VERSION = "0.7.0"
 ALLOWED_ACTIONS = {"snapshot", "tap", "type", "scroll", "wait",
                    "wait_text", "back", "home", "open_app", "deep_link", "batch",
                    "wifi_on", "wifi_off", "bluetooth_on", "bluetooth_off",
@@ -134,7 +145,16 @@ class Relay:
         return self._pair_by_token(token, "device_token_hash")
 
     # ---- pairing ------------------------------------------------------
-    def pair_new(self, relay_url=None):
+    @staticmethod
+    def _valid_https_url(url):
+        return (isinstance(url, str) and url.startswith("https://")
+                and len(url) <= 2048 and not any(c.isspace() for c in url))
+
+    def pair_new(self, relay_url=None, rendezvous_url=None):
+        rendezvous = (rendezvous_url
+                      or os.environ.get("RELAY_RENDEZVOUS_URL") or "").strip().rstrip("/")
+        if rendezvous and not self._valid_https_url(rendezvous):
+            rendezvous = ""  # bad pointer URL: pairing still works, no auto-reconnect
         code = "%06d" % secrets.randbelow(1_000_000)
         muse_token = secrets.token_urlsafe(32)
         pair_id = uuid.uuid4().hex
@@ -148,6 +168,8 @@ class Relay:
                 "muse_token_hash": _hash(muse_token),
                 "device_token_hash": None,
                 "device": None,
+                "rendezvous_url": rendezvous or None,
+                "rendezvous_seq": 0,
                 "created_at": _now(),
             }
             self.store.save_locked()
@@ -158,6 +180,9 @@ class Relay:
         public = (relay_url or os.environ.get("RELAY_PUBLIC_URL") or "").strip().rstrip("/")
         if public.startswith(("https://", "http://")):
             link = "nyangson://pair?relay=%s&code=%s" % (quote(public, safe=""), code)
+            if rendezvous:
+                link += "&rendezvous=" + quote(rendezvous, safe="")
+                result["rendezvous_url"] = rendezvous
             result["relay_url"] = public
             result["pairing_link"] = link
             result["pairing_text"] = "냥손 한 번에 연결: " + link
@@ -198,9 +223,56 @@ class Relay:
                 self._claim_failures.pop(client_ip, None)
                 return {"pair_id": pair["pair_id"],
                         "device_token": device_token,
-                        "device": pair["device"]}, None
+                        "device": pair["device"],
+                        "rendezvous_url": pair.get("rendezvous_url")}, None
         self._claim_failed(client_ip)
         return None, (404, "code_not_found")
+
+    # ---- rendezvous pointer (VM reset / tunnel address change) --------
+    def rendezvous_pointer(self, relay_url, pair_id=None):
+        """Signed pointer the phone can trust from a fixed public URL.
+
+        The VM may be reset and a quick-tunnel address changes with it; the
+        phone only knows the old address. Muse republishes this JSON at the
+        fixed rendezvous URL (own domain / GitHub Pages) after every boot or
+        address change. The phone fetches it after repeated poll failures,
+        verifies the HMAC, and swaps only the relay address — the device
+        token in relay_data.json survives the reset, so no re-pairing and
+        no user tap is needed.
+
+        Key: SHA-256(device_token) raw bytes. The phone derives it from its
+        token; the relay already stores exactly that hash, so no new secret
+        is stored. Anyone who can merely write the public pointer file
+        cannot forge a signature and redirect the phone (which would leak
+        the device token to a fake relay). seq is monotonic per pair so an
+        old pointer cannot be replayed over a newer one.
+        """
+        public = (relay_url or "").strip().rstrip("/")
+        if not self._valid_https_url(public):
+            return None, (400, "rendezvous_relay_url_must_be_https")
+        with self.store.lock:
+            pair = None
+            if pair_id:
+                pair = self.store.data["pairs"].get(str(pair_id))
+            else:
+                claimed = [p for p in self.store.data["pairs"].values()
+                           if p.get("device_token_hash")]
+                if claimed:
+                    pair = max(claimed, key=lambda p: p.get("claimed_at", 0))
+            if not pair:
+                return None, (404, "pair_not_found")
+            if not pair.get("device_token_hash"):
+                return None, (409, "pair_not_claimed_yet")
+            pair["rendezvous_seq"] = int(pair.get("rendezvous_seq", 0)) + 1
+            seq = pair["rendezvous_seq"]
+            issued_at = int(_now())
+            message = "nyangson-rendezvous-v1\n%s\n%s\n%d\n%d" % (
+                pair["pair_id"], public, seq, issued_at)
+            sig = hmac.new(bytes.fromhex(pair["device_token_hash"]),
+                           message.encode("utf-8"), hashlib.sha256).hexdigest()
+            self.store.save_locked()
+            return {"v": 1, "pair_id": pair["pair_id"], "relay_url": public,
+                    "seq": seq, "issued_at": issued_at, "sig": sig}, None
 
     # ---- tasks --------------------------------------------------------
     @classmethod
@@ -537,7 +609,8 @@ class Relay:
                         "result_purge_after_read": True,
                         "result_ttl_seconds": self.result_ttl,
                         "allowed_actions": sorted(ALLOWED_ACTIONS),
-                        "routines": True, "checkpoints": True}}
+                        "routines": True, "checkpoints": True,
+                        "rendezvous_pointer": True}}
 
 
 def make_handler(relay: Relay):
@@ -615,7 +688,15 @@ def make_handler(relay: Relay):
             if path == "/pair/new":
                 if not relay.admin_ok(self._token(), self.client_address[0]):
                     return self._send(403, {"error": "admin_only"})
-                return self._send(201, relay.pair_new(body.get("relay_url")))
+                return self._send(201, relay.pair_new(
+                    body.get("relay_url"), body.get("rendezvous_url")))
+            if path == "/rendezvous/pointer":
+                # Admin-only like /pair/new: never expose via public proxy.
+                if not relay.admin_ok(self._token(), self.client_address[0]):
+                    return self._send(403, {"error": "admin_only"})
+                pointer, err = relay.rendezvous_pointer(
+                    body.get("relay_url"), body.get("pair_id"))
+                return self._send(err[0], {"error": err[1]}) if err else self._send(200, pointer)
             if path == "/pair/claim":
                 result, err = relay.pair_claim(body.get("code"), body.get("device"),
                                                self.client_address[0])

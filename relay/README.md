@@ -22,6 +22,8 @@ RELAY_PORT=8787 RELAY_DATA=./relay_data.json python3 relay.py
 | `RELAY_TASK_TTL` | `600` | 작업 기본 만료(초) |
 | `RELAY_ADMIN_TOKEN` | (없음) | 설정 시 코드 발급에 이 Bearer 필요, 없으면 코드 발급은 루프백 전용 |
 | `RELAY_RESULT_TTL` | `3600` | 완료 결과 보관 상한(초). Muse가 읽으면 즉시 삭제 |
+| `RELAY_PUBLIC_URL` | (없음) | 공개 HTTPS 릴레이 주소 (pairing_link 기본값) |
+| `RELAY_RENDEZVOUS_URL` | (없음) | 고정 랑데부 포인터 URL. pairing_link에 포함돼 폰 자동 재연결을 켠다 |
 
 ## API
 
@@ -30,8 +32,9 @@ RELAY_PORT=8787 RELAY_DATA=./relay_data.json python3 relay.py
 | 메서드/경로 | 주체 | 설명 |
 |---|---|---|
 | `GET /health` | - | `{ok, version, pairs, queued}` |
-| `POST /pair/new {relay_url}` | Muse/공간 | `{pair_id, code, muse_token, expires_at, pairing_link, pairing_text}` 발급. 관리자 전용(루프백 또는 RELAY_ADMIN_TOKEN), 공개 금지. 사용자에게는 URL·코드 따로 주지 말고 pairing_link 하나를 탭 링크+복사 가능한 코드블록/복사 버튼으로 준다 |
-| `POST /pair/claim` | 폰 | `{code, device}` → `{pair_id, device_token, device}`. 코드는 1회용·만료, 같은 IP 10분 10회 실패 시 429 |
+| `POST /pair/new {relay_url, rendezvous_url}` | Muse/공간 | `{pair_id, code, muse_token, expires_at, pairing_link, pairing_text}` 발급. 관리자 전용(루프백 또는 RELAY_ADMIN_TOKEN), 공개 금지. 사용자에게는 URL·코드 따로 주지 말고 pairing_link 하나를 탭 링크+복사 가능한 코드블록/복사 버튼으로 준다 |
+| `POST /pair/claim` | 폰 | `{code, device}` → `{pair_id, device_token, device, rendezvous_url}`. 코드는 1회용·만료, 같은 IP 10분 10회 실패 시 429 |
+| `POST /rendezvous/pointer {relay_url, pair_id?}` | Muse | 서명된 랑데부 포인터 JSON 발급. 관리자 전용(루프백 또는 RELAY_ADMIN_TOKEN), 공개 금지. `tools/rendezvous_pointer.py`가 이걸 호출해 파일로 쓴다 |
 | `POST /tasks` | Muse | 작업 등록. `idempotency_key` 같으면 같은 작업 반환(중복 실행 방지) |
 | `GET /tasks/next?timeout=5` | 폰 | 다음 작업 롱폴링(최대 10초), 없으면 `204` |
 | `POST /tasks/{id}/result` | 폰 | `{ok, result}` 결과 보고. 재보고는 멱등 |
@@ -69,7 +72,7 @@ RELAY_PORT=8787 RELAY_DATA=./relay_data.json python3 relay.py
   작업 payload에 넣지 않는다.
 
 - 터널은 하나로 고정한다: ① 내 도메인 HTTPS 리버스 프록시(VM에서 TLS 종료) ② 내 도메인 네임드 터널 ③ 무료 퀵터널 `localhost.run`(`lhr.life`) 하나만. 업체를 바꾸면 사이트 정보 공유 카드가 도메인마다 새로 뜨고 주소도 바뀔 수 있으므로, 변경 이유와 새 도메인을 먼저 알리고 승인받는다.
-- 고정 주소가 기본이다. 퀵터널 주소가 바뀌면 공간 상태 카드에 현재 URL·변경 여부·health·복사 버튼을 보여주고 폰 재입력을 안내한다.
+- 고정 주소가 기본이다. 퀵터널 주소가 바뀌거나 VM이 리셋되면 랑데부 포인터(0.7.0)로 폰이 자동 재연결한다. 공간 상태 카드에 현재 URL·변경 여부·health·복사 버튼·랑데부 켜짐 여부를 보여준다.
 - E2E가 아니므로 릴레이 VM은 평문을 보고, 제3자 터널 제공자는 TLS 종료 지점에서 작업·결과를 볼 수 있다. 장기 사용은 VM에서 TLS가 종료되는 내 도메인 주소를 쓴다.
 - 키워드 가드는 라벨 기반이라 아이콘·이미지 버튼과 다른 표현을 놓칠 수 있다. 승인 카드의 대상 앱·라벨 확인과 중지 버튼이 함께 있어야 한다.
 
@@ -88,3 +91,27 @@ python3 -m unittest test_relay -v
   Muse가 `GET /checkpoints`로 보고 `POST /checkpoints/{id}/decision`
   (continue/branch/stop/ask_user)으로 답한다. 폰은 `GET /checkpoints/{id}`로
   판단을 받아 이어 실행한다. snapshot은 판단 후 릴레이에서 지운다.
+
+## 랑데부 포인터 (0.7.0) — VM 리셋·주소 변경 자동 재연결
+
+VM 교체로 프로세스가 사라졌다 다시 떠도 `relay_data.json`(홈 폴더)의 페어링은
+살아 있습니다. 문제는 퀵터널 주소가 바뀌면 폰이 새 주소를 모른다는 점입니다.
+
+1. 고정 공개 주소 하나를 정합니다(내 도메인 정적 파일, 자기 GitHub Pages 등.
+   추측하기 어려운 파일명 권장). 이 주소가 랑데부 포인터 주소입니다.
+2. 페어링 때 `POST /pair/new {relay_url, rendezvous_url}`로 넘기거나
+   `RELAY_RENDEZVOUS_URL` 환경변수로 고정하면 pairing_link에 포함돼 폰이
+   자동 재연결을 켭니다. 이미 페어링된 폰은
+   `nyangson://rendezvous?pointer=<고정 주소>` 링크 탭으로 켭니다.
+3. VM 부팅 직후, 터널 주소 변경 시, 하루 1회 정도 포인터를 재발급해 고정
+   주소에 게시합니다:
+   `python3 tools/rendezvous_pointer.py --relay-url https://<현재 주소> --out rendezvous.json`
+   그 뒤 파일을 고정 주소에 커밋/업로드합니다.
+4. 폰은 폴링 연속 3회 실패 시(백오프 2→4→8→16→30초) 포인터를 인증 헤더
+   없이 읽어 HMAC 서명(키=SHA-256(device_token))·pair_id·seq 단조 증가·
+   7일 신선도를 검증하고, 통과할 때만 주소만 교체합니다. 재페어링·탭 0번.
+   토큰 거부(401) 때도 포인터로 주소가 실제로 바뀔 때만 계속하고, 아니면
+   기존처럼 멈춰 재페어링을 요구합니다.
+5. 포인터에는 릴레이 주소가 공개로 보입니다. 인증은 토큰이 맡고, 서명이
+   위조 리다이렉트(가짜 릴레이로 토큰 유출)를 막습니다. 데이터 파일 자체가
+   사라지면 재페어링이 필요합니다.

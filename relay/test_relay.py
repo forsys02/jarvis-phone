@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """Round-trip test: real HTTP server, pairing -> task -> result."""
+import hashlib
+import hmac
 import json
 import os
 import tempfile
@@ -282,6 +284,48 @@ class RelayTest(unittest.TestCase):
         self.assertEqual(status, 200)
         _, got = call(self.base, "GET", "/checkpoints/" + cp["id"], token=device)
         self.assertEqual(got["decision"], "continue")
+
+    def test_rendezvous_pointer_signed_and_seq_monotonic(self):
+        pointer_url = "https://user.github.io/jarvis/rendezvous.json"
+        status, created = call(self.base, "POST", "/pair/new", {
+            "relay_url": "https://old-tunnel.example.com",
+            "rendezvous_url": pointer_url})
+        self.assertEqual(status, 201)
+        self.assertEqual(created["rendezvous_url"], pointer_url)
+        self.assertIn("&rendezvous=https%3A%2F%2Fuser.github.io", created["pairing_link"])
+        # claim 전에는 포인터 발급 불가 (서명 키가 아직 없음)
+        status, _ = call(self.base, "POST", "/rendezvous/pointer",
+                         {"relay_url": "https://new.example.com",
+                          "pair_id": created["pair_id"]})
+        self.assertEqual(status, 409)
+        status, claimed = call(self.base, "POST", "/pair/claim",
+                               {"code": created["code"], "device": "test-phone"})
+        self.assertEqual(status, 200)
+        self.assertEqual(claimed["rendezvous_url"], pointer_url)
+        # http 주소는 포인터에 못 넣는다
+        status, _ = call(self.base, "POST", "/rendezvous/pointer",
+                         {"relay_url": "http://new.example.com",
+                          "pair_id": created["pair_id"]})
+        self.assertEqual(status, 400)
+        status, pointer = call(self.base, "POST", "/rendezvous/pointer",
+                               {"relay_url": "https://new-tunnel.example.com/",
+                                "pair_id": created["pair_id"]})
+        self.assertEqual(status, 200)
+        self.assertEqual(pointer["relay_url"], "https://new-tunnel.example.com")
+        self.assertEqual(pointer["seq"], 1)
+        # 폰과 같은 방식으로 검증: 키 = SHA-256(device_token) 원본 바이트
+        key = hashlib.sha256(claimed["device_token"].encode()).digest()
+        message = "nyangson-rendezvous-v1\n%s\n%s\n%d\n%d" % (
+            pointer["pair_id"], pointer["relay_url"],
+            pointer["seq"], pointer["issued_at"])
+        expected = hmac.new(key, message.encode(), hashlib.sha256).hexdigest()
+        self.assertEqual(pointer["sig"], expected)
+        # 재발급하면 seq가 올라가 옛 포인터 재사용을 막는다
+        status, pointer2 = call(self.base, "POST", "/rendezvous/pointer",
+                                {"relay_url": "https://newer.example.com"})
+        self.assertEqual(status, 200)
+        self.assertEqual(pointer2["seq"], 2)
+        self.assertEqual(pointer2["pair_id"], created["pair_id"])
 
 
 if __name__ == "__main__":
