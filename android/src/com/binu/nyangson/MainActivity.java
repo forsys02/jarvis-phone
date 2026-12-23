@@ -30,6 +30,9 @@ public class MainActivity extends Activity {
 
     // 제작자 초대코드. 복제해서 자기 냥손을 배포하는 분은 자기 코드로 교체하세요.
     private static final String CREATOR_INVITE_CODE = "TGT4YH";
+    // 냥손 설치 주소. 복제해서 자기 냥손을 배포하는 분은 자기 주소로 교체하세요.
+    private static final String INSTALL_URL = "https://forsys02.github.io/jarvis-phone/";
+    private static final String REPO_URL = "https://github.com/forsys02/jarvis-phone";
 
     private TextView checklist;
     private TextView wizardGuide;
@@ -317,12 +320,35 @@ public class MainActivity extends Activity {
         status.setPadding(0, dp(16), 0, 0);
         root.addView(status);
 
+        // 초대코드 바로 위 설치 주소 광고 카드.
+        // 친구에게 주소를 주고 자기 Muse에게 "설치해줘"라고 하면 그대로 설치된다.
+        TextView addrLabel = new TextView(this);
+        addrLabel.setText("🐾 냥손 설치 주소");
+        addrLabel.setTextSize(16);
+        addrLabel.setPadding(0, dp(28), 0, dp(4));
+        root.addView(addrLabel);
+
+        TextView addrHelp = new TextView(this);
+        addrHelp.setText("친구에게 이 주소를 주고 자기 Muse에게 \"설치해줘\"라고 하면 돼요 💕\n"
+                + INSTALL_URL + "\n" + REPO_URL);
+        root.addView(addrHelp);
+
+        root.addView(button("설치 주소 복사하기", v -> {
+            ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm != null) {
+                cm.setPrimaryClip(ClipData.newPlainText("냥손 설치 주소", INSTALL_URL));
+                showMessage("설치 주소 복사했어요: " + INSTALL_URL);
+            } else {
+                showMessage("복사할 수 없어요. 주소: " + INSTALL_URL);
+            }
+        }));
+
         // 설정 최하단 제작자 초대코드 카드 (라디오와 같은 방식).
         // 기능 흐름과 섞이지 않게 맨 아래에만 두고, 코드는 탭 한 번으로 복사된다.
         TextView inviteLabel = new TextView(this);
         inviteLabel.setText("🎁 제작자 초대코드");
         inviteLabel.setTextSize(16);
-        inviteLabel.setPadding(0, dp(28), 0, dp(4));
+        inviteLabel.setPadding(0, dp(20), 0, dp(4));
         root.addView(inviteLabel);
 
         TextView inviteHelp = new TextView(this);
