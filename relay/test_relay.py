@@ -72,12 +72,12 @@ class RelayTest(unittest.TestCase):
         status, body = call(self.base, "GET", "/health")
         self.assertEqual(status, 200)
         self.assertTrue(body["ok"])
-        self.assertEqual(body["version"], "0.10.7")
-        self.assertEqual(body["blueprint_version"], "0.10.12")
-        self.assertEqual(body["space_prompt_version"], "0.10.12")
+        self.assertEqual(body["version"], "0.10.8")
+        self.assertEqual(body["blueprint_version"], "0.10.13")
+        self.assertEqual(body["space_prompt_version"], "0.10.13")
         self.assertTrue(body["update_manifest_url"].endswith("/MANIFEST.json"))
         cap = body["capabilities"]
-        self.assertEqual(cap["catalog_version"], "0.10.12")
+        self.assertEqual(cap["catalog_version"], "0.10.13")
         for group in ("screen", "system", "routines"):
             self.assertIn(group, cap)
         self.assertIn("search", cap["screen"])
@@ -601,6 +601,37 @@ class LiveStatusTest(unittest.TestCase):
             # 오래 안 닿은 폰은 온라인이 아니다.
             pair["last_seen_at"] = time.time() - 3600
             self.assertEqual(relay.status()["online"], 0)
+
+    def test_hello_advertise_updates_health_summary(self):
+        # 업데이트 후 실행/활성화 터치: 폴링 전에도 광고 패킷 하나로
+        # 관제가 새 버전·접근성 상태를 바로 읽어야 한다.
+        with tempfile.TemporaryDirectory() as tmp:
+            relay = relay_mod.Relay(os.path.join(tmp, "relay_data.json"))
+            created = relay.pair_new()
+            claimed, err = relay.pair_claim(created["code"], "old-name", apk_version="0.10.7")
+            self.assertIsNone(err)
+            pair = relay.pair_for_device(claimed["device_token"])
+            out = relay.device_hello(pair, {
+                "apk_version": "0.10.8", "version_code": 21,
+                "accessibility_enabled": False, "desired_on": True,
+                "service_running": True, "device": "Xiaomi 22101316UG",
+                "protocol_version": "1.0",
+                "evil": "ignored",
+            })
+            self.assertTrue(out["ok"])
+            self.assertEqual(out["device"]["apk_version"], "0.10.8")
+            self.assertFalse(out["device"]["accessibility_enabled"])
+            health = relay.health()
+            summary = health["device_summary"]
+            self.assertEqual(summary["online"], 1)
+            self.assertEqual(summary["apk_version"], "0.10.8")
+            self.assertEqual(summary["version_code"], 21)
+            self.assertFalse(summary["accessibility_enabled"])
+            self.assertIsNotNone(summary["hello_at"])
+            self.assertNotIn("device", summary)  # 공개 health에 기기명 없음
+            status = relay.status()
+            self.assertEqual(status["devices"][0]["device"], "Xiaomi 22101316UG")
+            self.assertTrue(status["devices"][0]["service_running"])
 
 
 if __name__ == "__main__":

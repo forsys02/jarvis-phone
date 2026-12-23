@@ -57,6 +57,8 @@ public class MainActivity extends Activity {
     private EditText pairCodeInput;
     private Button boosterConsentButton;
     private Button updateButton;
+    private Button activateButton;
+    private String helloStatus = "";
     private String pendingApkUrl;
     private String pendingApkSha;
     private String pendingApkVersion;
@@ -102,6 +104,13 @@ public class MainActivity extends Activity {
         updateButton = button("업데이트 확인 (고정 주소에서 가져오기)", v -> checkUpdate(true));
         root.addView(updateButton);
         checkUpdate(false);
+
+        // 활성화 버튼: 예전에는 이미 페어링된 폰에서 화면을 눌러도
+        // 연결을 시작하는 버튼이 없어 "터치해도 활성화가 안 된다"로 보였다.
+        // 이 버튼 하나로 서비스 시작 + 관제 광고 패킷 전송까지 한다.
+        activateButton = button("▶ 냥손 활성화 · 관제에 알리기", v -> activate());
+        activateButton.setTextSize(17);
+        root.addView(activateButton);
 
         TextView intro = new TextView(this);
         intro.setText("순서는 접근성 켜기 → 배터리 예외 → 페어링입니다. 어려운 접근성부터 끝내고 연결은 마지막에 해요.\n"
@@ -492,6 +501,9 @@ public class MainActivity extends Activity {
         super.onResume();
         handler.post(refresher);
         handlePairingIntent(getIntent());
+        // 업데이트 후 실행/앱 열기 즉시 광고 패킷. 폴링이 시작되기 전에도
+        // 관제가 새 버전·접근성 상태를 바로 읽는다.
+        advertise(false);
         // 클립보드에 페어링 링크가 있으면 미리 채워둔다(연결은 버튼 한 번).
         if (!Config.configured(this) && pairInput != null
                 && pairInput.getText().toString().trim().isEmpty()) {
@@ -516,6 +528,57 @@ public class MainActivity extends Activity {
     protected void onPause() {
         handler.removeCallbacks(refresher);
         super.onPause();
+    }
+
+    /** 광고 패킷 전송(비동기). 결과는 상태 줄에 남긴다. */
+    private void advertise(boolean force) {
+        if (!Config.configured(this)) return;
+        Hello.sendAsync(this, RelayService.running, force, (result, error) -> {
+            if (result == null && error == null) return; // 방금 보냄
+            handler.post(() -> {
+                if (error == null) {
+                    helloStatus = " · 관제에 알림 완료 (릴레이 "
+                            + result.optString("relay_version", "?") + ")";
+                } else {
+                    helloStatus = " · 관제 알림 실패: " + error;
+                }
+                refresh();
+            });
+        });
+    }
+
+    /**
+     * 터치 활성화: 한 번 누르면 연결 희망 ON + 릴레이 서비스 시작 +
+     * 광고 패킷 전송까지. 접근성이 꺼져 있으면 알린 뒤 접근성 설정으로
+     * 보내고, 돌아오면 onResume이 다시 광고한다.
+     */
+    private void activate() {
+        if (!Config.configured(this)) {
+            showMessage("먼저 페어링 링크로 연결해주세요. 아래 5번에서 링크를 탭하거나 복사 버튼을 누르면 돼요.");
+            if (pairInput != null) pairInput.requestFocus();
+            return;
+        }
+        Config.setDesiredOn(this, true);
+        RelayService.start(this);
+        showMessage("냥손 활성화 중… 관제에 알리고 있어요.");
+        boolean a11y = isAccessibilityEnabled();
+        Hello.sendAsync(this, true, true, (result, error) -> handler.post(() -> {
+            if (error == null) {
+                helloStatus = " · 관제에 알림 완료 (릴레이 "
+                        + result.optString("relay_version", "?") + ")";
+                showMessage("활성화됐어요. 관제에 앱 " + Config.appVersion(this)
+                        + " · 접근성 " + (a11y ? "켜짐" : "꺼짐") + "으로 알렸어요.");
+            } else {
+                helloStatus = " · 관제 알림 실패: " + error;
+                showMessage("관제에 알리기 실패: " + error);
+            }
+            refresh();
+            if (!a11y) {
+                openSettings(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS),
+                        "접근성 설정");
+            }
+        }));
+        refresh();
     }
 
     private void connect() {
@@ -709,20 +772,21 @@ public class MainActivity extends Activity {
                 ? "\n🛠 설치 도움 중 · 남은 " + Math.max(1, InstallMode.remainingMs(this) / 60000) + "분"
                         + " · 화면 읽기 " + InstallMode.snapshotsUsed(this) + "/" + InstallMode.MAX_SNAPSHOTS
                 : "";
-        status.setText("상태: " + (connected ? RelayService.statusText : Config.lastStatus(this)) + install);
+        if (activateButton != null) {
+            activateButton.setText(!Config.configured(this)
+                    ? "▶ 냥손 활성화 (먼저 페어링 링크 연결)"
+                    : connected && a11y
+                            ? "✅ 냥손 활성화됨 · 관제에 다시 알리기"
+                            : !a11y
+                                    ? "▶ 냥손 활성화 · 관제에 알리기 (접근성 꺼짐)"
+                                    : "▶ 냥손 활성화 · 관제에 알리기");
+        }
+        status.setText("상태: " + (connected ? RelayService.statusText : Config.lastStatus(this))
+                + helloStatus + install);
     }
 
     private boolean isAccessibilityEnabled() {
-        if (HandService.instance != null) return true;
-        String enabled = Settings.Secure.getString(
-                getContentResolver(), Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
-        if (enabled == null) return false;
-        ComponentName me = new ComponentName(this, HandService.class);
-        for (String part : enabled.split(":")) {
-            ComponentName cn = ComponentName.unflattenFromString(part);
-            if (me.equals(cn)) return true;
-        }
-        return false;
+        return Config.accessibilityEnabled(this);
     }
 
     private boolean isBatteryExempt() {

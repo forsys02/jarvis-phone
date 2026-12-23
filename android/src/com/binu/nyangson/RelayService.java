@@ -65,6 +65,8 @@ public class RelayService extends Service {
             return START_NOT_STICKY;
         }
         Config.setDesiredOn(this, true);
+        // 서비스 시작(업데이트 후 재실행 포함) 즉시 광고 패킷.
+        Hello.sendAsync(this, true, true, null);
         RoutineScheduler.scheduleAll(this);
         stopRequested = false;
         ensureChannel();
@@ -79,6 +81,8 @@ public class RelayService extends Service {
     private void loop() {
         running = true;
         int failures = 0;
+        long lastHelloAt = 0;
+        Boolean lastA11y = null;
         long lastRendezvousAt = 0;
         try {
             while (!stopRequested) {
@@ -87,6 +91,15 @@ public class RelayService extends Service {
                     if (!Config.configured(this)) {
                         setStatus("릴레이 URL/기기 토큰 없음 — 페어링 코드를 입력하세요");
                         break;
+                    }
+                    // 접근성 상태가 바뀌었거나 5분이 지났으면 광고 패킷 재전송.
+                    boolean a11y = Config.accessibilityEnabled(this);
+                    long nowMs = System.currentTimeMillis();
+                    if (lastA11y == null || lastA11y != a11y
+                            || nowMs - lastHelloAt >= 300_000) {
+                        lastA11y = a11y;
+                        lastHelloAt = nowMs;
+                        Hello.sendAsync(this, true, true, null);
                     }
                     RelayClient client = new RelayClient(
                             Config.relayUrl(this), Config.deviceToken(this),

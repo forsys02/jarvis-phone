@@ -43,6 +43,11 @@ API (JSON, Authorization: Bearer <token>):
                                    -> signed pointer JSON to publish at the
                                       fixed rendezvous URL. The phone verifies
                                       the HMAC before switching relay address.
+  POST /hello          (device)    -> 광고 패킷: 앱 실행/활성화/접근성 변경
+                                       즉시 {apk_version, version_code,
+                                       accessibility_enabled, desired_on,
+                                       service_running} 보고. 관제는 health
+                                       device_summary로 바로 읽는다
   POST /tasks          (muse)      -> task   (idempotency_key supported)
   GET  /tasks/next     (device)    -> task | 204   (?timeout=5 long-poll, max 10)
   POST /tasks/{id}/result (device) -> task
@@ -72,8 +77,8 @@ from urllib.error import URLError
 from urllib.parse import urlparse, parse_qs, quote, urljoin
 from urllib.request import ProxyHandler, Request, build_opener, urlopen
 
-VERSION = "0.10.7"
-BLUEPRINT_VERSION = "0.10.12"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
+VERSION = "0.10.8"
+BLUEPRINT_VERSION = "0.10.13"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
 SPACE_VERSION = BLUEPRINT_VERSION  # 같은 값의 별칭
 PROTOCOL_VERSION = "1.0"  # APK-릴레이 규약. 메이저가 다르면 호환 불가
 UPDATE_MANIFEST_URL = os.environ.get(
@@ -161,7 +166,8 @@ CAPABILITIES = {
         "rendezvous": "VM 리셋·터널 주소 변경 시 서명 포인터 검증 후 재페어링 없이 주소만 교체",
         "update_check": "구성요소별 대조: 앱 표시 버전 vs MANIFEST apk_version, health relay_version vs MANIFEST relay_version, 공간 안내 버전 vs MANIFEST space_version. 숫자 동일 여부는 보지 않는다. 관제는 열 때와 보이는 동안 30초마다 health+MANIFEST를 다시 읽어 저장 기록이 아니라 지금 값을 보여주고, 조회 실패 시 기록 시각을 붙여 흐리게 표시한다",
         "autoupdate": "릴레이가 스스로 업데이트한다(Muse 신경 불필요): 부팅 20초 뒤와 6시간마다 MANIFEST 확인, relay_version이 더 새것이고 프로토콜 메이저가 같을 때만, relay_sha256 검증+구문/--check 통과+작업 큐·체크포인트가 비었을 때만 백업 후 원자 교체하고 재시작한다. 실패하면 옛 파일 그대로. RELAY_AUTOUPDATE=0으로 끌 수 있다. 자동 업데이트가 없는 옛 릴레이(0.10.3 이하)는 bootstrap_relay.py 한 줄 실행으로 끌어올린다(curl -fsSL https://forsys02.github.io/jarvis-phone/bootstrap_relay.py -o /tmp/bootstrap_relay.py && python3 /tmp/bootstrap_relay.py). 설치·업데이트 완료는 health relay_version이 MANIFEST와 일치하고 공개 주소가 고정 주소일 때만 선언한다",
-        "status": "GET /status(관리자 전용: 루프백 또는 RELAY_ADMIN_TOKEN) = 폰별 마지막 접속·온라인(90초 이내 폴링)·APK 보고 버전·자동 업데이트 상태. 공개 health에는 온라인 폰 수와 자동 업데이트 상태만 집계로 나간다. 관제 상태 카드는 이 값을 실시간으로 읽고 옛 저장 기록을 현재값처럼 보여주지 않는다",
+        "hello": "냥손은 업데이트 후 실행·앱 열기·활성화 버튼 터치·접근성 켜짐/꺼짐·릴레이 서비스 시작 때 POST /hello 광고 패킷을 스스로 보낸다(apk_version/version_code/accessibility_enabled/desired_on/service_running). 폴링 헤더만 기다리지 않는다. 공개 프록시 허용목록에는 POST /hello(기기 토큰)를 health/pair claim/tasks와 함께 열고, pair/new·status는 열지 않는다",
+        "status": "GET /status(관리자 전용: 루프백 또는 RELAY_ADMIN_TOKEN) = 폰별 마지막 접속·온라인(90초 이내 폴링)·APK 보고 버전·접근성·hello 시각·자동 업데이트 상태. 공개 health에는 기기명 없이 device_summary(온라인 수·가장 최근 폰의 apk_version/accessibility_enabled/last_seen_at/hello_at)만 나간다. 관제 상태 카드는 열 때+30초마다 health device_summary를 읽어 저장 기록이 아니라 지금 값을 보여주고, 옛 저장 기록을 현재값처럼 보여주지 않는다",
         "onboarding": "접근성 마법사(제한된 설정 허용)→배터리 예외→페어링, 앱 화면 실제 버전 표시",
     },
     "page2_booster": {
@@ -847,6 +853,57 @@ class Relay:
                 self._seen_saved_at[pair["pair_id"]] = now
                 self.store.save_locked()
 
+    def device_hello(self, pair, body, header_version=None):
+        """광고 패킷: 앱 실행/활성화 터치/접근성 변경 즉시 폰이 스스로
+        현재 상태를 알린다. 폴링이 시작되지 않았거나 접근성이 꺼져 있어도
+        관제가 새 버전·상태를 바로 볼 수 있게 하는 것이 목적이다.
+        받는 값은 상태 표시용으로만 쓰고, 작업 권한은 넓어지지 않는다."""
+        body = body if isinstance(body, dict) else {}
+        now = _now()
+        def clean_bool(key):
+            value = body.get(key)
+            return value if isinstance(value, bool) else None
+        with self.store.lock:
+            pair["last_seen_at"] = now
+            pair["hello_at"] = now
+            version = body.get("apk_version") or header_version
+            if version:
+                pair["apk_version"] = str(version)[:32]
+            try:
+                code = int(body.get("version_code") or 0)
+            except (TypeError, ValueError):
+                code = 0
+            if 0 < code < 10_000_000:
+                pair["version_code"] = code
+            for key in ("accessibility_enabled", "battery_exempt",
+                        "desired_on", "service_running"):
+                value = clean_bool(key)
+                if value is not None:
+                    pair[key] = value
+            device = str(body.get("device") or "")[:80].strip()
+            if device:
+                pair["device"] = device
+            protocol = str(body.get("protocol_version") or "")[:16].strip()
+            if protocol:
+                pair["protocol_version"] = protocol
+            self._seen_saved_at[pair["pair_id"]] = now
+            self.store.save_locked()
+            device_state = {
+                "online": True,
+                "apk_version": pair.get("apk_version"),
+                "version_code": pair.get("version_code"),
+                "accessibility_enabled": pair.get("accessibility_enabled"),
+                "battery_exempt": pair.get("battery_exempt"),
+                "desired_on": pair.get("desired_on"),
+                "service_running": pair.get("service_running"),
+                "last_seen_at": pair.get("last_seen_at"),
+                "hello_at": pair.get("hello_at"),
+            }
+        return {"ok": True, "relay_version": VERSION,
+                "space_version": BLUEPRINT_VERSION,
+                "protocol_version": PROTOCOL_VERSION,
+                "checked_at": now, "device": device_state}
+
     def _devices_locked(self):
         now = _now()
         devices = []
@@ -860,9 +917,29 @@ class Relay:
                 "last_seen_at": seen,
                 "online": bool(seen and now - seen <= self.ONLINE_WINDOW),
                 "apk_version": pair.get("apk_version"),
+                "version_code": pair.get("version_code"),
+                "accessibility_enabled": pair.get("accessibility_enabled"),
+                "battery_exempt": pair.get("battery_exempt"),
+                "desired_on": pair.get("desired_on"),
+                "service_running": pair.get("service_running"),
+                "hello_at": pair.get("hello_at"),
             })
         devices.sort(key=lambda d: d["last_seen_at"] or 0, reverse=True)
         return devices
+
+    def _device_summary_locked(self):
+        devices = self._devices_locked()
+        latest = devices[0] if devices else {}
+        return {
+            "online": sum(1 for d in devices if d["online"]),
+            "apk_version": latest.get("apk_version"),
+            "version_code": latest.get("version_code"),
+            "accessibility_enabled": latest.get("accessibility_enabled"),
+            "desired_on": latest.get("desired_on"),
+            "service_running": latest.get("service_running"),
+            "last_seen_at": latest.get("last_seen_at"),
+            "hello_at": latest.get("hello_at"),
+        }
 
     def status(self):
         """관리자 전용 상세 상태. 공개 health에는 집계만 나간다."""
@@ -909,6 +986,9 @@ class Relay:
                     "capabilities": CAPABILITIES,
                     "pairs": len(self.store.data["pairs"]),
                     "online": sum(1 for d in self._devices_locked() if d["online"]),
+                    # 관제가 관리자 토큰 없이도 광고 패킷 결과를 바로 읽는
+                    # 공개 요약. 기기명·pair_id·토큰은 넣지 않는다.
+                    "device_summary": self._device_summary_locked(),
                     "checked_at": _now(),
                     "autoupdate": dict(self.autoupdate_state),
                     "queued": sum(1 for t in tasks if t["status"] == "queued"),
@@ -1236,6 +1316,12 @@ def make_handler(relay: Relay):
                     self.client_address[0],
                     self.headers.get("X-Nyangson-Version"))
                 return self._send(err[0], {"error": err[1]}) if err else self._send(200, result)
+            if path == "/hello":
+                pair = relay.pair_for_device(self._token())
+                if not pair:
+                    return self._send(401, {"error": "bad_device_token"})
+                return self._send(200, relay.device_hello(
+                    pair, body, self.headers.get("X-Nyangson-Version")))
             if path == "/checkpoints":
                 pair = relay.pair_for_device(self._token())
                 if not pair:

@@ -103,6 +103,8 @@ public class HandService extends AccessibilityService {
     @Override
     protected void onServiceConnected() {
         instance = this;
+        // 접근성이 켜진 순간 관제에 광고 패킷: 폴링 시작을 기다리지 않는다.
+        Hello.sendAsync(this, RelayService.running, true, null);
         // 접근성이 다시 켜졌고 사용자가 연결을 원해둔 상태면 릴레이도 되살린다.
         if (Config.configured(this) && Config.desiredOn(this)) {
             try {
@@ -137,6 +139,8 @@ public class HandService extends AccessibilityService {
     @Override
     public boolean onUnbind(Intent intent) {
         if (instance == this) instance = null;
+        // 꺼진 것도 바로 알린다. 관제가 "접근성 켜짐" 옛 기록을 붙들지 않게.
+        Hello.sendAsync(this, RelayService.running, true, null);
         return super.onUnbind(intent);
     }
 

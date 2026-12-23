@@ -1,7 +1,10 @@
 package com.binu.nyangson;
 
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.os.Build;
+import android.provider.Settings;
 
 /**
  * 릴레이 주소·기기 토큰·희망 상태 저장.
@@ -107,6 +110,32 @@ final class Config {
             return v == null ? "" : v.trim();
         } catch (Exception e) {
             return "";
+        }
+    }
+
+    /** 접근성 서비스가 실제로 켜져 있는가. 광고 패킷·활성화 버튼 공용. */
+    static boolean accessibilityEnabled(Context c) {
+        if (HandService.instance != null) return true;
+        try {
+            String enabled = Settings.Secure.getString(
+                    c.getContentResolver(), Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
+            if (enabled == null) return false;
+            ComponentName me = new ComponentName(c, HandService.class);
+            for (String part : enabled.split(":")) {
+                if (me.equals(ComponentName.unflattenFromString(part))) return true;
+            }
+        } catch (Exception ignored) {}
+        return false;
+    }
+
+    static long versionCode(Context c) {
+        try {
+            android.content.pm.PackageInfo info =
+                    c.getPackageManager().getPackageInfo(c.getPackageName(), 0);
+            return Build.VERSION.SDK_INT >= 28
+                    ? info.getLongVersionCode() : info.versionCode;
+        } catch (Exception e) {
+            return 0;
         }
     }
 

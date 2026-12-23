@@ -1,0 +1,98 @@
+package com.binu.nyangson;
+
+import android.content.Context;
+import android.os.Build;
+import android.os.PowerManager;
+
+import org.json.JSONObject;
+
+/**
+ * 광고 패킷(hello): 냥손이 스스로 현재 상태를 관제(릴레이)에 알린다.
+ *
+ * 예전에는 폴링 헤더(X-Nyangson-Version)로만 버전을 실어 보내서,
+ * 업데이트 후 앱을 열어도 서비스가 안 돌거나 접근성이 꺼져 있으면
+ * 관제가 옛 기록만 보여줬다. 그래서 실행/활성화 터치/접근성 변경
+ * 순간에 이 패킷을 먼저 보낸다. 받는 쪽은 POST /hello이며, 관제는
+ * health device_summary로 바로 읽는다.
+ */
+final class Hello {
+
+    interface Callback {
+        void onResult(JSONObject result, String error);
+    }
+
+    private static volatile long lastSentAtMs;
+
+    private Hello() {}
+
+    static JSONObject payload(Context c, boolean serviceRunning) throws Exception {
+        JSONObject p = new JSONObject();
+        p.put("apk_version", Config.appVersion(c));
+        p.put("version_code", Config.versionCode(c));
+        p.put("accessibility_enabled", Config.accessibilityEnabled(c));
+        p.put("battery_exempt", isBatteryExempt(c));
+        p.put("desired_on", Config.desiredOn(c));
+        p.put("service_running", serviceRunning);
+        p.put("device", deviceName());
+        p.put("protocol_version", "1.0");
+        return p;
+    }
+
+    /** 동기 전송. 페어링 안 됐으면 예외. 옛 릴레이(hello 없음)는 404로 구분된다. */
+    static JSONObject send(Context c, boolean serviceRunning) throws Exception {
+        if (!Config.configured(c)) {
+            throw new IllegalStateException("아직 페어링 안 됨");
+        }
+        RelayClient client = new RelayClient(
+                Config.relayUrl(c), Config.deviceToken(c), Config.appVersion(c));
+        JSONObject out = client.hello(payload(c, serviceRunning));
+        lastSentAtMs = System.currentTimeMillis();
+        return out;
+    }
+
+    /**
+     * 비동기 전송. force=false면 10초 안에 이미 보낸 경우 건너뛴다
+     * (앱 재개가 연달아 일어날 때 중복 방지). 활성화 버튼은 force=true.
+     */
+    static void sendAsync(final Context c, final boolean serviceRunning,
+                          boolean force, final Callback callback) {
+        if (!Config.configured(c)) {
+            if (callback != null) callback.onResult(null, "아직 페어링 안 됨");
+            return;
+        }
+        long now = System.currentTimeMillis();
+        if (!force && now - lastSentAtMs < 10_000) {
+            if (callback != null) callback.onResult(null, null); // 방금 보냄
+            return;
+        }
+        lastSentAtMs = now;
+        final Context app = c.getApplicationContext();
+        new Thread(() -> {
+            try {
+                JSONObject out = send(app, serviceRunning);
+                if (callback != null) callback.onResult(out, null);
+            } catch (Exception e) {
+                if (callback != null) {
+                    callback.onResult(null,
+                            e.getMessage() == null ? String.valueOf(e) : e.getMessage());
+                }
+            }
+        }, "nyangson-hello").start();
+    }
+
+    private static boolean isBatteryExempt(Context c) {
+        try {
+            PowerManager pm = c.getSystemService(PowerManager.class);
+            return pm != null && pm.isIgnoringBatteryOptimizations(c.getPackageName());
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private static String deviceName() {
+        String maker = Build.MANUFACTURER == null ? "" : Build.MANUFACTURER.trim();
+        String model = Build.MODEL == null ? "" : Build.MODEL.trim();
+        String name = (maker + " " + model).trim();
+        return name.isEmpty() ? "android" : name;
+    }
+}

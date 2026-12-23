@@ -2,7 +2,7 @@
 
 기능 카탈로그: `GET /health`의 `capabilities`에 화면/시스템/루틴/page2 부스터 액션·payload·제한·속도 규칙·가드·미지원이 전부 들어 있다. 관제 Muse는 작업 전 이걸 읽는다.
 
-현재 릴레이 버전 — 릴레이 **0.10.7** · 관제 공간 안내 **0.10.12** · 프로토콜 **1.0** (`versions.json` 원본, `tools/sync_versions.py` 전파. health로 공간 업데이트 버튼에 제공)
+현재 릴레이 버전 — 릴레이 **0.10.8** · 관제 공간 안내 **0.10.13** · 프로토콜 **1.0** (`versions.json` 원본, `tools/sync_versions.py` 전파. health로 공간 업데이트 버튼에 제공)
 
 Muse ↔ 폰(APK) 사이 작업 큐. 폰이 밖으로 폴링하는 아웃바운드 방식이라
 폰에 인바운드 포트를 열지 않는다. Python 표준 라이브러리만 쓴다.
@@ -39,7 +39,8 @@ RELAY_PORT=8787 RELAY_DATA=./relay_data.json python3 relay.py
 
 | 메서드/경로 | 주체 | 설명 |
 |---|---|---|
-| `GET /health` | - | 버전 구성요소·`online`(최근 90초 폴링 폰 수)·`autoupdate` 상태·`update_manifest_url`·`pairs`·`queued`·capabilities. 관제가 열 때+30초마다 다시 읽어 실시간 표시 |
+| `GET /health` | - | 버전 구성요소·`online`·`device_summary`(가장 최근 폰의 apk_version/accessibility_enabled/last_seen_at/hello_at, 기기명 없음)·`autoupdate`·`update_manifest_url`·`pairs`·`queued`·capabilities. 관제가 열 때+30초마다 다시 읽어 실시간 표시 |
+| `POST /hello` | 폰 | 광고 패킷 `{apk_version, version_code, accessibility_enabled, desired_on, service_running}`. 업데이트 후 실행·앱 열기·활성화 버튼 터치·접근성 변경·서비스 시작 때 폰이 스스로 보낸다. 공개 프록시 허용목록에 기기 토큰 엔드포인트로 열 것(pair/new·status는 금지) |
 | `GET /status` | 관리자 | 폰별 마지막 접속·온라인·보고된 앱 버전(`X-Nyangson-Version` 실제 설치 버전)·자동 업데이트 상태. 루프백 또는 RELAY_ADMIN_TOKEN 전용, 공개 금지 |
 | `POST /pair/new {relay_url, rendezvous_url}` | Muse/공간 | `{pair_id, code, muse_token, expires_at, pairing_link, pairing_text}` 발급. 관리자 전용(루프백 또는 RELAY_ADMIN_TOKEN), 공개 금지. 사용자에게는 URL·코드 따로 주지 말고 pairing_link 하나를 탭 링크+복사 가능한 코드블록/복사 버튼으로 준다 |
 | `POST /pair/claim` | 폰 | `{code, device}` → `{pair_id, device_token, device, rendezvous_url}`. 코드는 1회용·만료, 같은 IP 10분 10회 실패 시 429 |
@@ -203,8 +204,11 @@ python3 /tmp/bootstrap_relay.py --relay-url <현재 공개 릴레이 주소>
 설치·업데이트 완료 조건은 이 일치 실측 + 공개 주소가 퀵터널 임시 주소가
 아닌 고정 주소이고 `fixed_relay.py ensure`가 부팅+1분마다 도는 것이다.
 
-폰 앱 버전은 냥손이 폴링·결과·체크포인트·페어링마다 실제 설치
-versionName을 `X-Nyangson-Version` 헤더로 보고한다. 릴레이는 이를
-마지막 접속 시각과 함께 기록하고, 관제는 `GET /status`의 앱 버전을
-MANIFEST `apk_version`과 자동 대조해 옛것일 때만 다운로드 버튼을
-펼친다(설치 확인은 본인 직접).
+폰 앱 버전·접근성 상태는 냥손이 실행/활성화 터치/접근성 변경 때
+`POST /hello` 광고 패킷으로 먼저 알리고, 폴링·결과·체크포인트·페어링
+때도 실제 설치 versionName을 `X-Nyangson-Version` 헤더로 보고한다.
+릴레이는 이를 마지막 접속·hello 시각과 함께 기록하고, 관제는 health
+`device_summary`(상세는 관리자 `GET /status`)의 앱 버전을 MANIFEST
+`apk_version`과 자동 대조해 옛것일 때만 다운로드 버튼을 펼친다
+(설치 확인은 본인 직접). 옛 릴레이는 /hello가 없어 404를 주며,
+냥손 활성화 버튼이 그 사실을 그대로 안내한다.

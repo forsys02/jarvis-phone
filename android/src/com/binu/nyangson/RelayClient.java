@@ -163,6 +163,29 @@ final class RelayClient {
         return out;
     }
 
+    /**
+     * 광고 패킷: 실행/활성화 즉시 현재 버전·접근성 상태를 릴레이에 알린다.
+     * 옛 릴레이(0.10.7 이하)에는 이 엔드포인트가 없어 404가 온다.
+     * 그 경우 폴링 헤더만으로는 관제가 안 바뀌니, 호출자가
+     * "릴레이 옛것"으로 안내해야 한다.
+     */
+    JSONObject hello(JSONObject payload) throws Exception {
+        HttpURLConnection conn = open(base + "/hello", "POST");
+        writeJson(conn, payload);
+        int status = conn.getResponseCode();
+        String body = readBody(conn, status);
+        conn.disconnect();
+        if (status == 401) throw new UnauthorizedException("bad_device_token");
+        if (status == 404) {
+            throw new IllegalStateException(
+                    "릴레이가 옛것이라 광고 패킷을 못 받아요 (bootstrap 한 줄 필요)");
+        }
+        if (status < 200 || status >= 300) {
+            throw new IllegalStateException("hello_http_" + status + errorSuffix(body));
+        }
+        return body.trim().isEmpty() ? new JSONObject() : new JSONObject(body);
+    }
+
     /** 작업이 있으면 릴레이 task JSONObject 그대로, 없으면 null. */
     JSONObject pollTask() throws Exception {
         HttpURLConnection conn = open(base + "/tasks/next?timeout=10", "GET");
