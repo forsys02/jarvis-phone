@@ -97,11 +97,11 @@ public class MainActivity extends Activity {
         root.addView(wizardGuide);
 
         root.addView(button("1단계: 접근성에서 냥손 켜보기", v ->
-                startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))));
+                openSettings(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS), "접근성 설정")));
         root.addView(button("2단계: 냥손 앱 정보 바로 열기 (⋮ 제한된 설정 허용)", v ->
                 openAppInfo()));
         root.addView(button("3단계: 접근성 다시 열기 (냥손 켜기)", v ->
-                startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))));
+                openSettings(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS), "접근성 설정")));
 
         TextView wizardHint = new TextView(this);
         wizardHint.setText("1단계에서 “제한된 설정” 팝업이 뜨면 정상이에요. 확인을 누르고 냥손으로 돌아와 2단계 버튼을 누르세요.\n"
@@ -123,8 +123,17 @@ public class MainActivity extends Activity {
         installHelp.setText("설치 중 설정·앱 정보를 오갈 때만, 10분 동안 창 가드를 좁게 풀고 화면은 요약·마스킹으로만 읽어요. "
                 + "구매·결제·삭제·송금·비밀번호 차단은 그대로예요. 제한된 설정 허용·설치 확인·지문은 직접 눌러주세요.");
         root.addView(installHelp);
-        root.addView(button("설치 도움 시작 (10분)", v -> { InstallMode.start(this); refresh(); }));
-        root.addView(button("설치 도움 중지", v -> { InstallMode.stop(this); refresh(); }));
+        root.addView(button("설치 도움 시작 (10분)", v -> {
+            InstallMode.start(this);
+            showMessage("설치 도움 시작 — 10분 동안 창 가드가 좁게 풀려요.");
+            refresh();
+        }));
+        root.addView(button("설치 도움 중지", v -> {
+            boolean was = InstallMode.active(this);
+            InstallMode.stop(this);
+            showMessage(was ? "설치 도움을 중지했어요." : "설치 도움 중이 아니에요.");
+            refresh();
+        }));
 
         TextView relayLabel = new TextView(this);
         relayLabel.setText("5. 한 번에 연결 (접근성 켠 뒤, URL·코드 따로 입력 안 함)");
@@ -179,7 +188,9 @@ public class MainActivity extends Activity {
 
         manualBox.addView(button("직접 입력으로 연결 시작", v -> connect()));
         root.addView(button("중지", v -> {
+            boolean was = RelayService.running;
             RelayService.stop(this);
+            showMessage(was ? "릴레이 연결을 중지했어요." : "연결 중이 아니에요.");
             refresh();
         }));
 
@@ -204,6 +215,9 @@ public class MainActivity extends Activity {
 
         boosterConsentButton = button("", v -> {
             Booster.setConsent(this, !Booster.consent(this));
+            showMessage(Booster.consent(this)
+                    ? "고급 부스터 허용을 켰어요. Muse가 릴레이로 부스터 액션을 쓸 수 있어요."
+                    : "고급 부스터 허용을 껐어요.");
             refresh();
         });
         boosterBox.addView(boosterConsentButton);
@@ -289,8 +303,10 @@ public class MainActivity extends Activity {
         root.addView(button("예시 루틴: 아침 9시 오늘자 뉴스공장 틀기", v -> addExample(false)));
         root.addView(button("정확 알람 권한 설정 열기", v -> {
             if (Build.VERSION.SDK_INT >= 31) {
-                startActivity(new Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
-                        Uri.parse("package:" + getPackageName())));
+                openSettings(new Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+                        Uri.parse("package:" + getPackageName())), "정확 알람 설정");
+            } else {
+                showMessage("이 안드로이드 버전은 정확 알람 권한이 따로 필요 없어요.");
             }
         }));
 
@@ -329,11 +345,11 @@ public class MainActivity extends Activity {
 
     private void enableRendezvous(String pointerUrl) {
         if (pointerUrl == null || !pointerUrl.startsWith("https://")) {
-            status.setText("랑데부 주소는 https 주소여야 해요. Muse가 준 링크를 통째로 복사해주세요.");
+            showMessage("랑데부 주소는 https 주소여야 해요. Muse가 준 링크를 통째로 복사해주세요.");
             return;
         }
         Config.saveRendezvousUrl(this, pointerUrl);
-        status.setText("상태: 랑데부 자동 재연결 켜짐 — 주소가 바뀌면 스스로 갈아탑니다.");
+        showMessage("상태: 랑데부 자동 재연결 켜짐 — 주소가 바뀌면 스스로 갈아탑니다.");
         if (Config.configured(this)) {
             Config.setDesiredOn(this, true);
             RelayService.start(this);
@@ -345,7 +361,7 @@ public class MainActivity extends Activity {
         ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
         ClipData clip = cm == null ? null : cm.getPrimaryClip();
         if (clip == null || clip.getItemCount() == 0) {
-            status.setText("복사한 내용이 없어요. Muse가 준 랑데부 링크를 먼저 복사해주세요.");
+            showMessage("복사한 내용이 없어요. Muse가 준 랑데부 링크를 먼저 복사해주세요.");
             return;
         }
         CharSequence text = clip.getItemAt(0).coerceToText(this);
@@ -354,7 +370,7 @@ public class MainActivity extends Activity {
                 : parsed.rendezvousUrl != null ? parsed.rendezvousUrl
                 : parsed.code == null ? parsed.relayUrl : null;
         if (pointer == null) {
-            status.setText("랑데부 주소를 찾지 못했어요. Muse가 준 링크를 통째로 복사해주세요.");
+            showMessage("랑데부 주소를 찾지 못했어요. Muse가 준 링크를 통째로 복사해주세요.");
             return;
         }
         enableRendezvous(pointer);
@@ -364,12 +380,12 @@ public class MainActivity extends Activity {
         ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
         ClipData clip = cm == null ? null : cm.getPrimaryClip();
         if (clip == null || clip.getItemCount() == 0) {
-            status.setText("복사한 내용이 없어요. Muse가 준 페어링 링크를 먼저 복사해주세요.");
+            showMessage("복사한 내용이 없어요. Muse가 준 페어링 링크를 먼저 복사해주세요.");
             return;
         }
         CharSequence text = clip.getItemAt(0).coerceToText(this);
         if (text == null) {
-            status.setText("복사한 내용을 읽을 수 없어요.");
+            showMessage("복사한 내용을 읽을 수 없어요.");
             return;
         }
         pairInput.setText(text.toString());
@@ -379,7 +395,7 @@ public class MainActivity extends Activity {
     private void connectFromText(String text) {
         PairingLink.Parsed parsed = PairingLink.parse(text);
         if (parsed == null || parsed.code == null) {
-            status.setText("페어링 링크를 찾지 못했어요. Muse가 준 링크를 통째로 복사해주세요.");
+            showMessage("페어링 링크를 찾지 못했어요. Muse가 준 링크를 통째로 복사해주세요.");
             return;
         }
         connectParsed(parsed);
@@ -389,7 +405,7 @@ public class MainActivity extends Activity {
         String url = parsed.relayUrl != null && !parsed.relayUrl.isEmpty()
                 ? parsed.relayUrl : Config.relayUrl(this);
         if (url.isEmpty()) {
-            status.setText("링크에 릴레이 주소가 없어요. 링크를 통째로 다시 받아주세요.");
+            showMessage("링크에 릴레이 주소가 없어요. 링크를 통째로 다시 받아주세요.");
             return;
         }
         pendingRendezvousUrl = parsed.rendezvousUrl;
@@ -430,25 +446,29 @@ public class MainActivity extends Activity {
     }
 
     private void connect() {
-        if (pairingInProgress) return;
+        if (pairingInProgress) {
+            showMessage("페어링이 진행 중이에요. 잠시만 기다려주세요.");
+            return;
+        }
         String url = urlInput.getText().toString().trim();
         String code = codeInput.getText().toString().trim();
         if (url.isEmpty()) {
-            status.setText("릴레이 URL을 넣어주세요.");
+            showMessage("릴레이 URL을 넣어주세요.");
             return;
         }
         if (code.isEmpty()) {
             // 저장된 기기 토큰으로 재연결. URL이 바뀌었으면 토큰이 안 맞으니 코드 필요.
             if (Config.configured(this) && url.equals(Config.relayUrl(this))) {
                 RelayService.start(this);
+                showMessage("저장된 연결로 다시 연결 중이에요.");
                 refresh();
             } else {
-                status.setText("페어링 코드를 넣어주세요.");
+                showMessage("페어링 코드를 넣어주세요.");
             }
             return;
         }
         pairingInProgress = true;
-        status.setText("상태: 페어링 중…");
+        showMessage("상태: 페어링 중…");
         RelayService.stop(this);
         String device = deviceName();
         new Thread(() -> {
@@ -461,13 +481,14 @@ public class MainActivity extends Activity {
                     pairingInProgress = false;
                     codeInput.setText("");
                     pairInput.setText("");
+                    showMessage("페어링 완료 — 릴레이에 연결 중이에요.");
                     RelayService.start(this);
                     refresh();
                 });
             } catch (Exception e) {
                 runOnUiThread(() -> {
                     pairingInProgress = false;
-                    status.setText("페어링 실패: " + e.getMessage()
+                    showMessage("페어링 실패: " + e.getMessage()
                             + " (코드는 10분·1회용이에요)");
                 });
             }
@@ -489,9 +510,10 @@ public class MainActivity extends Activity {
             RoutineManager.validate(routine);
             RoutineStore.upsert(this, routine);
             RoutineScheduler.schedule(this, routine);
+            showMessage("예시 루틴을 추가했어요: " + routine.optString("name", ""));
             refresh();
         } catch (Exception e) {
-            status.setText("루틴 추가 실패: " + e.getMessage());
+            showMessage("루틴 추가 실패: " + e.getMessage());
         }
     }
 
@@ -530,7 +552,9 @@ public class MainActivity extends Activity {
 
     private void openBoosterScreen(String screen) {
         try {
-            Booster.openScreen(this, screen);
+            org.json.JSONObject result = Booster.openScreen(this, screen);
+            String guide = result == null ? "" : result.optString("guide", "");
+            if (!guide.isEmpty()) showBoosterMessage(guide);
         } catch (Exception e) {
             showBoosterMessage("화면 열기 실패: " + e.getMessage());
         }
@@ -636,14 +660,35 @@ public class MainActivity extends Activity {
     private void openAppInfo() {
         Intent i = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                 Uri.parse("package:" + getPackageName()));
-        startActivity(i);
+        openSettings(i, "앱 정보");
     }
 
     private void requestBatteryExemption() {
-        if (isBatteryExempt()) return;
+        if (isBatteryExempt()) {
+            showMessage("이미 배터리 최적화 예외가 켜져 있어요.");
+            return;
+        }
         Intent i = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
                 Uri.parse("package:" + getPackageName()));
-        startActivity(i);
+        openSettings(i, "배터리 최적화 설정");
+    }
+
+    /** 설정 화면 열기. 기기에 해당 화면이 없으면 크래시 대신 안내한다. */
+    private void openSettings(Intent intent, String label) {
+        try {
+            startActivity(intent);
+        } catch (Exception e) {
+            showMessage(label + " 화면을 열 수 없어요: " + e.getMessage());
+        }
+    }
+
+    /**
+     * 버튼 반응 안내. 맨 아래 status 칸은 1초 새로고침이 덮어쓰고
+     * 스크롤 밖이라, 거기 쓰면 눌러도 반응이 없어 보인다(A3와 같은 병).
+     * 토스트는 스크롤 위치와 무관하게 바로 보인다.
+     */
+    private void showMessage(String message) {
+        Toast.makeText(this, message, Toast.LENGTH_LONG).show();
     }
 
     private Button button(String text, android.view.View.OnClickListener listener) {
