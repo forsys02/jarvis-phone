@@ -74,11 +74,11 @@ class RelayTest(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertTrue(body["ok"])
         self.assertEqual(body["version"], "0.10.25")
-        self.assertEqual(body["blueprint_version"], "0.10.32")
-        self.assertEqual(body["space_prompt_version"], "0.10.32")
+        self.assertEqual(body["blueprint_version"], "0.10.33")
+        self.assertEqual(body["space_prompt_version"], "0.10.33")
         self.assertTrue(body["update_manifest_url"].endswith("/MANIFEST.json"))
         cap = body["capabilities"]
-        self.assertEqual(cap["catalog_version"], "0.10.32")
+        self.assertEqual(cap["catalog_version"], "0.10.33")
         for group in ("screen", "system", "routines"):
             self.assertIn(group, cap)
         self.assertIn("search", cap["screen"])
