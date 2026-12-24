@@ -165,6 +165,13 @@ class Sync:
             self.changed.append("docs/bootstrap_relay.py")
             if not self.check:
                 boot_dist.write_bytes(boot_bytes)
+        # 퀵터널 감독자 배포본: 설치 시 한 줄로 내려받아 1분 cron에 건다.
+        sup_bytes = (ROOT / "tools/tunnel_supervisor.py").read_bytes()
+        sup_dist = ROOT / "docs/tunnel_supervisor.py"
+        if not sup_dist.exists() or sup_dist.read_bytes() != sup_bytes:
+            self.changed.append("docs/tunnel_supervisor.py")
+            if not self.check:
+                sup_dist.write_bytes(sup_bytes)
         # MANIFEST: 구성요소별 최신 버전 랑데부 비콘. APK sha256/notes는 보존.
         mpath = ROOT / "docs/MANIFEST.json"
         manifest = json.loads(mpath.read_text(encoding="utf-8"))
@@ -180,6 +187,7 @@ class Sync:
             "relay_url": "relay.py",
             "relay_sha256": relay_sha,
             "bootstrap_url": "bootstrap_relay.py",
+            "supervisor_url": "tunnel_supervisor.py",
         })
         if json.dumps(manifest, sort_keys=True) != before:
             self.changed.append("docs/MANIFEST.json")

@@ -1,6 +1,6 @@
-# 냥손 자비스 폰 — 설계도 (단계1, 관제 안내 0.10.20)
+# 냥손 자비스 폰 — 설계도 (단계1, 관제 안내 0.10.21)
 
-구성요소 버전 — APK **0.10.10** · 릴레이 **0.10.13** · 관제 공간 안내 **0.10.20** · 프로토콜 **1.0**. 숫자는 서로 같을 필요가 없고 바뀐 것만 올린다. 관제 메뉴 안내는 안내 버전이 바뀔 때만 공간을 갱신한다.
+구성요소 버전 — APK **0.10.10** · 릴레이 **0.10.14** · 관제 공간 안내 **0.10.21** · 프로토콜 **1.0**. 숫자는 서로 같을 필요가 없고 바뀐 것만 올린다. 관제 메뉴 안내는 안내 버전이 바뀔 때만 공간을 갱신한다.
 버전 원본은 루트 `versions.json`, 전파는 `tools/sync_versions.py`다. 최신 대조는 `docs/MANIFEST.json`의 구성요소별 필드와 릴레이 `GET /health`로 한다. 표시가 뒤처져 보여도 APK 해시가 일치하면 그 APK로 진행하고, 멈추는 경우는 MANIFEST와 APK 해시가 서로 다를 때만이다.
 
 폰+Muse만으로 폰을 맡기는 하이브리드 구조의 단계1 설계도.
@@ -216,6 +216,9 @@
 - 키워드 가드는 절대 보장이 아니다. 아이콘·이미지 버튼과 다른 표현은 놓칠 수 있으므로 승인 카드에 대상 앱과 누를 라벨을 보여주고 중지 버튼을 유지한다.
 - APK는 MANIFEST 해시·서명·패키지·권한을 대조하고, 가능하면 `tools/verify_apk.py`로 재빌드본과 내부 항목 해시를 비교한다. 전체 바이트 동일성까지는 보장하지 않는다.
 
+- **퀵터널 감독자(필수 게이트)**: 설치·업데이트 완료 판정에는 감독자 1분 cron 등록이 포함된다. 감독자(`tunnel_supervisor.py`, MANIFEST `supervisor_url`)가 Muse 개입 없이 터널 생존·공개 URL health를 점검하고, 죽었거나 주소가 바뀌면 새 퀵터널을 띄워 새 URL 확보 → 릴레이에 현재 공개 주소 등록+랑데부 비콘 송출 → 상태 파일 `~/.config/nyangson/relay-state.json` 갱신까지 한큐로 돈다. 등록 한 줄: `curl -fsSL https://forsys02.github.io/jarvis-phone/tunnel_supervisor.py -o ~/.config/nyangson/tunnel_supervisor.py && python3 ~/.config/nyangson/tunnel_supervisor.py init --force && python3 ~/.config/nyangson/tunnel_supervisor.py install-cron && python3 ~/.config/nyangson/tunnel_supervisor.py ensure`. cron을 못 쓰는 환경이면 같은 ensure를 1분 주기 systemd user timer/keepalive로 걸고, 등록 증거(ensure ok+상태 파일 현재 주소)를 확인하기 전에는 완료라고 말하지 않는다.
+- **관제 상태 카드 주소 원본**: 공간은 공개 주소를 자기 기록에 박아 두지 않는다. 상태 카드 백엔드는 새로고침마다 `~/.config/nyangson/relay-state.json`의 `public_url`(감독자가 갱신)과 릴레이 health의 `public_url`을 읽어 현재 주소로 쓴다. health 조회가 실패하면 확인 실패로 선언하기 전에 상태 파일을 다시 읽어 주소가 바뀌었으면 새 주소로 한 번 재시도한다. 주소가 바뀌면 감독자가 기록을 자동 갱신하므로 관제판이 옛 주소를 들고 있을 수 없다.
+
 ## 온보딩 순서 (사용자 기준)
 
 1. 설치 링크 열기 → 큰 버튼으로 APK 다운로드 → 설치 확인 1회
@@ -253,7 +256,7 @@
 - 단계1 릴레이는 E2E 암호화 전 단계다. 민감 정보를 작업 payload에 넣지 않는다.
 
 
-## 기능 카탈로그 — 관제 Muse는 여기서 확인 (0.10.20)
+## 기능 카탈로그 — 관제 Muse는 여기서 확인 (0.10.21)
 
 관제 공간/Muse는 기억이나 옛 프롬프트로 기능을 추측하지 않는다. 작업 전
 릴레이 `GET /health`를 읽으면 `capabilities`에 실제 제공 기능이 전부 들어 있다:

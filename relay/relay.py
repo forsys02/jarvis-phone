@@ -83,8 +83,8 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlparse, parse_qs, quote, urljoin, urlencode
 from urllib.request import ProxyHandler, Request, build_opener, urlopen
 
-VERSION = "0.10.13"
-BLUEPRINT_VERSION = "0.10.20"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
+VERSION = "0.10.14"
+BLUEPRINT_VERSION = "0.10.21"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
 SPACE_VERSION = BLUEPRINT_VERSION  # 같은 값의 별칭
 PROTOCOL_VERSION = "1.0"  # APK-릴레이 규약. 메이저가 다르면 호환 불가
 UPDATE_MANIFEST_URL = os.environ.get(
@@ -560,6 +560,7 @@ class Relay:
         return {"enabled": self.board is not None,
                 "url": self.board.base_url if self.board else None,
                 "pairs_with_board": len(pairs),
+                "published_relay_url": self.store.data.get("public_url"),
                 "last_published_at": max(published) if published else None}
 
     def _ensure_board_account(self, pair_id):
@@ -657,6 +658,14 @@ class Relay:
         """claim된 모든 페어링 비콘 재송출. force가 아니면 주소가 바뀌었거나
         하루 넘게 지난 것만(신선도 7일 만료 방지). keepalive/시작 시 호출."""
         public = (relay_url or "").strip().rstrip("/")
+        if self._valid_https_url(public):
+            # 감독자가 등록한 현재 공개 주소를 영속 기록한다. health가
+            # 이 값을 내보내 관제 공간이 옛 주소를 들고 있지 않게 한다.
+            with self.store.lock:
+                if self.store.data.get("public_url") != public:
+                    self.store.data["public_url"] = public
+                    self.store.data["public_url_updated_at"] = _now()
+                    self.store.save_locked()
         if not self.board or not self._valid_https_url(public):
             return {"published": 0, "skipped": 0, "failed": 0,
                     "error": "board_disabled_or_bad_url"}
@@ -1475,6 +1484,9 @@ class Relay:
                     # 관제가 관리자 토큰 없이도 광고 패킷 결과를 바로 읽는
                     # 공개 요약. 기기명·pair_id·토큰은 넣지 않는다.
                     "device_summary": self._device_summary_locked(),
+                    "public_url": self.store.data.get("public_url"),
+                    "public_url_updated_at":
+                        self.store.data.get("public_url_updated_at"),
                     "board": self.board_info_locked(),
                     "checked_at": _now(),
                     "autoupdate": dict(self.autoupdate_state),

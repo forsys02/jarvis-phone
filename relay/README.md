@@ -2,7 +2,7 @@
 
 기능 카탈로그: `GET /health`의 `capabilities`에 화면/시스템/루틴/page2 부스터 액션·payload·제한·속도 규칙·가드·미지원이 전부 들어 있다. 관제 Muse는 작업 전 이걸 읽는다.
 
-현재 릴레이 버전 — 릴레이 **0.10.13** · 관제 공간 안내 **0.10.20** · 프로토콜 **1.0** (`versions.json` 원본, `tools/sync_versions.py` 전파. health로 공간 업데이트 버튼에 제공)
+현재 릴레이 버전 — 릴레이 **0.10.14** · 관제 공간 안내 **0.10.21** · 프로토콜 **1.0** (`versions.json` 원본, `tools/sync_versions.py` 전파. health로 공간 업데이트 버튼에 제공)
 
 Muse ↔ 폰(APK) 사이 작업 큐. 폰이 밖으로 폴링하는 아웃바운드 방식이라
 폰에 인바운드 포트를 열지 않는다. Python 표준 라이브러리만 쓴다.
@@ -202,3 +202,16 @@ python3 /tmp/bootstrap_relay.py --relay-url <현재 공개 릴레이 주소>
   직접 순으로 시도한다. keepalive cron에
   `bootstrap_relay.py --write-proxy-only`를 함께 걸면 자격 교체에도
   따라간다. `fixed_relay.py ensure`도 같은 파일을 기록한다.
+
+## 퀵터널 감독자 — 랑데부 완전 자동화 (필수)
+
+터널이 죽거나 주소가 회전해도 Muse가 손대지 않게, `tools/tunnel_supervisor.py`를 1분 cron에 건다. 감독자는 터널 생존·공개 URL health를 점검하고, 죽었으면 새 퀵터널을 띄워 새 URL 확보 → `POST /rendezvous/publish`로 릴레이에 현재 공개 주소 등록+랑데부 비콘 송출 → `~/.config/nyangson/relay-state.json` 갱신까지 한큐로 돈다. 릴레이 health는 등록된 `public_url`을 내보내고, 관제 공간 상태 카드는 새로고침마다 상태 파일/health에서 현재 주소를 읽는다(옛 주소 기록 금지, health 실패 시 상태 파일 재읽기+새 주소 재시도 후에만 확인 실패).
+
+```bash
+curl -fsSL https://forsys02.github.io/jarvis-phone/tunnel_supervisor.py -o ~/.config/nyangson/tunnel_supervisor.py
+python3 ~/.config/nyangson/tunnel_supervisor.py init --force
+python3 ~/.config/nyangson/tunnel_supervisor.py install-cron
+python3 ~/.config/nyangson/tunnel_supervisor.py ensure
+```
+
+설치·업데이트 완료 판정에는 감독자 cron 등록+ensure ok+상태 파일 현재 주소 확인이 포함된다. 멱등·flock 잠금·실패 백오프(최대 10분)·프록시 파일 기록 연동, 로그에 비밀값 없음.
