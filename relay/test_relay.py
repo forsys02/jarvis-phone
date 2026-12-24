@@ -109,12 +109,12 @@ class RelayTest(unittest.TestCase):
             self.relay.admin_token = None
         self.assertEqual(status, 200)
         self.assertTrue(body["ok"])
-        self.assertEqual(body["version"], "0.10.34")
-        self.assertEqual(body["blueprint_version"], "0.10.41")
-        self.assertEqual(body["space_prompt_version"], "0.10.41")
+        self.assertEqual(body["version"], "0.10.35")
+        self.assertEqual(body["blueprint_version"], "0.10.42")
+        self.assertEqual(body["space_prompt_version"], "0.10.42")
         self.assertTrue(body["update_manifest_url"].endswith("/MANIFEST.json"))
         cap = body["capabilities"]
-        self.assertEqual(cap["catalog_version"], "0.10.41")
+        self.assertEqual(cap["catalog_version"], "0.10.42")
         for group in ("screen", "system", "routines"):
             self.assertIn(group, cap)
         self.assertIn("search", cap["screen"])
@@ -178,6 +178,7 @@ class RelayTest(unittest.TestCase):
             self.assertEqual(ui["ui_version"], ui["relay_version"])
             self.assertIn("냥손 자비스 관제판", ui["html"])
             self.assertIn("nyangson-control", ui["html"])
+            self.assertIn("ev.source!==parent", ui["html"])
             self.assertNotIn("muse_token", ui["html"])
             status, state = call(self.base, "GET", "/control/state",
                                  token="control-admin")
@@ -191,6 +192,7 @@ class RelayTest(unittest.TestCase):
                                   token="control-admin")
             self.assertEqual(status, 200)
             self.assertIn("pairing_link", issued)
+            self.assertIn("created_at", issued)
             self.assertNotIn("muse_token", issued)
             self.assertNotIn("pair_id", issued)
             status, err = call(self.base, "POST", "/control/action",

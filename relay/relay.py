@@ -121,8 +121,8 @@ class _NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
 
-VERSION = "0.10.34"
-BLUEPRINT_VERSION = "0.10.41"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
+VERSION = "0.10.35"
+BLUEPRINT_VERSION = "0.10.42"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
 SPACE_VERSION = BLUEPRINT_VERSION  # 같은 값의 별칭
 PROTOCOL_VERSION = "1.0"  # APK-릴레이 규약. 메이저가 다르면 호환 불가
 UPDATE_MANIFEST_URL = os.environ.get(
@@ -795,7 +795,7 @@ CAPABILITIES = {
     "connection": {
         "pairing": "pairing_link 한 번 탭/복사로 자동 연결, URL·코드 따로 입력 없음. 코드는 expires_at/expires_in 기준 10분·1회용: 관제판은 발급 즉시 유효기간 10분·남은 m:ss·만료 시각을 1초마다 갱신해 보여주고, 활성화(claim)되지 않은 채 만료되면 링크·코드·연결/복사 버튼·QR을 화면과 공간 상태에서 아예 제거해(공간 0, 복사·탭 불가) 다시 발급받게 한다. 새로고침·재방문 때도 만료 코드는 복원 금지. 활성화 완료된 페어링은 만료 표시 대상이 아니고 연결 상태 유지",
         "rendezvous": "기본 운용은 퀵터널+랑데부 비콘: VM 리셋·터널 주소 변경 시 폰이 제작자 운영 랑데부 비콘 공개 저장소(Firebase RTDB nyangson-board)에서 자기 칸의 서명+AES-GCM 암호화 비콘을 읽어 검증 후 재페어링·탭 없이 주소만 교체한다. 비콘 저장소는 비콘만 중계하고 작업·결과 데이터는 폰↔릴레이 직접 가며, 비콘은 암호문이라 비콘 저장소 운영자도 릴레이 주소를 못 본다. 페어링마다 익명 계정으로 자기 칸에만 쓰고 가입·도메인은 필요 없다. health.board와 status devices[].rendezvous_url/board_published_at로 송출 상태를 확인하고, 미아 찾기 게시판 원칙: 감독자와 분리된 광고 루프가 10분마다 비콘을 확실히 재송출하고 게시판을 다시 읽어 확인하며, 감독자가 pending에 멈춰도 상태 파일의 새 주소가 닿으면 그 주소를 광고한다. 읽는 쪽(폰/관제)은 내부 기록보다 게시판 광고를 진실 원본으로 삼고, 관제는 기록 주소 실패 시 광고에서 서명 검증 후 새 주소를 찾아 조회한다. 주소가 바뀌면 POST /rendezvous/pointer(관리자)로 즉시 재송출, POST /rendezvous/publish(관리자)는 전체 재송출(keepalive용)다",
-        "control_ui": "얇은 껍데기 방식: 관제 UI 본체는 릴레이 내장(GET /control/ui, UI 버전=릴레이 버전)이고 Space는 껍데기만 남긴다. 껍데기 백엔드가 관리자 토큰으로 로컬 릴레이에서 UI를 받아 blob URL iframe으로 렌더링하고, 버튼은 postMessage 브리지->백엔드->POST /control/action(state/pair_new/pairs_cleanup/autoupdate_check/rendezvous_publish 허용목록, pair_new 응답 muse_token 제거)으로 중계한다. 상태는 GET /control/state. 셋 다 관리자 토큰 Bearer 필수(루프백만으로는 안 열림), 공개 프록시 허용목록 금지. 릴레이 자동 업데이트 한 번이면 관제 UI도 같이 새것이 되므로 UI만 바뀌면 공간을 다시 만들지 않는다. 껍데기는 space_version이 바뀔 때만 갱신하고, 릴레이가 죽으면 껍데기의 확인 실패+복구 복사 문구 카드만 보인다",
+        "control_ui": "얇은 껍데기 방식: 관제 UI 본체는 릴레이 내장(GET /control/ui, UI 버전=릴레이 버전)이고 Space는 껍데기만 남긴다. 껍데기 백엔드가 관리자 토큰으로 로컬 릴레이에서 UI를 받아 blob URL iframe으로 렌더링하고, 버튼은 postMessage 브리지->백엔드->POST /control/action(state/pair_new/pairs_cleanup/autoupdate_check/rendezvous_publish 허용목록, pair_new 응답 muse_token 제거)으로 중계한다. 껍데기는 메시지 event.source가 자기 iframe인지와 action 허용목록을 검증하고 그 밖은 무시한다(UI도 부모 프레임 결과만 받음). 상태는 GET /control/state. 셋 다 관리자 토큰 Bearer 필수(루프백만으로는 안 열림), 공개 프록시 허용목록 금지. 릴레이 자동 업데이트 한 번이면 관제 UI도 같이 새것이 되므로 UI만 바뀌면 공간을 다시 만들지 않는다. 껍데기는 space_version이 바뀔 때만 갱신하고, 릴레이가 죽으면 껍데기의 확인 실패+복구 복사 문구 카드만 보인다",
         "update_check": "구성요소별 대조: 앱 표시 버전 vs MANIFEST apk_version, health relay_version vs MANIFEST relay_version, 껍데기 안내 버전 vs MANIFEST space_version. 관제 UI 버전은 릴레이 버전과 같아 따로 대조하지 않는다. 숫자 동일 여부는 보지 않는다. 관제는 열 때와 보이는 동안 30초마다 /control/state+MANIFEST를 다시 읽어 저장 기록이 아니라 지금 값을 보여주고, 조회 실패 시 기록 시각을 붙여 흐리게 표시한다",
         "autoupdate": "릴레이가 스스로 업데이트한다(Muse 신경 불필요): 부팅 20초 뒤와 30분마다 MANIFEST 확인, relay_version이 더 새것이고 프로토콜 메이저가 같을 때만, relay_sha256 검증+구문/--check 통과+작업 큐·체크포인트가 비었을 때만 백업 후 원자 교체하고 재시작한다. 실패하면 옛 파일 그대로. RELAY_AUTOUPDATE=0으로 끌 수 있다. 자동 업데이트가 없는 옛 릴레이(0.10.3 이하)는 bootstrap_relay.py 한 줄 실행으로 끌어올린다(curl -fsSL https://forsys02.github.io/jarvis-phone/bootstrap_relay.py -o /tmp/bootstrap_relay.py && python3 /tmp/bootstrap_relay.py). 설치·업데이트 완료는 health relay_version이 MANIFEST와 일치하고 랑데부 비콘이 현재 공개 주소로 송출됐을 때(health.board)만 선언한다",
         "hello": "냥손은 업데이트 후 실행·앱 열기·활성화 버튼 터치·접근성 켜짐/꺼짐·릴레이 서비스 시작 때 POST /hello 광고 패킷을 스스로 보낸다(apk_version/version_code/accessibility_enabled/desired_on/service_running). 폴링 헤더만 기다리지 않는다. 공개 프록시 허용목록에는 POST /hello(기기 토큰)와 GET /identity(신원 증명, 토큰 없음)를 health/pair claim/tasks와 함께 열고, pair/new·status는 열지 않는다. 폰은 토큰 전송 전 identity HMAC proof를 확인해 주소 재활용 가짜 릴레이에 토큰을 주지 않는다. 랑데부 비콘 v3는 페어링별 비밀(relay_data와 별도 0600 비밀 파일)로 서명·암호화한다",
@@ -1488,6 +1488,7 @@ class Relay:
                     rendezvous = (self.store.data["pairs"][pair_id]
                                   .get("rendezvous_url") or "")
         result = {"pair_id": pair_id, "code": code, "muse_token": muse_token,
+                  "created_at": created_at,
                   "expires_at": expires_at,
                   "expires_in": max(0, expires_at - _now())}
         if rendezvous:
@@ -2797,6 +2798,7 @@ function bridge(action,payload){
   });
 }
 addEventListener("message",function(ev){
+  if(ev.source!==parent)return;
   var m=ev.data||{};
   if(m.type==="nyangson-control-result"&&pending[m.id]){
     var p=pending[m.id];delete pending[m.id];
@@ -2874,7 +2876,8 @@ function issuePair(){
   var btn=document.getElementById("pairNew");btn.disabled=true;
   bridge("pair_new").then(function(r){
     if(!r.pairing_link)throw new Error(r.pairing_link_error||"no_link");
-    pair={expires_at:r.expires_at,issued_at:Date.now()/1000};
+    pair={expires_at:Date.now()/1000+(r.expires_in||600),
+      issued_at:r.created_at||0};
     document.getElementById("pairArea").innerHTML=
       '<div class="big">'+esc(r.code)+'</div><code>'+esc(r.pairing_link)+
       '</code><div class="row"><a class="btn" href="'+esc(r.pairing_link)+
