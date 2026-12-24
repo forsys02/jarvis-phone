@@ -167,6 +167,7 @@ class Sync:
                 boot_dist.write_bytes(boot_bytes)
         # 퀵터널 감독자 배포본: 설치 시 한 줄로 내려받아 1분 cron에 건다.
         sup_bytes = (ROOT / "tools/tunnel_supervisor.py").read_bytes()
+        sup_sha = hashlib.sha256(sup_bytes).hexdigest()
         sup_dist = ROOT / "docs/tunnel_supervisor.py"
         if not sup_dist.exists() or sup_dist.read_bytes() != sup_bytes:
             self.changed.append("docs/tunnel_supervisor.py")
@@ -188,6 +189,7 @@ class Sync:
             "relay_sha256": relay_sha,
             "bootstrap_url": "bootstrap_relay.py",
             "supervisor_url": "tunnel_supervisor.py",
+            "supervisor_sha256": sup_sha,
         })
         if json.dumps(manifest, sort_keys=True) != before:
             self.changed.append("docs/MANIFEST.json")

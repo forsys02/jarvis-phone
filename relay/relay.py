@@ -97,8 +97,8 @@ class _NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
 
-VERSION = "0.10.26"
-BLUEPRINT_VERSION = "0.10.34"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
+VERSION = "0.10.27"
+BLUEPRINT_VERSION = "0.10.35"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
 SPACE_VERSION = BLUEPRINT_VERSION  # 같은 값의 별칭
 PROTOCOL_VERSION = "1.0"  # APK-릴레이 규약. 메이저가 다르면 호환 불가
 UPDATE_MANIFEST_URL = os.environ.get(
@@ -499,7 +499,7 @@ CAPABILITIES = {
         "pairing": "pairing_link 한 번 탭/복사로 자동 연결, URL·코드 따로 입력 없음",
         "rendezvous": "기본 운용은 퀵터널+랑데부 비콘: VM 리셋·터널 주소 변경 시 폰이 제작자 운영 랑데부 비콘 공개 저장소(Firebase RTDB nyangson-board)에서 자기 칸의 서명+AES-GCM 암호화 비콘을 읽어 검증 후 재페어링·탭 없이 주소만 교체한다. 비콘 저장소는 비콘만 중계하고 작업·결과 데이터는 폰↔릴레이 직접 가며, 비콘은 암호문이라 비콘 저장소 운영자도 릴레이 주소를 못 본다. 페어링마다 익명 계정으로 자기 칸에만 쓰고 가입·도메인은 필요 없다. health.board와 status devices[].rendezvous_url/board_published_at로 송출 상태를 확인하고, 미아 찾기 게시판 원칙: 감독자와 분리된 광고 루프가 10분마다 비콘을 확실히 재송출하고 게시판을 다시 읽어 확인하며, 감독자가 pending에 멈춰도 상태 파일의 새 주소가 닿으면 그 주소를 광고한다. 읽는 쪽(폰/관제)은 내부 기록보다 게시판 광고를 진실 원본으로 삼고, 관제는 기록 주소 실패 시 광고에서 서명 검증 후 새 주소를 찾아 조회한다. 주소가 바뀌면 POST /rendezvous/pointer(관리자)로 즉시 재송출, POST /rendezvous/publish(관리자)는 전체 재송출(keepalive용)다",
         "update_check": "구성요소별 대조: 앱 표시 버전 vs MANIFEST apk_version, health relay_version vs MANIFEST relay_version, 공간 안내 버전 vs MANIFEST space_version. 숫자 동일 여부는 보지 않는다. 관제는 열 때와 보이는 동안 30초마다 health+MANIFEST를 다시 읽어 저장 기록이 아니라 지금 값을 보여주고, 조회 실패 시 기록 시각을 붙여 흐리게 표시한다",
-        "autoupdate": "릴레이가 스스로 업데이트한다(Muse 신경 불필요): 부팅 20초 뒤와 6시간마다 MANIFEST 확인, relay_version이 더 새것이고 프로토콜 메이저가 같을 때만, relay_sha256 검증+구문/--check 통과+작업 큐·체크포인트가 비었을 때만 백업 후 원자 교체하고 재시작한다. 실패하면 옛 파일 그대로. RELAY_AUTOUPDATE=0으로 끌 수 있다. 자동 업데이트가 없는 옛 릴레이(0.10.3 이하)는 bootstrap_relay.py 한 줄 실행으로 끌어올린다(curl -fsSL https://forsys02.github.io/jarvis-phone/bootstrap_relay.py -o /tmp/bootstrap_relay.py && python3 /tmp/bootstrap_relay.py). 설치·업데이트 완료는 health relay_version이 MANIFEST와 일치하고 랑데부 비콘이 현재 공개 주소로 송출됐을 때(health.board)만 선언한다",
+        "autoupdate": "릴레이가 스스로 업데이트한다(Muse 신경 불필요): 부팅 20초 뒤와 30분마다 MANIFEST 확인, relay_version이 더 새것이고 프로토콜 메이저가 같을 때만, relay_sha256 검증+구문/--check 통과+작업 큐·체크포인트가 비었을 때만 백업 후 원자 교체하고 재시작한다. 실패하면 옛 파일 그대로. RELAY_AUTOUPDATE=0으로 끌 수 있다. 자동 업데이트가 없는 옛 릴레이(0.10.3 이하)는 bootstrap_relay.py 한 줄 실행으로 끌어올린다(curl -fsSL https://forsys02.github.io/jarvis-phone/bootstrap_relay.py -o /tmp/bootstrap_relay.py && python3 /tmp/bootstrap_relay.py). 설치·업데이트 완료는 health relay_version이 MANIFEST와 일치하고 랑데부 비콘이 현재 공개 주소로 송출됐을 때(health.board)만 선언한다",
         "hello": "냥손은 업데이트 후 실행·앱 열기·활성화 버튼 터치·접근성 켜짐/꺼짐·릴레이 서비스 시작 때 POST /hello 광고 패킷을 스스로 보낸다(apk_version/version_code/accessibility_enabled/desired_on/service_running). 폴링 헤더만 기다리지 않는다. 공개 프록시 허용목록에는 POST /hello(기기 토큰)와 GET /identity(신원 증명, 토큰 없음)를 health/pair claim/tasks와 함께 열고, pair/new·status는 열지 않는다. 폰은 토큰 전송 전 identity HMAC proof를 확인해 주소 재활용 가짜 릴레이에 토큰을 주지 않는다. 랑데부 비콘 v3는 페어링별 비밀(relay_data와 별도 0600 비밀 파일)로 서명·암호화한다",
         "status": "GET /status(관리자 전용: 관리자 토큰 필수, ~/.config/nyangson/admin-token) = 폰별 마지막 접속·온라인·APK 보고 버전·접근성·hello 시각·자동 업데이트 상태. 폰 수는 정확히 나눈다: online_devices=최근 90초 안에 닿았거나 전달된 작업을 실행 중인 폰(긴 작업 중 폴링이 멈춰도 오프라인 아님, device_summary.busy=true면 작업 중 표시), paired_devices=페어링 완료 누적, offline_devices=페어링됐지만 지금 안 닿는 폰, pending_pairs=아직 claim 안 된 유효 코드, pairs=옛 호환용 전체 기록 수(연결 수로 표시 금지). 만료된 미claim 코드는 집계 때 정리한다. 공개 health에는 기기명 없이 device_summary(같은 개수+가장 최근 폰 상태)만 나간다. 관제는 열 때+30초마다 health device_summary를 읽고 '연결된 폰'은 online_devices만 쓴다",
         "onboarding": "접근성 마법사(제한된 설정 허용)→배터리 예외→페어링, 앱 화면 실제 버전 표시",
@@ -2068,6 +2068,7 @@ class Relay:
                         "store_recovered_from_backup":
                             self.store.recovered_from_backup,
                         "supervisor": self._supervisor_summary(),
+                        "autoupdate": dict(self.autoupdate_state),
                         "checked_at": _now()}
             if self._purge_old_results_locked():
                 self.store.save_locked()
@@ -2217,7 +2218,7 @@ class SelfUpdater:
       재시작이 실패하면 백업으로 되돌린다.
     """
 
-    def __init__(self, relay, manifest_url=None, interval=21600,
+    def __init__(self, relay, manifest_url=None, interval=1800,
                  initial_delay=20, target_path=None, fetch=None,
                  restart=None):
         self.relay = relay
@@ -2248,6 +2249,43 @@ class SelfUpdater:
             return True
         return u.scheme == "http" and u.hostname in ("127.0.0.1", "localhost", "::1")
 
+    def _sync_supervisor(self, manifest):
+        """감독자 파일도 릴레이와 한 세트로 챙긴다.
+
+        2026-12-24 실측 구멍: relay.py만 자동 업데이트되고
+        tunnel_supervisor.py가 없거나 옛것이면 내장 감독자 스레드가
+        ensure를 못 돌려 터널이 죽은 채 관제만 확인 실패로 남았다.
+        MANIFEST supervisor_sha256이 일치할 때만
+        ~/.config/nyangson/tunnel_supervisor.py로 원자 교체한다.
+        실패해도 릴레이 업데이트 자체는 막지 않는다."""
+        want = str(manifest.get("supervisor_sha256") or "").lower()
+        url = urljoin(self.manifest_url,
+                      str(manifest.get("supervisor_url") or ""))
+        if not re.fullmatch(r"[0-9a-f]{64}", want) \
+                or not self._url_allowed(url, self.manifest_url):
+            return "supervisor_manifest_missing"
+        dest = os.path.join(os.path.expanduser("~"), ".config",
+                            "nyangson", "tunnel_supervisor.py")
+        try:
+            with open(dest, "rb") as f:
+                if hashlib.sha256(f.read()).hexdigest() == want:
+                    return "supervisor_up_to_date"
+        except OSError:
+            pass
+        try:
+            data = self.fetch(url, 2 * 1024 * 1024)
+            if hashlib.sha256(data).hexdigest() != want:
+                return "supervisor_hash_mismatch"
+            compile(data.decode("utf-8"), dest, "exec")
+            os.makedirs(os.path.dirname(dest), exist_ok=True)
+            tmp = dest + ".update-tmp"
+            with open(tmp, "wb") as f:
+                f.write(data)
+            os.replace(tmp, dest)
+            return "supervisor_updated"
+        except Exception as exc:
+            return "supervisor_sync_failed:" + type(exc).__name__
+
     def check_once(self):
         try:
             manifest = json.loads(self.fetch(self.manifest_url, 64 * 1024)
@@ -2256,6 +2294,9 @@ class SelfUpdater:
             reason = str(getattr(exc, "reason", exc))[:80]
             return self._record("check_failed:%s:%s"
                                 % (type(exc).__name__, reason))
+        # 릴레이가 최신이어도 감독자 파일은 매번 맞춘다(위 구멍 방지).
+        self.relay.autoupdate_state["supervisor_sync"] = \
+            self._sync_supervisor(manifest)
         new_version = str(manifest.get("relay_version") or "")
         new_t, cur_t = _version_tuple(new_version), _version_tuple(VERSION)
         if not new_t or not cur_t:
@@ -2448,6 +2489,20 @@ def make_handler(relay: Relay):
                 pointer, err = relay.rendezvous_pointer(
                     body.get("relay_url"), body.get("pair_id"))
                 return self._send(err[0], {"error": err[1]}) if err else self._send(200, pointer)
+            if path == "/autoupdate/check":
+                # 관제 백엔드가 옛 버전을 봤을 때 30분 주기를 기다리지
+                # 않고 즉시 확인을 찌른다. 관리자 전용, 공개 금지.
+                if not relay.admin_ok(self._token(), self.client_address[0]):
+                    return self._send(403, {"error": "admin_only"})
+                trigger = getattr(relay, "autoupdate_trigger", None)
+                if trigger is None:
+                    return self._send(200, {"ok": False,
+                                            "error": "autoupdate_disabled",
+                                            "autoupdate": dict(relay.autoupdate_state)})
+                threading.Thread(target=trigger, daemon=True,
+                                 name="relay-autoupdate-now").start()
+                return self._send(202, {"ok": True, "started": True,
+                                        "autoupdate": dict(relay.autoupdate_state)})
             if path == "/rendezvous/publish":
                 # keepalive/ensure용 전체 재송출. 관리자 전용, 공개 금지.
                 if not relay.admin_ok(self._token(), self.client_address[0]):
@@ -2590,29 +2645,35 @@ def main():
         return
     server = ThreadingHTTPServer((host, port), make_handler(relay))
     public = (os.environ.get("RELAY_PUBLIC_URL") or "").strip().rstrip("/")
+    # 감독자 본체는 릴레이 내장 스레드(99 검토 높음 2): Muse VM엔
+    # OS crontab/user systemd가 없어 외부 cron 상주가 안 된다.
+    # 15초마다 터널 감독자 ensure를 돌려 죽음/회전 시 새 터널+비콘
+    # 송출+상태 파일 갱신까지 자동. 비콘(board) 꺼짐과 무관하게 돈다.
+    # 2026-12-24 구멍 수정: 감독자 모듈을 시작 때 한 번만 읽으면 파일이
+    # 나중에 생겨도(자동업데이트 동기화) 영영 못 쓰고, 설정 파일이
+    # 비어 있으면 ensure가 아예 안 돌아 터널이 죽은 채 남았다.
+    # 이제 매 틱 모듈 존재를 다시 확인하고(없으면 재로드 시도),
+    # 설정이 비면 기본값(localhost-run, 이 릴레이 포트)으로 돈다.
+    def supervisor_loop():
+        sup = None
+        while True:
+            try:
+                if sup is None:
+                    sup = _load_supervisor()
+                if sup is not None:
+                    cfg = sup.load_json(sup.expand(os.environ.get(
+                        "RELAY_SUPERVISOR_CONFIG",
+                        str(sup.DEFAULT_CONFIG)))) or {}
+                    cfg.setdefault("provider", "localhost-run")
+                    cfg.setdefault("local_url",
+                                   "http://127.0.0.1:%d" % port)
+                    sup.ensure(sup.validate_config(cfg))
+            except Exception:
+                sup = None  # 다음 틱에 모듈부터 다시 읽는다
+            time.sleep(15)
+    threading.Thread(target=supervisor_loop, daemon=True,
+                     name="tunnel-supervisor").start()
     if board:
-        # 감독자 본체는 릴레이 내장 스레드(99 검토 높음 2): Muse VM엔
-        # OS crontab/user systemd가 없어 외부 cron 상주가 안 된다.
-        # 15초마다 터널 감독자 ensure를 돌려 죽음/회전 시 새 터널+비콘
-        # (재접속 연습 병목: 복구 상한이 틱 주기라 60초→15초로 단축)
-        # 송출+상태 파일 갱신까지 자동. 감독자 모듈이 없으면 비콘
-        # 재송출만이라도 돈다. Muse 예약 작업은 되살리기 감시층.
-        def supervisor_loop():
-            sup = _load_supervisor()
-            while True:
-                try:
-                    if sup is not None:
-                        cfg = sup.validate_config(sup.load_json(
-                            sup.expand(os.environ.get(
-                                "RELAY_SUPERVISOR_CONFIG",
-                                str(sup.DEFAULT_CONFIG)))))
-                        if cfg:
-                            sup.ensure(cfg)
-                except Exception:
-                    pass  # 다음 주기에 재시도, 릴레이 본체는 계속 산다
-                time.sleep(15)
-        threading.Thread(target=supervisor_loop, daemon=True,
-                         name="tunnel-supervisor").start()
         # 미아 찾기 게시판 광고 루프: 감독자와 따로 돈다. 감독자가
         # pending에 멈춰도 비콘 광고는 주기적으로 확실히 재송출되고,
         # 상태 파일의 새 주소가 닿으면 그 주소를 광고한다.
@@ -2626,11 +2687,13 @@ def main():
         threading.Thread(target=beacon_advertise_loop, daemon=True,
                          name="beacon-advertise").start()
     if os.environ.get("RELAY_AUTOUPDATE", "1") != "0":
-        SelfUpdater(
+        updater = SelfUpdater(
             relay,
-            interval=int(os.environ.get("RELAY_AUTOUPDATE_INTERVAL", "21600")),
+            interval=int(os.environ.get("RELAY_AUTOUPDATE_INTERVAL", "1800")),
             initial_delay=int(os.environ.get(
-                "RELAY_AUTOUPDATE_INITIAL_DELAY", "20"))).start()
+                "RELAY_AUTOUPDATE_INITIAL_DELAY", "20")))
+        relay.autoupdate_trigger = updater.check_once
+        updater.start()
     print(f"jarvis relay {VERSION} listening on {host}:{port} data={data}", flush=True)
     server.serve_forever()
 

@@ -9,6 +9,7 @@ import tempfile
 import threading
 import time
 import unittest
+import unittest.mock
 import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -73,12 +74,12 @@ class RelayTest(unittest.TestCase):
         status, body = call(self.base, "GET", "/health")
         self.assertEqual(status, 200)
         self.assertTrue(body["ok"])
-        self.assertEqual(body["version"], "0.10.26")
-        self.assertEqual(body["blueprint_version"], "0.10.34")
-        self.assertEqual(body["space_prompt_version"], "0.10.34")
+        self.assertEqual(body["version"], "0.10.27")
+        self.assertEqual(body["blueprint_version"], "0.10.35")
+        self.assertEqual(body["space_prompt_version"], "0.10.35")
         self.assertTrue(body["update_manifest_url"].endswith("/MANIFEST.json"))
         cap = body["capabilities"]
-        self.assertEqual(cap["catalog_version"], "0.10.34")
+        self.assertEqual(cap["catalog_version"], "0.10.35")
         for group in ("screen", "system", "routines"):
             self.assertIn(group, cap)
         self.assertIn("search", cap["screen"])
@@ -590,6 +591,32 @@ class AutoUpdateTest(unittest.TestCase):
         self.assertEqual(self.restarted, [True])
         self.assertEqual(self.relay.autoupdate_state["last_result"],
                          "updated_to_9.9.9")
+
+    def test_supervisor_synced_even_when_relay_up_to_date(self):
+        # 감독자 파일이 없으면 릴레이가 최신이어도 동기화한다
+        # (터널 복구 스레드가 영영 못 도는 구멍 방지).
+        sup_source = b"# supervisor\n"
+        files = {"https://example.test/MANIFEST.json": json.dumps(
+                     self.manifest(
+                         relay_version=relay_mod.VERSION,
+                         supervisor_url="tunnel_supervisor.py",
+                         supervisor_sha256=hashlib.sha256(
+                             sup_source).hexdigest())).encode("utf-8"),
+                 "https://example.test/tunnel_supervisor.py": sup_source}
+        up = relay_mod.SelfUpdater(
+            self.relay, manifest_url="https://example.test/MANIFEST.json",
+            target_path=self.target,
+            fetch=lambda url, max_bytes: files[url],
+            restart=lambda: self.restarted.append(True))
+        with unittest.mock.patch.dict(os.environ, {"HOME": self.tmp.name}):
+            self.assertEqual(up.check_once(), "up_to_date")
+            dest = os.path.join(self.tmp.name, ".config", "nyangson",
+                                "tunnel_supervisor.py")
+            with open(dest, "rb") as f:
+                self.assertEqual(f.read(), sup_source)
+        self.assertEqual(
+            self.relay.autoupdate_state["supervisor_sync"],
+            "supervisor_updated")
 
     def test_restart_failure_rolls_back(self):
         files = {"https://example.test/MANIFEST.json":
