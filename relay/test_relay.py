@@ -73,12 +73,12 @@ class RelayTest(unittest.TestCase):
         status, body = call(self.base, "GET", "/health")
         self.assertEqual(status, 200)
         self.assertTrue(body["ok"])
-        self.assertEqual(body["version"], "0.10.24")
-        self.assertEqual(body["blueprint_version"], "0.10.29")
-        self.assertEqual(body["space_prompt_version"], "0.10.29")
+        self.assertEqual(body["version"], "0.10.25")
+        self.assertEqual(body["blueprint_version"], "0.10.30")
+        self.assertEqual(body["space_prompt_version"], "0.10.30")
         self.assertTrue(body["update_manifest_url"].endswith("/MANIFEST.json"))
         cap = body["capabilities"]
-        self.assertEqual(cap["catalog_version"], "0.10.29")
+        self.assertEqual(cap["catalog_version"], "0.10.30")
         for group in ("screen", "system", "routines"):
             self.assertIn(group, cap)
         self.assertIn("search", cap["screen"])
@@ -86,6 +86,7 @@ class RelayTest(unittest.TestCase):
         self.assertIn("youtube_play", cap["system"])
         self.assertIn("routine_create", cap["routines"])
         self.assertTrue(cap["speed_rules_for_muse"])
+        self.assertTrue(cap["script_catalog"]["catalog_url"].endswith("/scripts/catalog.json"))
         self.assertIn("임의 셸 명령(화이트리스트 외)", cap["not_supported"])
 
     def test_health_lite(self):

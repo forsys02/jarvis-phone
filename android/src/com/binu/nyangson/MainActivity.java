@@ -43,6 +43,8 @@ public class MainActivity extends Activity {
     // 냥손 설치 주소. 복제해서 자기 냥손을 배포하는 분은 자기 주소로 교체하세요.
     private static final String INSTALL_URL = "https://forsys02.github.io/jarvis-phone/";
     private static final String REPO_URL = "https://github.com/forsys02/jarvis-phone";
+    // 스크립트/스킬 카탈로그. 스크립트는 파일이 아니라 이 링크로 받아 쓴다.
+    private static final String SCRIPTS_URL = "https://github.com/forsys02/jarvis-phone/tree/main/scripts";
 
     private TextView checklist;
     private TextView wizardGuide;
@@ -399,7 +401,8 @@ public class MainActivity extends Activity {
 
         TextView addrHelp = new TextView(this);
         addrHelp.setText("친구에게 이 주소를 주고 자기 Muse에게 \"설치해줘\"라고 하면 돼요 💕\n"
-                + INSTALL_URL + "\n" + REPO_URL);
+                + INSTALL_URL + "\n" + REPO_URL
+                + "\n스크립트/스킬 카탈로그(링크 받아 쓰기): " + SCRIPTS_URL);
         root.addView(addrHelp);
 
         root.addView(button("설치 주소 복사하기", v -> {
@@ -409,6 +412,16 @@ public class MainActivity extends Activity {
                 showMessage("설치 주소 복사했어요: " + INSTALL_URL);
             } else {
                 showMessage("복사할 수 없어요. 주소: " + INSTALL_URL);
+            }
+        }));
+
+        root.addView(button("스크립트 카탈로그 주소 복사하기", v -> {
+            ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm != null) {
+                cm.setPrimaryClip(ClipData.newPlainText("냥손 스크립트 카탈로그", SCRIPTS_URL));
+                showMessage("스크립트 카탈로그 주소 복사했어요: " + SCRIPTS_URL);
+            } else {
+                showMessage("복사할 수 없어요. 주소: " + SCRIPTS_URL);
             }
         }));
 
