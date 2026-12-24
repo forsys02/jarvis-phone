@@ -1287,9 +1287,33 @@ public class HandService extends AccessibilityService {
         if (intent == null) throw new IllegalStateException("app_not_found: " + pkg);
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
         startActivity(intent);
+        // startActivity 성공이 전경 전환 성공은 아니다(백그라운드 실행 제한·잠금·느린 전환).
+        // 전경 패키지가 목표가 될 때까지 기다리고, 한 번 더 앞으로 끌어올린다.
+        long deadline = System.currentTimeMillis() + 5000;
+        boolean retried = false;
+        while (System.currentTimeMillis() < deadline) {
+            if (pkg.equals(currentPackage())) break;
+            if (!retried && System.currentTimeMillis() > deadline - 3000) {
+                retried = true;
+                Intent again = getPackageManager().getLaunchIntentForPackage(pkg);
+                if (again != null) {
+                    again.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                            | Intent.FLAG_ACTIVITY_CLEAR_TOP
+                            | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+                    startActivity(again);
+                }
+            }
+            Thread.sleep(150);
+        }
+        String cur = currentPackage();
         JSONObject out = new JSONObject();
         out.put("opened", pkg);
-        out.put("ok", true);
+        out.put("foreground", cur == null ? JSONObject.NULL : cur);
+        out.put("ok", pkg.equals(cur));
+        if (!pkg.equals(cur)) {
+            throw new IllegalStateException(
+                    "open_app_foreground_timeout: target=" + pkg + " current=" + cur);
+        }
         return out;
     }
 
