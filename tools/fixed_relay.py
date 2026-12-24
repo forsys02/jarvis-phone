@@ -11,7 +11,7 @@
 VM에 공인 IP+포트포워딩+TLS가 없으면 DuckDNS 이름만으로는 닿지 않는다.
 그래서 이 도구는 고정 주소를 가진 사람용 옵션이다(① 내 서버 리버스
 프록시+역 SSH 터널 ② Cloudflare 네임드 터널). 도메인이 없는 일반
-사용자 기본값은 퀵터널+랑데부 게시판(릴레이가 알아서 게시)이고,
+사용자 기본값은 퀵터널+랑데부 비콘(릴레이가 알아서 송출)이고,
 DuckDNS는 공인 인바운드가 실측될 때만 쓴다.
 어느 방식이든 마지막에 고정 주소 health를 실제로 확인해야 "고정됐다"고
 말한다. 확인 실패를 성공으로 속이지 않는다.
@@ -173,7 +173,7 @@ def state_paths(cfg, config_path):
 
 
 def publish_pointer(cfg):
-    """고정 주소가 살아난 뒤 랑데부 포인터도 자동 게시한다(폴백 폰용)."""
+    """고정 주소가 살아난 뒤 랑데부 포인터도 자동 송출한다(폴백 폰용)."""
     rv = cfg.get("rendezvous") or {}
     out = rv.get("pointer_out")
     if not out:
@@ -203,7 +203,7 @@ PROXY_KEYS = ("http_proxy", "https_proxy", "all_proxy", "no_proxy")
 def write_proxy_file(env=None, path=None):
     """에이전트 환경 프록시를 릴레이용 파일(600)에 기록한다.
 
-    systemd 등 서비스 환경에는 프록시 자격이 없어 릴레이 게시판 연결이
+    systemd 등 서비스 환경에는 프록시 자격이 없어 릴레이 비콘 연결이
     실패할 수 있다(2026-12-24 실측). ensure(keepalive)가 돌 때마다
     기록해 자격 교체에도 따라간다. 환경에 프록시가 없으면 기존 파일을
     건드리지 않고, 값은 출력·로그에 남기지 않는다.
@@ -228,8 +228,8 @@ def write_proxy_file(env=None, path=None):
 
 
 def publish_board(cfg):
-    """게시판 쪽지 재게시 요청(주소 변경·하루 경과 시에만 실제 게시).
-    ensure가 1분마다 불러도 릴레이가 낡은 것만 골라 게시한다."""
+    """랑데부 비콘 재송출 요청(주소 변경·하루 경과 시에만 실제 송출).
+    ensure가 1분마다 불러도 릴레이가 낡은 것만 골라 송출한다."""
     local = (cfg.get("local_url") or "http://127.0.0.1:8787").rstrip("/")
     body = json.dumps({"relay_url": cfg["fixed_url"].rstrip("/")}).encode("utf-8")
     req = urllib.request.Request(local + "/rendezvous/publish",

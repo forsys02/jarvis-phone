@@ -165,7 +165,7 @@ class Sync:
             self.changed.append("docs/bootstrap_relay.py")
             if not self.check:
                 boot_dist.write_bytes(boot_bytes)
-        # MANIFEST: 구성요소별 최신 버전 게시판. APK sha256/notes는 보존.
+        # MANIFEST: 구성요소별 최신 버전 랑데부 비콘. APK sha256/notes는 보존.
         mpath = ROOT / "docs/MANIFEST.json"
         manifest = json.loads(mpath.read_text(encoding="utf-8"))
         before = json.dumps(manifest, sort_keys=True)

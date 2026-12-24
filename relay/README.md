@@ -2,7 +2,7 @@
 
 기능 카탈로그: `GET /health`의 `capabilities`에 화면/시스템/루틴/page2 부스터 액션·payload·제한·속도 규칙·가드·미지원이 전부 들어 있다. 관제 Muse는 작업 전 이걸 읽는다.
 
-현재 릴레이 버전 — 릴레이 **0.10.12** · 관제 공간 안내 **0.10.18** · 프로토콜 **1.0** (`versions.json` 원본, `tools/sync_versions.py` 전파. health로 공간 업데이트 버튼에 제공)
+현재 릴레이 버전 — 릴레이 **0.10.13** · 관제 공간 안내 **0.10.19** · 프로토콜 **1.0** (`versions.json` 원본, `tools/sync_versions.py` 전파. health로 공간 업데이트 버튼에 제공)
 
 Muse ↔ 폰(APK) 사이 작업 큐. 폰이 밖으로 폴링하는 아웃바운드 방식이라
 폰에 인바운드 포트를 열지 않는다. Python 표준 라이브러리만 쓴다.
@@ -27,9 +27,9 @@ RELAY_PORT=8787 RELAY_DATA=./relay_data.json python3 relay.py
 | `RELAY_ADMIN_TOKEN` | (없음) | 설정 시 코드 발급에 이 Bearer 필요, 없으면 코드 발급은 루프백 전용 |
 | `RELAY_RESULT_TTL` | `3600` | 완료 결과 보관 상한(초). Muse가 읽으면 즉시 삭제 |
 | `RELAY_PUBLIC_URL` | (없음) | 공개 HTTPS 릴레이 주소 (pairing_link 기본값) |
-| `RELAY_RENDEZVOUS_URL` | (없음) | 명시 랑데부 포인터 URL(구버전 호환). 없으면 게시판 칸 주소가 기본값 |
-| `RELAY_BOARD` | `1` | 랑데부 게시판(Firebase) 사용. `0`이면 끈다 |
-| `RELAY_BOARD_URL` | nyangson-board RTDB | 게시판 데이터베이스 주소 |
+| `RELAY_RENDEZVOUS_URL` | (없음) | 명시 랑데부 포인터 URL(구버전 호환). 없으면 비콘 칸 주소가 기본값 |
+| `RELAY_BOARD` | `1` | 랑데부 비콘(Firebase) 사용. `0`이면 끈다 |
+| `RELAY_BOARD_URL` | nyangson-board RTDB | 랑데부 비콘 데이터베이스 주소 |
 | `RELAY_BOARD_API_KEY` | 내장 공개 키 | Firebase 웹 API 키(공개 식별자) |
 | `RELAY_AUTOUPDATE` | `1` | 릴레이 자체 업데이트. `0`이면 끈다 |
 | `RELAY_AUTOUPDATE_INTERVAL` | `21600` | 자동 업데이트 확인 주기(초) |
@@ -49,8 +49,8 @@ RELAY_PORT=8787 RELAY_DATA=./relay_data.json python3 relay.py
 | `GET /status` | 관리자 | 폰별 마지막 접속·온라인·보고된 앱 버전(`X-Nyangson-Version` 실제 설치 버전)·자동 업데이트 상태. 루프백 또는 RELAY_ADMIN_TOKEN 전용, 공개 금지 |
 | `POST /pair/new {relay_url, rendezvous_url}` | Muse/공간 | `{pair_id, code, muse_token, expires_at, pairing_link, pairing_text}` 발급. 관리자 전용(루프백 또는 RELAY_ADMIN_TOKEN), 공개 금지. 사용자에게는 URL·코드 따로 주지 말고 pairing_link 하나를 탭 링크+복사 가능한 코드블록/복사 버튼으로 준다 |
 | `POST /pair/claim` | 폰 | `{code, device}` → `{pair_id, device_token, device, rendezvous_url}`. 코드는 1회용·만료, 같은 IP 10분 10회 실패 시 429 |
-| `POST /rendezvous/pointer {relay_url, pair_id?}` | Muse | 서명된 랑데부 포인터 JSON 발급 + 게시판 쪽지 동시 게시(같은 seq). 관리자 전용(루프백 또는 RELAY_ADMIN_TOKEN), 공개 금지 |
-| `POST /rendezvous/publish {relay_url}` | Muse | 모든 페어링의 게시판 쪽지 재게시(keepalive용). 관리자 전용, 공개 금지. CLI는 `relay.py --publish-board <공개 주소>` |
+| `POST /rendezvous/pointer {relay_url, pair_id?}` | Muse | 서명된 랑데부 포인터 JSON 발급 + 랑데부 비콘 동시 송출(같은 seq). 관리자 전용(루프백 또는 RELAY_ADMIN_TOKEN), 공개 금지 |
+| `POST /rendezvous/publish {relay_url}` | Muse | 모든 페어링의 랑데부 비콘 재송출(keepalive용). 관리자 전용, 공개 금지. CLI는 `relay.py --publish-board <공개 주소>` |
 | `POST /tasks` | Muse | 작업 등록. `idempotency_key` 같으면 같은 작업 반환(중복 실행 방지) |
 | `GET /tasks/next?timeout=5` | 폰 | 다음 작업 롱폴링(최대 10초), 없으면 `204` |
 | `POST /tasks/{id}/result` | 폰 | `{ok, result}` 결과 보고. 재보고는 멱등 |
@@ -88,8 +88,8 @@ RELAY_PORT=8787 RELAY_DATA=./relay_data.json python3 relay.py
 - 단계1은 내용 암호화(E2E) 전 단계다. 민감 정보·비밀번호·토큰을
   작업 payload에 넣지 않는다.
 
-- 주소 기본값은 퀵터널+랑데부 게시판이다(제작자 운영 Firebase, 서명·암호화 쪽지만 중계, 익명 계정 자기 칸만 쓰기). 설정·키는 홈 폴더에 둔다.
-- VM이 교체돼 퀵터널 주소가 바뀌어도 게시판 쪽지가 새 주소를 알려줘 폰이 스스로 갈아탄다. 공간 상태 카드에 health·게시판 게시 상태를 보여준다.
+- 주소 기본값은 퀵터널+랑데부 비콘이다(제작자 운영 Firebase, 서명·암호화 비콘만 중계, 익명 계정 자기 칸만 쓰기). 설정·키는 홈 폴더에 둔다.
+- VM이 교체돼 퀵터널 주소가 바뀌어도 랑데부 비콘이 새 주소를 알려줘 폰이 스스로 갈아탄다. 공간 상태 카드에 health·비콘 송출 상태를 보여준다.
 - E2E가 아니므로 릴레이 VM은 평문을 보고, 제3자 터널 제공자는 TLS 종료 지점에서 작업·결과를 볼 수 있다. 민감 정보를 payload에 넣지 않는다.
 - 키워드 가드는 라벨 기반이라 아이콘·이미지 버튼과 다른 표현을 놓칠 수 있다. 승인 카드의 대상 앱·라벨 확인과 중지 버튼이 함께 있어야 한다.
 
@@ -109,28 +109,28 @@ python3 -m unittest test_relay -v
   (continue/branch/stop/ask_user)으로 답한다. 폰은 `GET /checkpoints/{id}`로
   판단을 받아 이어 실행한다. snapshot은 판단 후 릴레이에서 지운다.
 
-## 주소 방식은 하나만 — 퀵터널+게시판
+## 주소 방식은 하나만 — 퀵터널+랑데부 비콘
 
-주소 방식은 퀵터널+랑데부 게시판 하나입니다. 자기 도메인·고정 주소·DDNS 전제 안내는 열외라 뺐습니다. `tools/fixed_relay.py`는 keepalive(릴레이 생존 확인·게시판 재게시·프록시 기록)용 내부 도구로만 남고, 사용자 대면 설치 흐름에서는 쓰지 않습니다.
+주소 방식은 퀵터널+랑데부 비콘 하나입니다. 자기 도메인·고정 주소·DDNS 전제 안내는 열외라 뺐습니다. `tools/fixed_relay.py`는 keepalive(릴레이 생존 확인·랑데부 비콘 재송출·프록시 기록)용 내부 도구로만 남고, 사용자 대면 설치 흐름에서는 쓰지 않습니다.
 
-## 랑데부 게시판 (0.7.0 포인터, 게시판 기본값) — VM 리셋·주소 변경 자동 재연결
+## 랑데부 비콘 (0.7.0 포인터, 랑데부 비콘 기본값) — VM 리셋·주소 변경 자동 재연결
 
 VM 교체로 프로세스가 사라졌다 다시 떠도 `relay_data.json`(홈 폴더)의 페어링은
 살아 있습니다. 문제는 퀵터널 주소가 바뀌면 폰이 새 주소를 모른다는 점이라,
-제작자 운영 Firebase 게시판(nyangson-board)에 쪽지를 붙여 해결합니다.
+제작자 운영 랑데부 비콘 공개 저장소(Firebase RTDB nyangson-board)에 비콘을 붙여 해결합니다.
 
-1. 페어링마다 릴레이가 익명 계정을 만들어 게시판 자기 칸
+1. 페어링마다 릴레이가 익명 계정을 만들어 랑데부 비콘 자기 칸
    (`pointers/<uid>`)을 차지합니다. 가입·도메인은 필요 없습니다. 규칙은
-   공개 읽기, 쓰기는 자기 칸만, 쪽지는 4096자 이하 문자열입니다.
+   공개 읽기, 쓰기는 자기 칸만, 비콘은 4096자 이하 문자열입니다.
 2. `POST /pair/new` 기본 rendezvous_url이 그 칸 주소라 pairing_link에
-   포함돼 폰 자동 재연결이 켜집니다. 게시판이 닿지 않아도 페어링은
+   포함돼 폰 자동 재연결이 켜집니다. 비콘 저장소가 닿지 않아도 페어링은
    성공합니다. 이미 페어링된 폰은 hello 응답의 rendezvous_url로 켜집니다.
-3. 쪽지(v2)는 relay_url을 AES-256-GCM으로 암호화하고 HMAC 서명을 붙입니다.
-   키는 device_token 해시에서 유도해 릴레이와 폰만 풀 수 있고, 게시판
-   운영자도 릴레이 주소를 못 봅니다. 작업·결과 데이터는 게시판을 거치지
+3. 비콘(v2)는 relay_url을 AES-256-GCM으로 암호화하고 HMAC 서명을 붙입니다.
+   키는 device_token 해시에서 유도해 릴레이와 폰만 풀 수 있고, 랑데부 비콘
+   운영자도 릴레이 주소를 못 봅니다. 작업·결과 데이터는 비콘 저장소를 거치지
    않고 폰↔릴레이 직접 갑니다.
-4. 게시 시점: 페어링 claim 후, 주소 변경 시 `POST /rendezvous/pointer`,
-   릴레이 시작 시와 6시간마다 낡은 쪽지(하루 경과/주소 변경) 재게시,
+4. 송출 시점: 페어링 claim 후, 주소 변경 시 `POST /rendezvous/pointer`,
+   릴레이 시작 시와 6시간마다 낡은 비콘(하루 경과/주소 변경) 재송출,
    keepalive용 `POST /rendezvous/publish`·CLI `--publish-board`,
 5. 폰은 폴링 연속 3회 실패 시(백오프 2→4→8→16→30초) 칸을 인증 헤더 없이
    읽어 서명·pair_id·seq 단조 증가·7일 신선도를 검증하고 복호화한 뒤,
@@ -177,8 +177,8 @@ python3 /tmp/bootstrap_relay.py --relay-url <현재 공개 릴레이 주소>
 부트스트랩은 돌고 있는 relay.py를 찾아 해시·`--check` 검증 후 백업·교체·
 같은 명령/환경으로 재시작하고, health `relay_version`이 MANIFEST와
 일치할 때만 성공한다(실패 시 롤백, `relay_data.json`은 안 건드림).
-설치·업데이트 완료 조건은 이 일치 실측 + 게시판 쪽지가 현재 공개 주소로
-게시된 것(health.board·status 확인)이다.
+설치·업데이트 완료 조건은 이 일치 실측 + 랑데부 비콘이 현재 공개 주소로
+송출된 것(health.board·status 확인)이다.
 
 폰 앱 버전·접근성 상태는 냥손이 실행/활성화 터치/접근성 변경 때
 `POST /hello` 광고 패킷으로 먼저 알리고, 폴링·결과·체크포인트·페어링
@@ -192,13 +192,13 @@ python3 /tmp/bootstrap_relay.py --relay-url <현재 공개 릴레이 주소>
 ## 실측·프록시 주의 (2026-12-24)
 
 - 주소 강제 변경 실측 완료: 레드미 APK 0.10.9(22)·릴레이 0.10.10, seq 10
-  쪽지 게시 성공 직후 기존 터널을 끄자 폰이 탭 없이 새 주소로 갈아탔고
+  비콘 송출 성공 직후 기존 터널을 끄자 폰이 탭 없이 새 주소로 갈아탔고
   기존 터널 종료→hello 약 13.7초, 온라인은 0으로 떨어지지 않았다.
 - systemd 등 서비스 환경에는 에이전트 환경의 egress 프록시 자격이 없어
-  게시판 게시가 URLError로 실패할 수 있다(실측: 서비스에 프록시를 넣자
-  게시 성공). 릴레이 0.10.11부터 bootstrap/keepalive가 에이전트 환경
+  비콘 송출이 URLError로 실패할 수 있다(실측: 서비스에 프록시를 넣자
+  송출 성공). 릴레이 0.10.11부터 bootstrap/keepalive가 에이전트 환경
   프록시를 `~/.config/nyangson/proxy.env`(권한 600, 값 로그 금지)에
-  기록하고, 게시판/자동업데이트 재시도는 그 파일→`/etc/environment`→
+  기록하고, 비콘/자동업데이트 재시도는 그 파일→`/etc/environment`→
   직접 순으로 시도한다. keepalive cron에
   `bootstrap_relay.py --write-proxy-only`를 함께 걸면 자격 교체에도
   따라간다. `fixed_relay.py ensure`도 같은 파일을 기록한다.

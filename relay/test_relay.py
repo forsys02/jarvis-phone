@@ -73,12 +73,12 @@ class RelayTest(unittest.TestCase):
         status, body = call(self.base, "GET", "/health")
         self.assertEqual(status, 200)
         self.assertTrue(body["ok"])
-        self.assertEqual(body["version"], "0.10.12")
-        self.assertEqual(body["blueprint_version"], "0.10.18")
-        self.assertEqual(body["space_prompt_version"], "0.10.18")
+        self.assertEqual(body["version"], "0.10.13")
+        self.assertEqual(body["blueprint_version"], "0.10.19")
+        self.assertEqual(body["space_prompt_version"], "0.10.19")
         self.assertTrue(body["update_manifest_url"].endswith("/MANIFEST.json"))
         cap = body["capabilities"]
-        self.assertEqual(cap["catalog_version"], "0.10.18")
+        self.assertEqual(cap["catalog_version"], "0.10.19")
         for group in ("screen", "system", "routines"):
             self.assertIn(group, cap)
         self.assertIn("search", cap["screen"])
@@ -690,7 +690,7 @@ class LiveStatusTest(unittest.TestCase):
 
 
 class FakeBoard:
-    """게시판 가짜: 익명 계정 발급과 자기 칸 게시만 흉내낸다."""
+    """비콘 저장소 가짜: 익명 계정 발급과 자기 칸 송출만 흉내낸다."""
 
     def __init__(self, fail=False):
         self.base_url = "https://board.example.com"
@@ -815,8 +815,8 @@ class BoardTest(unittest.TestCase):
         pointer, err = relay.rendezvous_pointer(
             "https://new.example.com", created["pair_id"])
         self.assertIsNone(err)
-        self.assertEqual(pointer["v"], 1)  # v1 파일 게시 호환 유지
-        self.assertTrue(pointer["board"]["published"])  # 게시판에도 함께
+        self.assertEqual(pointer["v"], 1)  # v1 파일 송출 호환 유지
+        self.assertTrue(pointer["board"]["published"])  # 비콘 저장소에도 함께
         pair = relay.store.data["pairs"][created["pair_id"]]
         self.assertEqual(pair["rendezvous_url"],
                          "https://me.github.io/rendezvous.json")

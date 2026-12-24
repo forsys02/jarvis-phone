@@ -46,7 +46,7 @@ final class Hello {
         RelayClient client = new RelayClient(
                 Config.relayUrl(c), Config.deviceToken(c), Config.appVersion(c));
         JSONObject out = client.hello(payload(c, serviceRunning));
-        // 릴레이가 게시판 칸을 새로 만들었으면 그 주소를 저장한다.
+        // 릴레이가 비콘 칸을 새로 만들었으면 그 주소를 저장한다.
         // 기존 페어링 폰도 재페어링 없이 자동 재연결이 켜진다.
         String rendezvous = out.optString("rendezvous_url", "").trim();
         if (rendezvous.startsWith("https://")

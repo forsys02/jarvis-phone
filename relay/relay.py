@@ -83,26 +83,26 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlparse, parse_qs, quote, urljoin, urlencode
 from urllib.request import ProxyHandler, Request, build_opener, urlopen
 
-VERSION = "0.10.12"
-BLUEPRINT_VERSION = "0.10.18"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
+VERSION = "0.10.13"
+BLUEPRINT_VERSION = "0.10.19"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
 SPACE_VERSION = BLUEPRINT_VERSION  # 같은 값의 별칭
 PROTOCOL_VERSION = "1.0"  # APK-릴레이 규약. 메이저가 다르면 호환 불가
 UPDATE_MANIFEST_URL = os.environ.get(
     "RELAY_UPDATE_MANIFEST_URL",
     "https://forsys02.github.io/jarvis-phone/MANIFEST.json")
-# 랑데부 게시판: 제작자가 운영하는 Firebase RTDB. 서명+암호화된 주소
-# 쪽지만 중계하고 작업·결과 데이터는 폰↔릴레이 직접 간다. 페어링마다
+# 랑데부 비콘: 제작자가 운영하는 Firebase RTDB. 서명+암호화된 주소
+# 비콘만 중계하고 작업·결과 데이터는 폰↔릴레이 직접 간다. 페어링마다
 # 익명 계정을 만들어 자기 칸(pointers/<uid>)에만 쓴다. 읽기는 공개지만
-# 쪽지는 AES-GCM 암호문이라 게시판 운영자도 릴레이 주소를 못 본다.
+# 비콘은 AES-GCM 암호문이라 비콘 저장소 운영자도 릴레이 주소를 못 본다.
 BOARD_URL = os.environ.get(
     "RELAY_BOARD_URL",
     "https://nyangson-board-default-rtdb.asia-southeast1.firebasedatabase.app"
 ).rstrip("/")
 BOARD_API_KEY = os.environ.get(
     "RELAY_BOARD_API_KEY", "AIzaSyBa1_Ux0tHPembZwezC-I5cnI9JPhVkkgM")
-BOARD_REPUBLISH_AFTER = 24 * 3600  # 포인터 신선도 7일, 하루 1회 재게시
+BOARD_REPUBLISH_AFTER = 24 * 3600  # 포인터 신선도 7일, 하루 1회 재송출
 # 프록시 자동 챙김: systemd 등 서비스 환경에는 에이전트 환경의 egress
-# 프록시 자격이 없어 게시판/자동업데이트 연결이 URLError로 실패할 수
+# 프록시 자격이 없어 비콘/자동업데이트 연결이 URLError로 실패할 수
 # 있다(2026-12-24 실측). bootstrap/keepalive가 에이전트 환경 프록시를
 # 홈 아래 이 파일(권한 600)에 기록하고, 릴레이는 재시도 때 이 파일을
 # /etc/environment보다 먼저 읽는다. 값은 로그·상태에 남기지 않는다.
@@ -235,7 +235,7 @@ def aes_gcm_encrypt(key, nonce, plaintext, aad):
 
 
 class BoardClient:
-    """Firebase 랑데부 게시판 REST 클라이언트 (익명 계정, 자기 칸만 쓰기).
+    """Firebase 랑데부 비콘 REST 클라이언트 (익명 계정, 자기 칸만 쓰기).
 
     토큰 값은 반환·로그에 남기지 않는다. refresh token만 릴레이 상태
     파일(권한 600)에 저장되고 id token은 메모리 캐시만 한다.
@@ -335,7 +335,7 @@ class BoardClient:
         return self._id_cache[uid][0]
 
     def publish(self, uid, refresh_token, value):
-        """자기 칸에 문자열 쪽지 게시. 규칙상 4096자 이하 문자열만."""
+        """자기 칸에 문자열 비콘 송출. 규칙상 4096자 이하 문자열만."""
         if len(value) > 4096:
             raise RuntimeError("board_pointer_too_large")
         token = self._id_token(uid, refresh_token)
@@ -425,9 +425,9 @@ CAPABILITIES = {
     },
     "connection": {
         "pairing": "pairing_link 한 번 탭/복사로 자동 연결, URL·코드 따로 입력 없음",
-        "rendezvous": "기본 운용은 퀵터널+랑데부 게시판: VM 리셋·터널 주소 변경 시 폰이 제작자 운영 Firebase 게시판(nyangson-board)에서 자기 칸의 서명+AES-GCM 암호화 쪽지를 읽어 검증 후 재페어링·탭 없이 주소만 교체한다. 게시판은 쪽지만 중계하고 작업·결과 데이터는 폰↔릴레이 직접 가며, 쪽지는 암호문이라 게시판 운영자도 릴레이 주소를 못 본다. 페어링마다 익명 계정으로 자기 칸에만 쓰고 가입·도메인은 필요 없다. health.board와 status devices[].rendezvous_url/board_published_at로 게시 상태를 확인하고, 주소가 바뀌면 POST /rendezvous/pointer(관리자)로 즉시 재게시, POST /rendezvous/publish(관리자)는 전체 재게시(keepalive용)다",
+        "rendezvous": "기본 운용은 퀵터널+랑데부 비콘: VM 리셋·터널 주소 변경 시 폰이 제작자 운영 랑데부 비콘 공개 저장소(Firebase RTDB nyangson-board)에서 자기 칸의 서명+AES-GCM 암호화 비콘을 읽어 검증 후 재페어링·탭 없이 주소만 교체한다. 비콘 저장소는 비콘만 중계하고 작업·결과 데이터는 폰↔릴레이 직접 가며, 비콘은 암호문이라 비콘 저장소 운영자도 릴레이 주소를 못 본다. 페어링마다 익명 계정으로 자기 칸에만 쓰고 가입·도메인은 필요 없다. health.board와 status devices[].rendezvous_url/board_published_at로 송출 상태를 확인하고, 주소가 바뀌면 POST /rendezvous/pointer(관리자)로 즉시 재송출, POST /rendezvous/publish(관리자)는 전체 재송출(keepalive용)다",
         "update_check": "구성요소별 대조: 앱 표시 버전 vs MANIFEST apk_version, health relay_version vs MANIFEST relay_version, 공간 안내 버전 vs MANIFEST space_version. 숫자 동일 여부는 보지 않는다. 관제는 열 때와 보이는 동안 30초마다 health+MANIFEST를 다시 읽어 저장 기록이 아니라 지금 값을 보여주고, 조회 실패 시 기록 시각을 붙여 흐리게 표시한다",
-        "autoupdate": "릴레이가 스스로 업데이트한다(Muse 신경 불필요): 부팅 20초 뒤와 6시간마다 MANIFEST 확인, relay_version이 더 새것이고 프로토콜 메이저가 같을 때만, relay_sha256 검증+구문/--check 통과+작업 큐·체크포인트가 비었을 때만 백업 후 원자 교체하고 재시작한다. 실패하면 옛 파일 그대로. RELAY_AUTOUPDATE=0으로 끌 수 있다. 자동 업데이트가 없는 옛 릴레이(0.10.3 이하)는 bootstrap_relay.py 한 줄 실행으로 끌어올린다(curl -fsSL https://forsys02.github.io/jarvis-phone/bootstrap_relay.py -o /tmp/bootstrap_relay.py && python3 /tmp/bootstrap_relay.py). 설치·업데이트 완료는 health relay_version이 MANIFEST와 일치하고 게시판 쪽지가 현재 공개 주소로 게시됐을 때(health.board)만 선언한다",
+        "autoupdate": "릴레이가 스스로 업데이트한다(Muse 신경 불필요): 부팅 20초 뒤와 6시간마다 MANIFEST 확인, relay_version이 더 새것이고 프로토콜 메이저가 같을 때만, relay_sha256 검증+구문/--check 통과+작업 큐·체크포인트가 비었을 때만 백업 후 원자 교체하고 재시작한다. 실패하면 옛 파일 그대로. RELAY_AUTOUPDATE=0으로 끌 수 있다. 자동 업데이트가 없는 옛 릴레이(0.10.3 이하)는 bootstrap_relay.py 한 줄 실행으로 끌어올린다(curl -fsSL https://forsys02.github.io/jarvis-phone/bootstrap_relay.py -o /tmp/bootstrap_relay.py && python3 /tmp/bootstrap_relay.py). 설치·업데이트 완료는 health relay_version이 MANIFEST와 일치하고 랑데부 비콘이 현재 공개 주소로 송출됐을 때(health.board)만 선언한다",
         "hello": "냥손은 업데이트 후 실행·앱 열기·활성화 버튼 터치·접근성 켜짐/꺼짐·릴레이 서비스 시작 때 POST /hello 광고 패킷을 스스로 보낸다(apk_version/version_code/accessibility_enabled/desired_on/service_running). 폴링 헤더만 기다리지 않는다. 공개 프록시 허용목록에는 POST /hello(기기 토큰)를 health/pair claim/tasks와 함께 열고, pair/new·status는 열지 않는다",
         "status": "GET /status(관리자 전용: 루프백 또는 RELAY_ADMIN_TOKEN) = 폰별 마지막 접속·온라인·APK 보고 버전·접근성·hello 시각·자동 업데이트 상태. 폰 수는 정확히 나눈다: online_devices=최근 90초 안에 닿은 폰만(연결된 폰 수), paired_devices=페어링 완료 누적, offline_devices=페어링됐지만 지금 안 닿는 폰, pending_pairs=아직 claim 안 된 유효 코드, pairs=옛 호환용 전체 기록 수(연결 수로 표시 금지). 만료된 미claim 코드는 집계 때 정리한다. 공개 health에는 기기명 없이 device_summary(같은 개수+가장 최근 폰 상태)만 나간다. 관제는 열 때+30초마다 health device_summary를 읽고 '연결된 폰'은 online_devices만 쓴다",
         "onboarding": "접근성 마법사(제한된 설정 허용)→배터리 예외→페어링, 앱 화면 실제 버전 표시",
@@ -497,7 +497,7 @@ class Store:
         tmp = self.path + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(self.data, f, ensure_ascii=False)
-        # 게시판 refresh token이 들어가므로 소유자만 읽게 한다.
+        # 랑데부 비콘 refresh token이 들어가므로 소유자만 읽게 한다.
         try:
             os.chmod(tmp, 0o600)
         except OSError:
@@ -522,10 +522,10 @@ class Relay:
         self.autoupdate_state = {"enabled": False, "last_check_at": None,
                                  "last_result": "not_started",
                                  "pending_version": None}
-        # 게시판 클라이언트: main()이 기본으로 켠다(RELAY_BOARD=0이면 끔).
-        # 테스트는 가짜 클라이언트를 주입하고, None이면 게시판 없음.
+        # 랑데부 비콘 클라이언트: main()이 기본으로 켠다(RELAY_BOARD=0이면 끔).
+        # 테스트는 가짜 클라이언트를 주입하고, None이면 랑데부 비콘 없음.
         self.board = board_client
-        self._board_attempt_at = {}  # pair_id -> 마지막 게시 시도(스팸 방지)
+        self._board_attempt_at = {}  # pair_id -> 마지막 송출 시도(스팸 방지)
 
     def admin_ok(self, token, client_ip):
         """Pairing-code issuance is admin-only: Bearer RELAY_ADMIN_TOKEN if
@@ -551,7 +551,7 @@ class Relay:
     def pair_for_device(self, token):
         return self._pair_by_token(token, "device_token_hash")
 
-    # ---- rendezvous board (Firebase 포인터 게시판) ---------------------
+    # ---- rendezvous board (Firebase 포인터 랑데부 비콘) ---------------------
     def board_info_locked(self):
         pairs = [p for p in self.store.data["pairs"].values()
                  if p.get("board_uid")]
@@ -563,7 +563,7 @@ class Relay:
                 "last_published_at": max(published) if published else None}
 
     def _ensure_board_account(self, pair_id):
-        """페어링의 게시판 칸(익명 계정)을 보장한다. 실패하면 False.
+        """페어링의 비콘 칸(익명 계정)을 보장한다. 실패하면 False.
         네트워크 호출은 잠금 밖에서 하고, 결과만 잠금 안에서 저장한다."""
         if not self.board:
             return False
@@ -591,7 +591,7 @@ class Relay:
             return True
 
     def _board_pointer_value(self, pair, public, seq, issued_at):
-        """v2 쪽지: relay_url은 AES-GCM 암호문, 전체에 HMAC 서명.
+        """v2 비콘: relay_url은 AES-GCM 암호문, 전체에 HMAC 서명.
         암호 키 = SHA-256(SHA-256(device_token) 원본 + 도메인 분리 문자열).
         릴레이는 device_token 해시만 보관하고 폰은 토큰에서 해시를
         만들어 같은 키를 유도한다. 서명 키는 v1과 같은 해시 원본."""
@@ -614,7 +614,7 @@ class Relay:
 
     def publish_board_pointer(self, pair_id, relay_url, seq=None,
                               issued_at=None):
-        """게시판 자기 칸에 v2 쪽지 게시. 실패해도 예외 없이 결과만 반환.
+        """랑데부 비콘 자기 칸에 v2 비콘 송출. 실패해도 예외 없이 결과만 반환.
         seq를 안 주면 새로 발급한다(단조 증가)."""
         if not self.board:
             return {"published": False, "error": "board_disabled"}
@@ -654,7 +654,7 @@ class Relay:
         return {"published": True, "url": url, "seq": seq}
 
     def publish_all_board(self, relay_url, force=False):
-        """claim된 모든 페어링 쪽지 재게시. force가 아니면 주소가 바뀌었거나
+        """claim된 모든 페어링 비콘 재송출. force가 아니면 주소가 바뀌었거나
         하루 넘게 지난 것만(신선도 7일 만료 방지). keepalive/시작 시 호출."""
         public = (relay_url or "").strip().rstrip("/")
         if not self.board or not self._valid_https_url(public):
@@ -676,7 +676,7 @@ class Relay:
         return result
 
     def _board_publish_async(self, pair_id, relay_url):
-        """claim/hello 응답을 늦추지 않게 백그라운드 게시. 10분 스로틀."""
+        """claim/hello 응답을 늦추지 않게 백그라운드 송출. 10분 스로틀."""
         if not self.board or not relay_url:
             return
         now = _now()
@@ -717,8 +717,8 @@ class Relay:
             }
             self.store.save_locked()
         if not rendezvous and self.board:
-            # 기본값: 게시판 칸을 만들어 페어링 링크에 넣는다.
-            # 게시판이 닿지 않아도 페어링 자체는 성공한다(폴백: 랑데부 없음,
+            # 기본값: 비콘 칸을 만들어 페어링 링크에 넣는다.
+            # 비콘 저장소가 닿지 않아도 페어링 자체는 성공한다(폴백: 랑데부 없음,
             # claim/hello 때 다시 시도).
             if self._ensure_board_account(pair_id):
                 with self.store.lock:
@@ -787,8 +787,8 @@ class Relay:
         if claimed is None:
             self._claim_failed(client_ip)
             return None, (404, "code_not_found")
-        # 게시판 칸이 아직 없으면 지금 만들고(실패해도 claim은 성공),
-        # 공개 주소를 알면 첫 쪽지를 백그라운드로 게시한다.
+        # 비콘 칸이 아직 없으면 지금 만들고(실패해도 claim은 성공),
+        # 공개 주소를 알면 첫 비콘을 백그라운드로 송출한다.
         if self.board and not claimed["rendezvous_url"]:
             if self._ensure_board_account(claimed["pair_id"]):
                 with self.store.lock:
@@ -847,8 +847,8 @@ class Relay:
                        "relay_url": public, "seq": seq,
                        "issued_at": issued_at, "sig": sig}
             target_pair = pair["pair_id"]
-        # 주소 변경 신호: 게시판에도 같은 seq로 v2 쪽지를 함께 게시한다.
-        # v1 반환값은 기존 도구(파일 게시) 호환용으로 그대로 둔다.
+        # 주소 변경 신호: 비콘 저장소에도 같은 seq로 v2 비콘을 함께 송출한다.
+        # v1 반환값은 기존 도구(파일 송출) 호환용으로 그대로 둔다.
         if self.board:
             pointer["board"] = self.publish_board_pointer(
                 target_pair, public, seq=seq, issued_at=issued_at)
@@ -1344,8 +1344,8 @@ class Relay:
                 "board_published_at": pair.get("board_published_at"),
             }
             pair_id = pair["pair_id"]
-        # 기존 페어링 마이그레이션: 게시판 칸이 없거나 쪽지가 낡았으면
-        # 백그라운드로 만들고/재게시한다. 폰은 아래 rendezvous_url을
+        # 기존 페어링 마이그레이션: 비콘 칸이 없거나 비콘이 낡았으면
+        # 백그라운드로 만들고/재송출한다. 폰은 아래 rendezvous_url을
         # 저장해 다음 주소 변경부터 스스로 갈아탄다.
         public = (os.environ.get("RELAY_PUBLIC_URL") or "").strip().rstrip("/")
         if public:
@@ -1541,7 +1541,7 @@ def _proxy_candidates(proxy_file=None, etc_path="/etc/environment"):
     """재시도 순서: 프록시 파일 → /etc/environment → 직접({}).
 
     bootstrap/keepalive가 에이전트 환경 프록시를 프록시 파일(600)에
-    기록하므로, 서비스 환경에 프록시가 없어도 게시판/자동업데이트가
+    기록하므로, 서비스 환경에 프록시가 없어도 비콘/자동업데이트가
     닿는다. 빈 후보와 중복 후보는 건너뛴다(직접 시도는 마지막 1회).
     """
     candidates = []
@@ -1818,7 +1818,7 @@ def make_handler(relay: Relay):
                     body.get("relay_url"), body.get("pair_id"))
                 return self._send(err[0], {"error": err[1]}) if err else self._send(200, pointer)
             if path == "/rendezvous/publish":
-                # keepalive/ensure용 전체 재게시. 관리자 전용, 공개 금지.
+                # keepalive/ensure용 전체 재송출. 관리자 전용, 공개 금지.
                 if not relay.admin_ok(self._token(), self.client_address[0]):
                     return self._send(403, {"error": "admin_only"})
                 public = (body.get("relay_url")
@@ -1889,7 +1889,7 @@ def main():
                   result_ttl=int(os.environ.get("RELAY_RESULT_TTL", "3600")),
                   board_client=board)
     if "--publish-board" in sys.argv[1:]:
-        # ensure/keepalive에서 부르는 재게시 CLI. 주소 인자가 없으면
+        # ensure/keepalive에서 부르는 재송출 CLI. 주소 인자가 없으면
         # RELAY_PUBLIC_URL을 쓴다. 결과 JSON만 출력(토큰 없음).
         args = [a for a in sys.argv[1:] if a != "--publish-board"]
         public = args[0] if args else os.environ.get("RELAY_PUBLIC_URL", "")
@@ -1899,7 +1899,7 @@ def main():
     server = ThreadingHTTPServer((host, port), make_handler(relay))
     public = (os.environ.get("RELAY_PUBLIC_URL") or "").strip().rstrip("/")
     if board and public:
-        # 시작 직후 게시 + 6시간마다 낡은 쪽지 재게시(신선도 7일).
+        # 시작 직후 송출 + 6시간마다 낡은 비콘 재송출(신선도 7일).
         def board_loop():
             relay.publish_all_board(public)
             while True:

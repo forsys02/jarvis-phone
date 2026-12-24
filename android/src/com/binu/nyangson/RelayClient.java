@@ -24,7 +24,7 @@ import javax.crypto.spec.SecretKeySpec;
  *                                                     rendezvous_url, ...}
  *   GET  {rendezvous pointer URL} (고정 공개 주소, 인증 헤더 없음)
  *        -> v1 {v, pair_id, relay_url, seq, issued_at, sig} (내 도메인/
- *           GitHub Pages 파일) 또는 게시판 v2: JSON 문자열로 감싼
+ *           GitHub Pages 파일) 또는 랑데부 비콘 v2: JSON 문자열로 감싼
  *           {v:2, pair_id, seq, issued_at, nonce, ct, sig}
  *           (ct = AES-GCM 암호화된 relay_url). HMAC 서명 검증 후
  *           릴레이 주소만 교체 (VM 리셋/터널 주소 변경 자동 재연결)
@@ -128,7 +128,7 @@ final class RelayClient {
         if (trimmed.isEmpty() || trimmed.equals("null")) {
             throw new IllegalStateException("rendezvous_empty");
         }
-        // 게시판 칸은 규칙상 문자열이라 쪽지 JSON이 문자열로 감싸여 온다.
+        // 비콘 칸은 규칙상 문자열이라 비콘 JSON이 문자열로 감싸여 온다.
         JSONObject json = trimmed.startsWith("\"")
                 ? new JSONObject(new org.json.JSONTokener(trimmed).nextValue().toString())
                 : new JSONObject(trimmed);
@@ -195,7 +195,7 @@ final class RelayClient {
     }
 
     /**
-     * 게시판 v2 쪽지 복호화. 암호 키는 릴레이와 같은 유도:
+     * 랑데부 비콘 v2 비콘 복호화. 암호 키는 릴레이와 같은 유도:
      * SHA-256(SHA-256(device_token) 원본 + "nyangson-board-v2").
      * 릴레이는 토큰 해시만 보관하므로 양쪽이 같은 키를 만든다.
      */

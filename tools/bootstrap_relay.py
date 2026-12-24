@@ -25,7 +25,7 @@
   --relay-path PATH   돌고 있는 프로세스를 못 찾을 때 교체할 파일 지정
   --pid PID           릴레이 프로세스가 여럿일 때 지정
   --health-url URL    health 주소 직접 지정 (기본: 프로세스 환경의 포트)
-  --relay-url URL     공개 릴레이 주소(게시판 쪽지 게시 확인용)
+  --relay-url URL     공개 릴레이 주소(랑데부 비콘 송출 확인용)
                       (퀵터널 임시 주소면 fixed_address=false로 보고)
   --no-restart        파일만 교체하고 재시작은 하지 않음
   --manifest-url URL  따를 MANIFEST (기본: 공식 Pages)
@@ -33,7 +33,7 @@
                       (keepalive용, 네트워크 없음)
 
 프록시 자동 챙김: systemd 등 서비스 환경에는 에이전트 환경의 egress
-프록시 자격이 없어 릴레이 게시판/자동업데이트 연결이 실패할 수 있다
+프록시 자격이 없어 릴레이 비콘/자동업데이트 연결이 실패할 수 있다
 (2026-12-24 실측). 이 스크립트는 실행할 때마다 에이전트 환경 프록시를
 ~/.config/nyangson/proxy.env(권한 600)에 기록하고, 릴레이는 재시도 때
 그 파일을 먼저 읽는다. keepalive cron에서도 --write-proxy-only를 함께
@@ -213,8 +213,8 @@ def main():
         result["relay_url"] = args.relay_url
         result["quick_tunnel"] = is_quick_tunnel(args.relay_url)
         result["address_note"] = (
-            "주소 방식은 퀵터널+랑데부 게시판 하나다. 설치·업데이트 완료는 "
-            "health 버전 일치와 게시판 쪽지가 현재 공개 주소로 게시된 것"
+            "주소 방식은 퀵터널+랑데부 비콘 하나다. 설치·업데이트 완료는 "
+            "health 버전 일치와 랑데부 비콘이 현재 공개 주소로 송출된 것"
             "(health.board)으로 판정한다.")
 
     manifest = fetch_json(args.manifest_url)

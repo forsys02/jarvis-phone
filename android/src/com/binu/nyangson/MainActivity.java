@@ -192,8 +192,8 @@ public class MainActivity extends Activity {
 
         TextView rendezvousHelp = new TextView(this);
         rendezvousHelp.setText("VM이 리셋되거나 터널 주소가 바뀌어도, 랑데부 자동 재연결이 켜져 있으면 "
-                + "냥손이 게시판에서 서명·암호화된 새 릴레이 주소를 읽어 스스로 갈아탑니다. 재페어링·탭이 필요 없어요. "
-                + "페어링하면 게시판 칸이 자동으로 만들어져 켜집니다.");
+                + "냥손이 비콘 저장소에서 서명·암호화된 새 릴레이 주소를 읽어 스스로 갈아탑니다. 재페어링·탭이 필요 없어요. "
+                + "페어링하면 비콘 칸이 자동으로 만들어져 켜집니다.");
         rendezvousHelp.setPadding(0, dp(12), 0, 0);
         root.addView(rendezvousHelp);
         root.addView(button("복사한 랑데부 주소로 자동 재연결 켜기", v -> enableRendezvousFromClipboard()));
@@ -764,7 +764,7 @@ public class MainActivity extends Activity {
                         + (!Config.rendezvousUrl(this).isEmpty() ? "✅" : "⬜")
                         + " 랑데부 자동 재연결 ("
                         + (Config.rendezvousUrl(this).contains("firebasedatabase.app")
-                                ? "게시판" : "VM 리셋·주소 변경")
+                                ? "비콘" : "VM 리셋·주소 변경")
                         + ")");
         if (wizardGuide != null) {
             wizardGuide.setText(a11y
