@@ -2,7 +2,7 @@
 
 기능 카탈로그: `GET /health`의 `capabilities`에 화면/시스템/루틴/page2 부스터 액션·payload·제한·속도 규칙·가드·미지원이 전부 들어 있다. 관제 Muse는 작업 전 이걸 읽는다.
 
-현재 릴레이 버전 — 릴레이 **0.10.19** · 관제 공간 안내 **0.10.26** · 프로토콜 **1.0** (`versions.json` 원본, `tools/sync_versions.py` 전파. health로 공간 업데이트 버튼에 제공)
+현재 릴레이 버전 — 릴레이 **0.10.20** · 관제 공간 안내 **0.10.27** · 프로토콜 **1.0** (`versions.json` 원본, `tools/sync_versions.py` 전파. health로 공간 업데이트 버튼에 제공)
 
 Muse ↔ 폰(APK) 사이 작업 큐. 폰이 밖으로 폴링하는 아웃바운드 방식이라
 폰에 인바운드 포트를 열지 않는다. Python 표준 라이브러리만 쓴다.
@@ -215,4 +215,4 @@ python3 ~/.config/nyangson/tunnel_supervisor.py install-cron
 python3 ~/.config/nyangson/tunnel_supervisor.py ensure
 ```
 
-설치·업데이트 완료 판정에는 감독자 cron 등록+ensure ok+상태 파일 현재 주소 확인이 포함된다. 멱등·flock 잠금·실패 백오프(최대 10분)·프록시 파일 기록 연동, 로그에 비밀값 없음.
+설치·업데이트 완료 판정에는 감독자 cron 등록+ensure ok+상태 파일 현재 주소 확인이 포함된다. 멱등·flock 잠금·실패 백오프(최대 10분)·프록시 파일 기록 연동, 로그에 비밀값 없음. ensure 한 번은 전체 50초 예산 안에 반드시 끝나고(단계 타임아웃은 남은 예산에서 배분, 진행 상태는 중간 기록), health 대기 중인 후보 터널은 살아 있는 동안 새로 띄우지 않고 재사용해 재확인한다(백오프 중에도 재확인, 3분 넘게 응답 없으면 교체). 동시 ensure는 잠금으로 하나만 돈다. 상태가 `new_tunnel_health_pending`에 머물면 감독자 파일이 옛것인지부터 확인한다.

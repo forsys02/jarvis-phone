@@ -97,8 +97,8 @@ class _NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
 
-VERSION = "0.10.19"
-BLUEPRINT_VERSION = "0.10.26"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
+VERSION = "0.10.20"
+BLUEPRINT_VERSION = "0.10.27"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
 SPACE_VERSION = BLUEPRINT_VERSION  # 같은 값의 별칭
 PROTOCOL_VERSION = "1.0"  # APK-릴레이 규약. 메이저가 다르면 호환 불가
 UPDATE_MANIFEST_URL = os.environ.get(
@@ -114,7 +114,13 @@ BOARD_URL = os.environ.get(
 ).rstrip("/")
 BOARD_API_KEY = os.environ.get(
     "RELAY_BOARD_API_KEY", "AIzaSyBa1_Ux0tHPembZwezC-I5cnI9JPhVkkgM")
-BOARD_REPUBLISH_AFTER = 24 * 3600  # 포인터 신선도 7일, 하루 1회 재송출
+# 미아 찾기 게시판 원칙(2026-12-24): 비콘은 한 번 송출하고 끝내지 않고
+# 주기적으로 확실히 광고한다. 읽는 쪽(폰/관제)은 내부 기록보다 게시판
+# 광고를 진실 원본으로 삼는다. 광고 루프는 감독자와 따로 돌아 감독자가
+# pending에 멈춰도 광고가 계속된다.
+BOARD_ADVERTISE_INTERVAL = int(os.environ.get(
+    "RELAY_BOARD_ADVERTISE_INTERVAL", "600"))
+BOARD_REPUBLISH_AFTER = BOARD_ADVERTISE_INTERVAL
 # 프록시 자동 챙김: systemd 등 서비스 환경에는 에이전트 환경의 egress
 # 프록시 자격이 없어 비콘/자동업데이트 연결이 URLError로 실패할 수
 # 있다(2026-12-24 실측). bootstrap/keepalive가 에이전트 환경 프록시를
@@ -369,6 +375,13 @@ class BoardClient:
         if status != 200:
             raise RuntimeError("board_publish_http_%s" % status)
         return True
+
+    def read(self, uid):
+        """자기 칸 광고 공개 읽기(읽기는 공개 규칙). 문자열 또는 None."""
+        status, body = self._http("GET", self.pointer_url(uid))
+        if status != 200 or not isinstance(body, str):
+            return None
+        return body
 ALLOWED_ACTIONS = {"snapshot", "tap", "type", "search", "tap_best",
                    "scroll_find_tap", "scroll", "wait",
                    "wait_text", "wait_package", "back", "home", "open_app",
@@ -450,7 +463,7 @@ CAPABILITIES = {
     },
     "connection": {
         "pairing": "pairing_link 한 번 탭/복사로 자동 연결, URL·코드 따로 입력 없음",
-        "rendezvous": "기본 운용은 퀵터널+랑데부 비콘: VM 리셋·터널 주소 변경 시 폰이 제작자 운영 랑데부 비콘 공개 저장소(Firebase RTDB nyangson-board)에서 자기 칸의 서명+AES-GCM 암호화 비콘을 읽어 검증 후 재페어링·탭 없이 주소만 교체한다. 비콘 저장소는 비콘만 중계하고 작업·결과 데이터는 폰↔릴레이 직접 가며, 비콘은 암호문이라 비콘 저장소 운영자도 릴레이 주소를 못 본다. 페어링마다 익명 계정으로 자기 칸에만 쓰고 가입·도메인은 필요 없다. health.board와 status devices[].rendezvous_url/board_published_at로 송출 상태를 확인하고, 주소가 바뀌면 POST /rendezvous/pointer(관리자)로 즉시 재송출, POST /rendezvous/publish(관리자)는 전체 재송출(keepalive용)다",
+        "rendezvous": "기본 운용은 퀵터널+랑데부 비콘: VM 리셋·터널 주소 변경 시 폰이 제작자 운영 랑데부 비콘 공개 저장소(Firebase RTDB nyangson-board)에서 자기 칸의 서명+AES-GCM 암호화 비콘을 읽어 검증 후 재페어링·탭 없이 주소만 교체한다. 비콘 저장소는 비콘만 중계하고 작업·결과 데이터는 폰↔릴레이 직접 가며, 비콘은 암호문이라 비콘 저장소 운영자도 릴레이 주소를 못 본다. 페어링마다 익명 계정으로 자기 칸에만 쓰고 가입·도메인은 필요 없다. health.board와 status devices[].rendezvous_url/board_published_at로 송출 상태를 확인하고, 미아 찾기 게시판 원칙: 감독자와 분리된 광고 루프가 10분마다 비콘을 확실히 재송출하고 게시판을 다시 읽어 확인하며, 감독자가 pending에 멈춰도 상태 파일의 새 주소가 닿으면 그 주소를 광고한다. 읽는 쪽(폰/관제)은 내부 기록보다 게시판 광고를 진실 원본으로 삼고, 관제는 기록 주소 실패 시 광고에서 서명 검증 후 새 주소를 찾아 조회한다. 주소가 바뀌면 POST /rendezvous/pointer(관리자)로 즉시 재송출, POST /rendezvous/publish(관리자)는 전체 재송출(keepalive용)다",
         "update_check": "구성요소별 대조: 앱 표시 버전 vs MANIFEST apk_version, health relay_version vs MANIFEST relay_version, 공간 안내 버전 vs MANIFEST space_version. 숫자 동일 여부는 보지 않는다. 관제는 열 때와 보이는 동안 30초마다 health+MANIFEST를 다시 읽어 저장 기록이 아니라 지금 값을 보여주고, 조회 실패 시 기록 시각을 붙여 흐리게 표시한다",
         "autoupdate": "릴레이가 스스로 업데이트한다(Muse 신경 불필요): 부팅 20초 뒤와 6시간마다 MANIFEST 확인, relay_version이 더 새것이고 프로토콜 메이저가 같을 때만, relay_sha256 검증+구문/--check 통과+작업 큐·체크포인트가 비었을 때만 백업 후 원자 교체하고 재시작한다. 실패하면 옛 파일 그대로. RELAY_AUTOUPDATE=0으로 끌 수 있다. 자동 업데이트가 없는 옛 릴레이(0.10.3 이하)는 bootstrap_relay.py 한 줄 실행으로 끌어올린다(curl -fsSL https://forsys02.github.io/jarvis-phone/bootstrap_relay.py -o /tmp/bootstrap_relay.py && python3 /tmp/bootstrap_relay.py). 설치·업데이트 완료는 health relay_version이 MANIFEST와 일치하고 랑데부 비콘이 현재 공개 주소로 송출됐을 때(health.board)만 선언한다",
         "hello": "냥손은 업데이트 후 실행·앱 열기·활성화 버튼 터치·접근성 켜짐/꺼짐·릴레이 서비스 시작 때 POST /hello 광고 패킷을 스스로 보낸다(apk_version/version_code/accessibility_enabled/desired_on/service_running). 폴링 헤더만 기다리지 않는다. 공개 프록시 허용목록에는 POST /hello(기기 토큰)와 GET /identity(신원 증명, 토큰 없음)를 health/pair claim/tasks와 함께 열고, pair/new·status는 열지 않는다. 폰은 토큰 전송 전 identity HMAC proof를 확인해 주소 재활용 가짜 릴레이에 토큰을 주지 않는다. 랑데부 비콘 v3는 페어링별 비밀(relay_data와 별도 0600 비밀 파일)로 서명·암호화한다",
@@ -574,6 +587,20 @@ class Store:
             pass
 
 
+
+def _public_health_ok(base_url, timeout=10):
+    """공개 주소 lite health 확인(프록시 금지, 리다이렉트 금지)."""
+    try:
+        req = Request(base_url.rstrip("/") + "/health?lite=1",
+                      headers={"User-Agent": "nyangson-advertise"})
+        opener = build_opener(ProxyHandler({}), _NoRedirect())
+        with opener.open(req, timeout=timeout) as resp:
+            body = json.loads(resp.read(65536).decode("utf-8", "replace"))
+        return bool(body.get("ok"))
+    except Exception:
+        return False
+
+
 class Relay:
     def __init__(self, data_path: str, pair_ttl: int = 600, task_ttl: int = 600,
                  admin_token: str = None, result_ttl: int = 3600,
@@ -603,6 +630,8 @@ class Relay:
         # 테스트는 가짜 클라이언트를 주입하고, None이면 랑데부 비콘 없음.
         self.board = board_client
         self._board_attempt_at = {}  # pair_id -> 마지막 송출 시도(스팸 방지)
+        self.board_advertise_state = {"last_advertised_at": None,
+                                      "verified": None, "address": None}
 
     def admin_ok(self, token, client_ip):
         """Pairing-code issuance is admin-only: Bearer RELAY_ADMIN_TOKEN if
@@ -737,7 +766,9 @@ class Relay:
                 "url": self.board.base_url if self.board else None,
                 "pairs_with_board": len(pairs),
                 "published_relay_url": self.store.data.get("public_url"),
-                "last_published_at": max(published) if published else None}
+                "last_published_at": max(published) if published else None,
+                "advertise_interval_seconds": BOARD_ADVERTISE_INTERVAL,
+                "advertise": dict(self.board_advertise_state)}
 
     def _ensure_board_account(self, pair_id):
         """페어링의 비콘 칸(익명 계정)을 보장한다. 실패하면 False.
@@ -896,6 +927,75 @@ class Relay:
             outcome = self.publish_board_pointer(pair_id, public)
             result["published" if outcome.get("published") else "failed"] += 1
         return result
+
+
+    def advertise_board_once(self, state_file=None, fallback_url=None,
+                             health_fn=None, force=False):
+        """비콘 광고 한 번: 감독자와 분리된 광고 루프가 주기 호출한다.
+
+        주소 원본 우선순위: 감독자 상태 파일의 새 주소(health 검증 통과
+        시) > 릴레이가 아는 현재 주소 > fallback. 감독자가 pending에
+        멈춰 있어도 상태 파일에 남은 후보 주소가 실제로 닿으면 광고가
+        그 주소를 게시판에 올려 폰/관제가 광고만 보고 찾을 수 있다.
+        송출 뒤에는 게시판을 다시 읽어 seq가 올라갔는지 확인한다
+        (확실히 광고)."""
+        if not self.board:
+            return {"advertised": 0, "skipped": True,
+                    "error": "board_disabled"}
+        state_url = None
+        try:
+            with open(state_file or STATE_FILE, encoding="utf-8") as f:
+                record = json.load(f)
+            if isinstance(record, dict):
+                state_url = (record.get("public_url") or "").strip().rstrip("/")
+        except (OSError, ValueError):
+            pass
+        with self.store.lock:
+            store_url = (self.store.data.get("public_url") or "").rstrip("/")
+            published = [p.get("board_published_at")
+                         for p in self.store.data["pairs"].values()
+                         if p.get("board_published_at")]
+            last_published = max(published) if published else None
+        address = store_url or (fallback_url or "").strip().rstrip("/")
+        adopted = False
+        if state_url and state_url != address \
+                and self._valid_https_url(state_url):
+            check = health_fn or _public_health_ok
+            try:
+                healthy = bool(check(state_url))
+            except Exception:
+                healthy = False
+            if healthy:
+                address = state_url
+                adopted = True
+        if not self._valid_https_url(address):
+            return {"advertised": 0, "skipped": True, "error": "no_address"}
+        due = (force or adopted or last_published is None
+               or _now() - last_published >= BOARD_ADVERTISE_INTERVAL)
+        if not due:
+            return {"advertised": 0, "skipped": True, "address": address}
+        outcome = self.publish_all_board(address, force=True)
+        verified = 0
+        read = getattr(self.board, "read", None)
+        if read is not None and outcome.get("published"):
+            with self.store.lock:
+                cells = [(p.get("board_uid"), p.get("rendezvous_seq") or 0)
+                         for p in self.store.data["pairs"].values()
+                         if p.get("board_uid") and p.get("device_token_hash")]
+            for uid, seq in cells:
+                try:
+                    raw = read(uid)
+                    pointer = json.loads(raw) if raw else {}
+                except Exception:
+                    pointer = {}
+                if int(pointer.get("seq") or 0) >= int(seq):
+                    verified += 1
+        self.board_advertise_state = {
+            "last_advertised_at": _now(), "verified": verified,
+            "address": address}
+        return {"advertised": outcome.get("published", 0),
+                "failed": outcome.get("failed", 0), "verified": verified,
+                "address": address, "adopted_state_url": adopted}
 
     def _board_publish_async(self, pair_id, relay_url):
         """claim/hello 응답을 늦추지 않게 백그라운드 송출. 10분 스로틀."""
@@ -2295,7 +2395,6 @@ def main():
         # 재송출만이라도 돈다. Muse 예약 작업은 되살리기 감시층.
         def supervisor_loop():
             sup = _load_supervisor()
-            last_publish = 0
             while True:
                 try:
                     if sup is not None:
@@ -2305,14 +2404,23 @@ def main():
                                 str(sup.DEFAULT_CONFIG)))))
                         if cfg:
                             sup.ensure(cfg)
-                    elif public and time.time() - last_publish > 21600:
-                        relay.publish_all_board(public)
-                        last_publish = time.time()
                 except Exception:
                     pass  # 다음 주기에 재시도, 릴레이 본체는 계속 산다
                 time.sleep(15)
         threading.Thread(target=supervisor_loop, daemon=True,
                          name="tunnel-supervisor").start()
+        # 미아 찾기 게시판 광고 루프: 감독자와 따로 돈다. 감독자가
+        # pending에 멈춰도 비콘 광고는 주기적으로 확실히 재송출되고,
+        # 상태 파일의 새 주소가 닿으면 그 주소를 광고한다.
+        def beacon_advertise_loop():
+            while True:
+                try:
+                    relay.advertise_board_once(fallback_url=public or None)
+                except Exception:
+                    pass
+                time.sleep(60)
+        threading.Thread(target=beacon_advertise_loop, daemon=True,
+                         name="beacon-advertise").start()
     if os.environ.get("RELAY_AUTOUPDATE", "1") != "0":
         SelfUpdater(
             relay,

@@ -32,6 +32,7 @@ cloudflared(cloudflared tunnel --url ...), custom(tunnel_command+url_regex).
 """
 import argparse
 import fcntl
+import inspect
 import json
 import os
 import re
@@ -55,6 +56,20 @@ URL_PATTERNS = {
 }
 BACKOFF_BASE = 60
 BACKOFF_MAX = 600
+# ensure 한 번의 전체 상한. 예전에는 로컬 health 15초 + 공개 health 15초
+# + 새 터널 대기 90초(반복마다 health 15초가 마감 뒤로 넘침) + 마지막
+# health 15초 + 비콘 송출 20초가 합산돼 170초를 넘길 수 있었고, 상태
+# 파일은 맨 끝에만 써서 호출자 타임아웃(60초 실측)에 죽으면 상태가
+# new_tunnel_health_pending에 얼어붙었다(2026-12-24 척척이 실측).
+# 이제 모든 단계 타임아웃을 남은 예산에서 배분하고, 진행 상태를
+# 중간중간 기록해 어떤 경우에도 상한 안에 끝나고 상태가 전진한다.
+ENSURE_BUDGET_SECONDS = 50
+HEALTH_TIMEOUT = 15
+LOCAL_HEALTH_TIMEOUT = 5
+PUBLISH_TIMEOUT = 10
+PUBLISH_RESERVE_SECONDS = 6
+# 후보 터널이 이만큼 넘게 health를 못 받으면 죽은 것으로 보고 교체한다.
+CANDIDATE_MAX_AGE_SECONDS = 180
 
 
 def expand(path):
@@ -96,6 +111,36 @@ def parse_tunnel_url(text, cfg):
     return matches[-1].rstrip("/") if matches else None
 
 
+def _read_json_deadline(resp, timeout):
+    """응답 본문을 총 timeout 안에 읽는다.
+
+    urllib timeout은 소켓 연산마다 걸려, 조금씩 흘려보내는 응답은
+    전체로는 무한히 늘어날 수 있다. 청크마다 남은 시간을 소켓
+    타임아웃으로 다시 걸고 마감 검사를 해 총 시간을 묶는다."""
+    deadline = time.monotonic() + max(0.1, timeout)
+    chunks = []
+    total = 0
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("response_deadline")
+        sock = getattr(getattr(getattr(resp, "fp", None), "raw", None),
+                       "_sock", None)
+        if sock is not None:
+            try:
+                sock.settimeout(remaining)
+            except OSError:
+                pass
+        chunk = resp.read(8192)
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > 262144:
+            raise ValueError("response_too_large")
+        chunks.append(chunk)
+    return json.loads(b"".join(chunks).decode("utf-8", "replace"))
+
+
 def health(base_url, timeout=15):
     """(ok, detail) — lite health의 ok와 relay_version/public_url을 본다.
 
@@ -114,7 +159,7 @@ def health(base_url, timeout=15):
         opener = urllib.request.build_opener(
             urllib.request.ProxyHandler({}))
         with opener.open(req, timeout=timeout) as resp:
-            body = json.loads(resp.read().decode("utf-8", "replace"))
+            body = _read_json_deadline(resp, timeout)
         return bool(body.get("ok")), {
             "relay_version": body.get("relay_version") or body.get("version"),
             "public_url": body.get("public_url"),
@@ -200,7 +245,7 @@ def write_proxy_file(env=None, path=None):
     return True
 
 
-def publish_beacon(cfg, public_url):
+def publish_beacon(cfg, public_url, timeout=PUBLISH_TIMEOUT):
     """릴레이에 현재 공개 주소 등록 + 비콘 송출(주소 변경 시 즉시 재송출)."""
     local = (cfg.get("local_url") or "http://127.0.0.1:8787").rstrip("/")
     body = json.dumps({"relay_url": public_url}).encode("utf-8")
@@ -220,8 +265,8 @@ def publish_beacon(cfg, public_url):
         req.add_header("Authorization", "Bearer " + token)
     # 루프백 호출에 관리자 토큰이 실리므로 환경 프록시 경유 금지.
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-    with opener.open(req, timeout=20) as resp:
-        return json.loads(resp.read().decode("utf-8"))
+    with opener.open(req, timeout=timeout) as resp:
+        return _read_json_deadline(resp, timeout)
 
 
 def state_paths(cfg):
@@ -268,134 +313,299 @@ def spawn_detached(cmd, log_path, pid_path):
     return proc.pid
 
 
-def ensure(cfg, wait_seconds=90, health_fn=health, spawn_fn=spawn_detached,
+def _accepts_timeout(fn):
+    try:
+        params = inspect.signature(fn).parameters
+    except (TypeError, ValueError):
+        return False
+    return "timeout" in params or any(
+        p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
+
+
+def ensure(cfg, wait_seconds=None, health_fn=health, spawn_fn=spawn_detached,
            publish_fn=publish_beacon, sleep_fn=time.sleep, now_fn=time.time,
            force=False):
+    """점검·복구 한 번. 전체 예산(기본 50초) 안에 반드시 끝난다.
+
+    wait_seconds를 주면 그 값이 전체 예산이다(연습 하네스의 가상 시계용).
+    단계별 타임아웃은 남은 예산에서 배분하고, 진행 상태를 중간중간
+    상태 파일에 기록해 호출자가 중간에 죽여도 상태가 얼어붙지 않는다.
+    동시 ensure(릴레이 내장 스레드+수동 CLI)는 잠금으로 한 번에 하나만
+    돈다. 예전에는 스레드가 잠금을 안 잡아 터널을 여럿 띄우고 서로의
+    상태 기록을 덮었다."""
     validate_config(cfg)
     paths = state_paths(cfg)
+    budget = float(wait_seconds) if wait_seconds else float(
+        cfg.get("ensure_budget_seconds") or ENSURE_BUDGET_SECONDS)
+    budget = max(1.0, budget)
+    start = now_fn()
+    deadline = start + budget
+    real_deadline = time.monotonic() + budget
+    now = int(start)
+
+    lock_fd = os.open(paths["dir"] / "supervisor.lock",
+                      os.O_WRONLY | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        os.close(lock_fd)
+        state = load_json(paths["status"])
+        return {"checked_at": now, "action": "skipped_locked",
+                "ok": bool(state.get("ok")),
+                "public_url": state.get("public_url"),
+                "error": "ensure_in_progress",
+                "budget_seconds": budget}
+    try:
+        return _ensure_locked(cfg, paths, budget, deadline, real_deadline,
+                              health_fn, spawn_fn, publish_fn, sleep_fn,
+                              now_fn, force)
+    finally:
+        os.close(lock_fd)
+
+
+def _ensure_locked(cfg, paths, budget, deadline, real_deadline,
+                   health_fn, spawn_fn, publish_fn, sleep_fn, now_fn, force):
     state = load_json(paths["status"])
     record = load_json(paths["record"])
     now = int(now_fn())
     result = {"checked_at": now, "provider": cfg.get("provider") or "localhost-run",
-              "action": "none", "ok": False}
+              "action": "none", "ok": False, "budget_seconds": budget}
     try:
         result["proxy_file_written"] = write_proxy_file()
     except OSError:
         result["proxy_file_written"] = False
 
+    def remaining():
+        # 가상 시계(연습)와 실제 시계 중 먼저 닿는 마감을 따른다.
+        return min(deadline - now_fn(), real_deadline - time.monotonic())
+
+    # 송출 몫 예약은 예산에 비례한다(연습 하네스 예산 3초에서도 검증
+    # 루프가 돌 수 있게).
+    publish_reserve = min(PUBLISH_RESERVE_SECONDS, budget * 0.2)
+    health_takes_timeout = _accepts_timeout(health_fn)
+    publish_takes_timeout = _accepts_timeout(publish_fn)
+
+    def call_health(url, cap):
+        left = remaining()
+        if left <= 0.2:
+            return False, {"error": "ensure_budget_exhausted"}
+        timeout = max(0.2, min(cap, left))
+        if health_takes_timeout:
+            return health_fn(url, timeout=timeout)
+        return health_fn(url)
+
+    def call_publish(url):
+        left = remaining()
+        if left <= 0.2:
+            raise TimeoutError("ensure_budget_exhausted")
+        timeout = max(0.2, min(PUBLISH_TIMEOUT, left))
+        if publish_takes_timeout:
+            return publish_fn(cfg, url, timeout=timeout)
+        return publish_fn(cfg, url)
+
+    failures = int(state.get("failures") or 0)
+    candidate_url = state.get("candidate_url")
+    candidate_since = state.get("candidate_since")
+    trouble_since = state.get("trouble_since")
+    tunnel_pid = state.get("tunnel_pid")
+    if paths["tunnel_pid"].exists():
+        tunnel_pid = paths["tunnel_pid"].read_text(
+            encoding="utf-8").strip() or tunnel_pid
+
+    def write_progress(public_url, action, error=None, beacon=None,
+                       ok=False, next_retry_at=None):
+        # 중간 기록: ensure가 중간에 죽어도 checked_at·후보 주소·사유가
+        # 전진해 있어 다음 ensure와 관제판이 현재 상태를 안다.
+        checked = int(now_fn())
+        trouble = None
+        if error:
+            trouble = {"reason": error, "failures": failures,
+                       "since": trouble_since or checked,
+                       "next_retry_at": next_retry_at,
+                       "hint_for_muse": _trouble_hint(error)}
+        write_json_atomic(paths["status"], {
+            "public_url": public_url, "candidate_url": candidate_url,
+            "candidate_since": candidate_since, "tunnel_pid": tunnel_pid,
+            "failures": failures, "next_retry_at": next_retry_at,
+            "checked_at": checked, "ok": ok, "action": action,
+            "trouble": trouble,
+            "trouble_since": trouble["since"] if trouble else None})
+        write_json_atomic(paths["record"], {
+            "public_url": public_url, "relay_url": public_url,
+            "updated_at": checked, "ok": ok, "trouble": trouble,
+            "beacon": beacon,
+            "supervisor": {"action": action, "checked_at": checked,
+                           "failures": failures}})
+
     local = (cfg.get("local_url") or "http://127.0.0.1:8787").rstrip("/")
-    local_ok, local_detail = health_fn(local)
+    local_ok, local_detail = call_health(local, LOCAL_HEALTH_TIMEOUT)
     if not local_ok and cfg.get("relay_command"):
         spawn_fn([str(a) for a in cfg["relay_command"]],
                  paths["dir"] / "relay.log", paths["dir"] / "relay.pid")
         result["relay_started"] = True
-        deadline = now_fn() + wait_seconds
-        while now_fn() < deadline:
-            sleep_fn(2)
-            local_ok, local_detail = health_fn(local)
+        for _ in range(30):
+            if remaining() <= publish_reserve:
+                break
+            sleep_fn(min(2, max(0.1, remaining() - publish_reserve)))
+            local_ok, local_detail = call_health(local, LOCAL_HEALTH_TIMEOUT)
             if local_ok:
                 break
     result["local_ok"] = local_ok
 
-    # 현재 주소의 원본 우선순위: 감독자 상태 > 관제 기록 파일 > 릴레이 health
+    # 현재 주소 원본: 후보(검증 대기 중 새 터널) > 감독자 상태 > 관제
+    # 기록 > 릴레이 health > 터널 로그. 로그를 먼저 보면 여럿 뜬 옛
+    # 터널 중 마지막 주소로 오인할 수 있어 맨 뒤로 내렸다.
     log_url = None
     try:
         log_url = parse_tunnel_url(
             paths["tunnel_log"].read_text(encoding="utf-8", errors="replace"), cfg)
     except OSError:
         pass
-    current_url = (log_url or state.get("public_url") or record.get("public_url")
-                   or local_detail.get("public_url") or cfg.get("public_url"))
-    tunnel_pid = state.get("tunnel_pid")
-    if paths["tunnel_pid"].exists():
-        tunnel_pid = paths["tunnel_pid"].read_text(encoding="utf-8").strip() or tunnel_pid
+    current_url = (candidate_url or state.get("public_url")
+                   or record.get("public_url")
+                   or local_detail.get("public_url") or log_url
+                   or cfg.get("public_url"))
     tunnel_alive = pid_is_tunnel(tunnel_pid) if tunnel_pid else False
-    public_ok, public_detail = (health_fn(current_url) if current_url
+    # 공개 health가 예산을 다 먹으면 복구할 시간이 없다. 송출 몫을 남긴다.
+    public_cap = max(1.0, min(HEALTH_TIMEOUT,
+                              remaining() - publish_reserve))
+    public_ok, public_detail = (call_health(current_url, public_cap)
+                                if current_url and local_ok
                                 else (False, {"error": "no_url"}))
+    if not public_ok and local_ok and log_url and log_url != current_url:
+        # 제공자가 같은 터널에서 주소를 회전시키면 로그에만 새 주소가
+        # 남는다. health가 되는 주소는 그 자체가 증거이므로 채택한다.
+        log_ok, _log_detail = call_health(log_url, public_cap)
+        if log_ok:
+            current_url = log_url
+            public_ok = True
+            result["adopted_log_url"] = log_url
     result["public_url_before"] = current_url
     result["public_ok_before"] = public_ok
     result["tunnel_alive"] = tunnel_alive
 
     action = decide(state, local_ok, public_ok, tunnel_alive, now)
+    # 후보 터널이 살아 있으면 백오프 중이어도 health 재확인은 한다.
+    # 예전에는 백오프(60~600초)가 재확인까지 막아 상태가 pending에
+    # 머물렀고, --force는 새 터널을 또 띄워 주소만 회전시켰다.
+    candidate_reusable = bool(
+        candidate_url and tunnel_alive
+        and (not candidate_since
+             or now - int(candidate_since) <= CANDIDATE_MAX_AGE_SECONDS))
     if force and local_ok and action == "wait_backoff":
         action = "restart_tunnel"
+    if action == "wait_backoff" and candidate_reusable:
+        action = "restart_tunnel"
     result["decision"] = action
-
-    failures = int(state.get("failures") or 0)
     public_url = current_url
     beacon = None
 
     def beacon_failed(outcome):
-        # 송출 결과의 failed/error도 실패다. 예외만 실패로 보면 비콘
-        # 저장소가 죽어도 감독자가 ok로 보고한다(연습 2026-12-24).
         return isinstance(outcome, dict) and bool(
             outcome.get("failed") or outcome.get("error"))
 
-    if action == "ok":
-        # 정상: 비콘 신선도만 확인(릴레이가 낡은 것만 골라 재송출)
+    def publish_and_count(url):
+        nonlocal beacon, failures
         try:
-            beacon = publish_fn(cfg, public_url)
+            beacon = call_publish(url)
             if beacon_failed(beacon):
                 result["beacon_error"] = "beacon_publish_failed"
+                failures += 1
+            else:
+                failures = 0
         except Exception as e:
             result["beacon_error"] = type(e).__name__
-        failures = failures + 1 if result.get("beacon_error") else 0
+            failures += 1
+
+    if action == "ok":
+        # 검증 끝난 주소다. 후보 표시는 지운다.
+        candidate_url = None
+        candidate_since = None
+        publish_and_count(public_url)
         result["action"] = "none"
     elif action == "restart_tunnel":
-        # 옛 터널은 새 URL 검증 후에만 종료(높음 7). 로그는 비우지 않고
-        # 시작 오프셋 이후만 읽어 옛 URL 오인을 막는다.
-        try:
-            log_offset = paths["tunnel_log"].stat().st_size
-        except OSError:
-            log_offset = 0
-        new_pid = spawn_fn(tunnel_command(cfg), paths["tunnel_log"],
-                           paths["tunnel_pid"])
-        result["tunnel_pid"] = new_pid
-        result["action"] = "tunnel_restarted"
+        write_progress(public_url, "restarting_tunnel",
+                       error="new_tunnel_health_pending")
         new_url = None
-        deadline = now_fn() + wait_seconds
-        while now_fn() < deadline:
-            sleep_fn(2)
-            try:
-                raw = paths["tunnel_log"].read_bytes()[log_offset:]
-                text = raw.decode("utf-8", "replace")
-            except OSError:
-                text = ""
-            new_url = parse_tunnel_url(text, cfg)
-            if new_url:
-                ok, _detail = health_fn(new_url)
-                if ok:
-                    break
-                new_url = new_url  # 주소는 잡혔고 health만 기다리는 중
-            if not pid_alive(new_pid):
-                break
-        if new_url:
-            ok, _detail = health_fn(new_url)
-            if ok:
-                if tunnel_pid and tunnel_alive and str(tunnel_pid) != str(new_pid):
-                    try:
-                        os.kill(int(tunnel_pid), signal.SIGTERM)
-                    except OSError:
-                        pass
-                public_url = new_url
-                public_ok = True
+        new_pid = None
+        if candidate_reusable and candidate_url:
+            # 살아 있는 후보 재사용: 새 터널을 띄우지 않는다.
+            new_url = candidate_url
+            new_pid = tunnel_pid
+            result["candidate_reused"] = True
+        else:
+            if candidate_url and tunnel_alive:
+                # 오래 health를 못 받은 후보는 교체한다.
                 try:
-                    beacon = publish_fn(cfg, public_url)
-                    if beacon_failed(beacon):
-                        result["beacon_error"] = "beacon_publish_failed"
-                        failures += 1
-                    else:
-                        failures = 0
-                except Exception as e:
-                    result["beacon_error"] = type(e).__name__
-                    failures += 1
-            else:
-                # 느린 터널: 주소 후보를 상태에 남기고 다음 ensure에서
-                # 재확인한다. 새 터널 프로세스는 죽이지 않는다.
-                result["error"] = "new_tunnel_health_pending"
-                result["candidate_url"] = new_url
-                public_url = new_url
-                failures += 1
+                    os.kill(int(tunnel_pid), signal.SIGTERM)
+                except (OSError, ValueError, TypeError):
+                    pass
+            candidate_url = None
+            candidate_since = None
+            try:
+                log_offset = paths["tunnel_log"].stat().st_size
+            except OSError:
+                log_offset = 0
+            new_pid = spawn_fn(tunnel_command(cfg), paths["tunnel_log"],
+                               paths["tunnel_pid"])
+            tunnel_pid = new_pid
+            result["tunnel_pid"] = new_pid
+            write_progress(public_url, "tunnel_spawned",
+                           error="new_tunnel_health_pending")
+        result["action"] = "tunnel_restarted"
+        verified = False
+        # 주소 확보+health 검증 루프. 반복 상한과 예산 마감이 둘 다 있어
+        # 가상 시계가 멈춰 있어도 무한히 돌지 않는다.
+        for _ in range(30):
+            if remaining() <= publish_reserve:
+                break
+            if not candidate_reusable:
+                try:
+                    raw = paths["tunnel_log"].read_bytes()[log_offset:]
+                    found = parse_tunnel_url(raw.decode("utf-8", "replace"), cfg)
+                except OSError:
+                    found = None
+                if found and found != new_url:
+                    # 대기 중 주소가 또 회전하면 최신 주소로 갈아탄다.
+                    new_url = found
+                    candidate_url = found
+                    candidate_since = candidate_since or int(now_fn())
+                    write_progress(new_url, "new_tunnel_health_pending",
+                                   error="new_tunnel_health_pending")
+            if new_url:
+                cap = max(0.5, min(HEALTH_TIMEOUT,
+                                   remaining() - publish_reserve))
+                ok, _detail = call_health(new_url, cap)
+                if ok:
+                    verified = True
+                    break
+            if new_pid and not pid_alive(new_pid):
+                break
+            left = remaining() - publish_reserve
+            if left <= 0:
+                break
+            sleep_fn(min(2, left))
+        if new_url and verified:
+            if tunnel_pid and str(tunnel_pid) != str(new_pid):
+                try:
+                    os.kill(int(tunnel_pid), signal.SIGTERM)
+                except (OSError, ValueError, TypeError):
+                    pass
+            tunnel_pid = new_pid
+            public_url = new_url
+            public_ok = True
+            candidate_url = None
+            candidate_since = None
+            publish_and_count(public_url)
+        elif new_url:
+            # 느린 터널: 후보를 상태에 남기고 다음 ensure가 재확인한다.
+            # 터널 프로세스는 죽이지 않고, 다음번에 새로 띄우지도 않는다.
+            result["error"] = "new_tunnel_health_pending"
+            result["candidate_url"] = new_url
+            candidate_url = new_url
+            candidate_since = candidate_since or int(now_fn())
+            public_url = new_url
+            failures += 1
         else:
             result["error"] = "new_tunnel_url_not_found"
             failures += 1
@@ -411,57 +621,45 @@ def ensure(cfg, wait_seconds=90, health_fn=health, spawn_fn=spawn_detached,
         result["beacon"] = beacon
     result["failures"] = failures
     result["next_retry_at"] = (now + backoff_seconds(failures)) if failures else None
-    result["ok"] = bool(local_ok and result["public_ok"] and not result.get("beacon_error"))
+    result["ok"] = bool(local_ok and result["public_ok"]
+                        and not result.get("beacon_error")
+                        and not result.get("error"))
+    result["elapsed_seconds"] = round(budget - remaining(), 2)
 
-    # 자동 자동 원칙: 자동 복구가 안 되면 사용자가 설명할 필요 없이
-    # Muse가 상태 파일/health만 읽고 조치할 수 있게 사유와 다음 조치
-    # 힌트를 기록한다. 연속 실패가 쌓이면 Muse 예약 작업 감시층이
-    # 이 trouble을 읽어 되살리기/보고한다.
     trouble = None
     if not result["ok"]:
-        reason = (result.get("error") or result.get("beacon_error")
-                  or action)
-        hints = {
-            "local_relay_down":
-                "릴레이 프로세스가 죽음. Muse가 릴레이를 다시 띄우고 "
-                "health 버전·감독자 스레드 생존을 확인",
-            "beacon_publish_failed":
-                "비콘 저장소 송출 실패. 프록시 파일(proxy.env) 자격과 "
-                "네트워크를 확인하고 POST /rendezvous/publish 재시도",
-            "new_tunnel_url_not_found":
-                "새 터널 주소 확보 실패. 터널 로그(supervisor-state/"
-                "tunnel.log)와 제공자 상태를 확인",
-            "new_tunnel_health_pending":
-                "새 터널 health 대기 중. 다음 ensure에서 재확인, "
-                "계속되면 터널 제공자 교체 검토",
-            "wait_backoff":
-                "실패 백오프 대기 중. next_retry_at 이후 자동 재시도",
-        }
+        reason = (result.get("error") or result.get("beacon_error") or action)
         trouble = {"reason": reason, "failures": failures,
-                   "since": state.get("trouble_since") or now,
+                   "since": trouble_since or now,
                    "next_retry_at": result["next_retry_at"],
-                   "hint_for_muse": hints.get(
-                       reason, "health와 상태 파일을 읽고 조치")}
+                   "hint_for_muse": _trouble_hint(reason)}
         result["trouble"] = trouble
-
-    new_state = {"public_url": public_url, "tunnel_pid": result.get("tunnel_pid") or tunnel_pid,
-                 "failures": failures, "next_retry_at": result["next_retry_at"],
-                 "checked_at": now, "ok": result["ok"], "action": result["action"],
-                 "trouble": trouble,
-                 "trouble_since": trouble["since"] if trouble else None}
-    write_json_atomic(paths["status"], new_state)
-    # 관제 공간이 읽는 기록: 주소가 바뀌면 여기서 자동 갱신된다.
-    write_json_atomic(paths["record"], {
-        "public_url": public_url,
-        "relay_url": public_url,
-        "updated_at": now,
-        "ok": result["ok"],
-        "trouble": trouble,
-        "beacon": beacon,
-        "supervisor": {"action": result["action"], "checked_at": now,
-                       "failures": failures},
-    })
+    trouble_since = trouble["since"] if trouble else None
+    write_progress(public_url, result["action"],
+                   error=(trouble or {}).get("reason"), beacon=beacon,
+                   ok=result["ok"], next_retry_at=result["next_retry_at"])
     return result
+
+
+def _trouble_hint(reason):
+    hints = {
+        "local_relay_down":
+            "릴레이 프로세스가 죽음. Muse가 릴레이를 다시 띄우고 "
+            "health 버전·감독자 스레드 생존을 확인",
+        "beacon_publish_failed":
+            "비콘 저장소 송출 실패. 프록시 파일(proxy.env) 자격과 "
+            "네트워크를 확인하고 POST /rendezvous/publish 재시도",
+        "new_tunnel_url_not_found":
+            "새 터널 주소 확보 실패. 터널 로그(supervisor-state/"
+            "tunnel.log)와 제공자 상태를 확인",
+        "new_tunnel_health_pending":
+            "새 터널 health 대기 중. 감독자가 후보 터널을 재사용해 "
+            "다음 ensure에서 재확인한다(새 터널을 또 띄우지 않음). "
+            "후보가 3분 넘게 응답 없으면 자동 교체",
+        "wait_backoff":
+            "실패 백오프 대기 중. next_retry_at 이후 자동 재시도",
+    }
+    return hints.get(reason, "health와 상태 파일을 읽고 조치")
 
 
 CRON_MARKER = "# nyangson-tunnel-supervisor"
@@ -540,15 +738,11 @@ def main(argv=None):
                           "record": load_json(paths["record"])},
                          ensure_ascii=False, indent=2))
         return 0
-    lock_path = expand(args.config).parent / "supervisor.lock"
-    lock_path.parent.mkdir(parents=True, exist_ok=True)
-    with open(lock_path, "w") as lock:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            print("다른 ensure가 실행 중이라 건너뜁니다")
-            return 0
-        result = ensure(cfg, force=args.force)
+    # 잠금은 ensure 자체가 잡는다(내장 스레드와 CLI 공통).
+    result = ensure(cfg, force=args.force)
+    if result.get("action") == "skipped_locked":
+        print("다른 ensure가 실행 중이라 건너뜁니다")
+        return 0
     print(json.dumps(result, ensure_ascii=False, indent=2))
     return 0 if result["ok"] else 1
 

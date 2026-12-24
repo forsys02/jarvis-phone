@@ -73,12 +73,12 @@ class RelayTest(unittest.TestCase):
         status, body = call(self.base, "GET", "/health")
         self.assertEqual(status, 200)
         self.assertTrue(body["ok"])
-        self.assertEqual(body["version"], "0.10.19")
-        self.assertEqual(body["blueprint_version"], "0.10.26")
-        self.assertEqual(body["space_prompt_version"], "0.10.26")
+        self.assertEqual(body["version"], "0.10.20")
+        self.assertEqual(body["blueprint_version"], "0.10.27")
+        self.assertEqual(body["space_prompt_version"], "0.10.27")
         self.assertTrue(body["update_manifest_url"].endswith("/MANIFEST.json"))
         cap = body["capabilities"]
-        self.assertEqual(cap["catalog_version"], "0.10.26")
+        self.assertEqual(cap["catalog_version"], "0.10.27")
         for group in ("screen", "system", "routines"):
             self.assertIn(group, cap)
         self.assertIn("search", cap["screen"])
@@ -753,6 +753,9 @@ class FakeBoard:
         self.cells[uid] = value
         return True
 
+    def read(self, uid):
+        return self.cells.get(uid)
+
 
 def decrypt_board_pointer(device_token, pointer):
     """폰과 같은 유도/복호화 (Java AES/GCM과 같은 규격인지 교차 확인용)."""
@@ -921,6 +924,57 @@ class BoardTest(unittest.TestCase):
         self.assertEqual(forced["published"], 1)
         seq = json.loads(board.cells["uid1"])["seq"]
         self.assertGreaterEqual(seq, int(time.time()) - 5)  # epoch 하한·단조
+
+    def test_advertise_periodic_and_readback_verified(self):
+        # 미아 찾기 게시판: 광고는 주기적으로 확실히 재송출되고,
+        # 송출 뒤 게시판을 다시 읽어 확인한다. 주기 안이면 건너뛴다.
+        board = FakeBoard()
+        relay = self.make_relay(board)
+        created = relay.pair_new()
+        relay.pair_claim(created["code"], "phone")
+        relay.publish_all_board("https://a.example.com")
+        skipped = relay.advertise_board_once(
+            state_file="/nonexistent/relay-state.json")
+        self.assertTrue(skipped["skipped"])
+        pair = relay.store.data["pairs"][created["pair_id"]]
+        pair["board_published_at"] -= relay_mod.BOARD_ADVERTISE_INTERVAL + 1
+        out = relay.advertise_board_once(
+            state_file="/nonexistent/relay-state.json")
+        self.assertEqual(out["advertised"], 1)
+        self.assertEqual(out["verified"], 1)
+        self.assertEqual(out["address"], "https://a.example.com")
+
+    def test_advertise_adopts_state_candidate_when_supervisor_pending(self):
+        # 감독자가 pending에 멈춰도 상태 파일의 새 주소가 닿으면
+        # 광고 루프가 그 주소를 게시판에 올린다.
+        board = FakeBoard()
+        relay = self.make_relay(board)
+        created = relay.pair_new()
+        relay.pair_claim(created["code"], "phone")
+        relay.publish_all_board("https://old.example.com")
+        with tempfile.TemporaryDirectory() as td:
+            state_file = os.path.join(td, "relay-state.json")
+            with open(state_file, "w", encoding="utf-8") as f:
+                json.dump({"public_url": "https://new.example.com",
+                           "ok": False,
+                           "trouble": {"reason": "new_tunnel_health_pending"}}, f)
+            out = relay.advertise_board_once(
+                state_file=state_file,
+                health_fn=lambda url: url == "https://new.example.com")
+        self.assertTrue(out["adopted_state_url"])
+        self.assertEqual(out["address"], "https://new.example.com")
+        self.assertEqual(out["verified"], 1)
+        self.assertEqual(relay.store.data["public_url"],
+                         "https://new.example.com")
+        # 닿지 않는 후보는 광고하지 않는다.
+        with tempfile.TemporaryDirectory() as td:
+            state_file = os.path.join(td, "relay-state.json")
+            with open(state_file, "w", encoding="utf-8") as f:
+                json.dump({"public_url": "https://dead.example.com"}, f)
+            out = relay.advertise_board_once(
+                state_file=state_file, health_fn=lambda url: False,
+                force=True)
+        self.assertEqual(out["address"], "https://new.example.com")
 
 
 class SecurityTest(unittest.TestCase):

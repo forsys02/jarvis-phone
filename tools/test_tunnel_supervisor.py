@@ -40,7 +40,10 @@ class SupervisorTest(unittest.TestCase):
             def __exit__(self, *a):
                 return False
 
-            def read(self):
+            def read(self, n=-1):
+                if getattr(self, "_done", False):
+                    return b""
+                self._done = True
                 return json.dumps({"ok": True, "relay_version": "0.10.18",
                                    "public_url": "https://x.lhr.life",
                                    "board": {}}).encode()
@@ -154,6 +157,184 @@ class SupervisorTest(unittest.TestCase):
             self.assertEqual(result["failures"], 1)
             self.assertEqual(result["next_retry_at"], 7060)
             self.assertNotIn("board down", json.dumps(result))
+
+    def _virtual(self, td, health_impl, spawn_impl=None, state=None,
+                 budget=50, force=False):
+        cfg = self.cfg(td)
+        paths = ts.state_paths(cfg)
+        ts.write_json_atomic(paths["status"], state or {
+            "public_url": "https://dead.lhr.life", "tunnel_pid": 999999})
+        clock = {"now": 10000.0}
+        published = []
+
+        def health_fn(url, timeout=None):
+            return health_impl(url, timeout, clock)
+
+        def spawn_fn(cmd, log_path, pid_path):
+            if spawn_impl:
+                return spawn_impl(cmd, log_path, pid_path, clock)
+            log_path.write_text("https://new123.lhr.life\n", encoding="utf-8")
+            import os
+            pid_path.write_text(str(os.getpid()), encoding="utf-8")
+            return os.getpid()
+
+        result = ts.ensure(
+            cfg, wait_seconds=budget, health_fn=health_fn, spawn_fn=spawn_fn,
+            publish_fn=lambda c, u, timeout=None: published.append(u) or {"published": 1},
+            sleep_fn=lambda s: clock.update(now=clock["now"] + s),
+            now_fn=lambda: clock["now"], force=force)
+        return cfg, paths, clock, published, result
+
+    def test_slow_health_still_within_budget_and_publishes(self):
+        # 새 주소 health가 매번 10초 걸려도 예산 안에서 검증·송출까지.
+        with tempfile.TemporaryDirectory() as td:
+            calls = {"new": 0}
+
+            def impl(url, timeout, clock):
+                if "127.0.0.1" in url:
+                    return True, {}
+                if "new123" in url:
+                    calls["new"] += 1
+                    clock["now"] += min(10, timeout or 10)
+                    return calls["new"] >= 2, {}
+                clock["now"] += min(15, timeout or 15)
+                return False, {"error": "slow_dead"}
+
+            cfg, paths, clock, published, result = self._virtual(td, impl)
+            self.assertTrue(result["ok"], result)
+            self.assertLessEqual(clock["now"] - 10000, 50)
+            self.assertEqual(published, ["https://new123.lhr.life"])
+            record = json.loads(Path(cfg["state_file"]).read_text(encoding="utf-8"))
+            self.assertEqual(record["public_url"], "https://new123.lhr.life")
+            self.assertTrue(record["ok"])
+
+    def test_no_response_health_ends_within_budget_state_advances(self):
+        # health가 응답 없이 타임아웃만 먹어도 ensure는 예산 안에 끝나고
+        # 상태 파일에 후보 주소+pending 사유가 전진 기록된다.
+        with tempfile.TemporaryDirectory() as td:
+            def impl(url, timeout, clock):
+                if "127.0.0.1" in url:
+                    return True, {}
+                clock["now"] += timeout or 15
+                return False, {"error": "TimeoutError"}
+
+            cfg, paths, clock, published, result = self._virtual(td, impl)
+            self.assertFalse(result["ok"])
+            self.assertEqual(result["error"], "new_tunnel_health_pending")
+            self.assertLessEqual(clock["now"] - 10000, 50.01)
+            status = json.loads(paths["status"].read_text(encoding="utf-8"))
+            self.assertEqual(status["candidate_url"], "https://new123.lhr.life")
+            self.assertEqual(status["trouble"]["reason"],
+                             "new_tunnel_health_pending")
+            self.assertGreater(status["checked_at"], 10000)
+            record = json.loads(Path(cfg["state_file"]).read_text(encoding="utf-8"))
+            self.assertEqual(record["public_url"], "https://new123.lhr.life")
+
+    def test_candidate_reused_not_respawned_despite_backoff(self):
+        # pending 후보가 살아 있으면 백오프 중이어도 재확인만 하고
+        # 새 터널을 또 띄우지 않는다(주소 회전 churn 방지).
+        import os, subprocess
+        proc = subprocess.Popen(
+            ["python3", "-c", "import time; time.sleep(30)  # ssh localhost.run"])
+        self.addCleanup(proc.kill)
+        with tempfile.TemporaryDirectory() as td:
+            spawned = []
+
+            def impl(url, timeout, clock):
+                if "127.0.0.1" in url:
+                    return True, {}
+                return "cand" in url, {}
+
+            state = {"public_url": "https://cand.lhr.life",
+                     "candidate_url": "https://cand.lhr.life",
+                     "candidate_since": 9900, "tunnel_pid": proc.pid,
+                     "failures": 3, "next_retry_at": 99999}
+            # 공개 health 첫 확인에서 이미 ok면 action=ok 경로라 후보
+            # 재사용 경로를 타려면 첫 확인만 실패해야 한다.
+            seen = {"n": 0}
+
+            def impl2(url, timeout, clock):
+                if "127.0.0.1" in url:
+                    return True, {}
+                seen["n"] += 1
+                return seen["n"] >= 2, {}
+
+            cfg, paths, clock, published, result = self._virtual(
+                td, impl2,
+                spawn_impl=lambda *a: spawned.append(a) or 1,
+                state=state)
+            self.assertTrue(result["ok"], result)
+            self.assertTrue(result.get("candidate_reused"))
+            self.assertEqual(spawned, [])
+            self.assertEqual(published, ["https://cand.lhr.life"])
+            status = json.loads(paths["status"].read_text(encoding="utf-8"))
+            self.assertIsNone(status["candidate_url"])
+
+    def test_address_rotation_during_wait(self):
+        # 대기 중 로그에 새 주소가 또 나오면 최신 주소로 검증한다.
+        with tempfile.TemporaryDirectory() as td:
+            def impl(url, timeout, clock):
+                if "127.0.0.1" in url:
+                    return True, {}
+                return "second" in url, {}
+
+            def spawn_impl(cmd, log_path, pid_path, clock):
+                log_path.write_text("https://first.lhr.life\n", encoding="utf-8")
+                import os
+                pid_path.write_text(str(os.getpid()), encoding="utf-8")
+                return os.getpid()
+
+            cfg = self.cfg(td)
+            paths = ts.state_paths(cfg)
+            ts.write_json_atomic(paths["status"], {
+                "public_url": "https://dead.lhr.life", "tunnel_pid": 999999})
+            clock = {"now": 10000.0}
+            published = []
+
+            def sleep_fn(s):
+                clock["now"] += s
+                with open(paths["tunnel_log"], "a", encoding="utf-8") as f:
+                    f.write("https://second.lhr.life\n")
+
+            result = ts.ensure(
+                cfg, wait_seconds=50,
+                health_fn=lambda url, timeout=None: impl(url, timeout, clock),
+                spawn_fn=lambda c, l, p: spawn_impl(c, l, p, clock),
+                publish_fn=lambda c, u, timeout=None: published.append(u) or {"published": 1},
+                sleep_fn=sleep_fn, now_fn=lambda: clock["now"])
+            self.assertTrue(result["ok"], result)
+            self.assertEqual(result["public_url"], "https://second.lhr.life")
+            self.assertEqual(published, ["https://second.lhr.life"])
+
+    def test_concurrent_ensure_skipped_by_lock(self):
+        with tempfile.TemporaryDirectory() as td:
+            cfg = self.cfg(td)
+            paths = ts.state_paths(cfg)
+            import fcntl
+            fd = ts.os.open(paths["dir"] / "supervisor.lock",
+                            ts.os.O_WRONLY | ts.os.O_CREAT, 0o600)
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            try:
+                result = ts.ensure(cfg, health_fn=lambda url: (True, {}),
+                                   sleep_fn=lambda s: None,
+                                   now_fn=lambda: 10000)
+            finally:
+                ts.os.close(fd)
+            self.assertEqual(result["action"], "skipped_locked")
+
+    def test_drip_response_read_deadline(self):
+        # 조금씩 흘리는 응답도 총 마감 안에 끊긴다.
+        import time as _time
+
+        class Resp:
+            def read(self, n=-1):
+                _time.sleep(0.05)
+                return b"x"
+
+        start = _time.monotonic()
+        with self.assertRaises((TimeoutError, ValueError)):
+            ts._read_json_deadline(Resp(), 0.2)
+        self.assertLess(_time.monotonic() - start, 1.0)
 
     def test_install_cron_idempotent(self):
         calls = []
