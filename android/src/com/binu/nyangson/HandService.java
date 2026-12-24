@@ -132,6 +132,11 @@ public class HandService extends AccessibilityService {
         String t = s.trim();
         if (t.isEmpty()) return false;
         if (HISTORY_VIEW.matcher(t).matches()) return false;
+        // 검색창 지우기 X 버튼은 삭제 행위가 아니다.
+        String compact = t.replaceAll("\\s+", "").toLowerCase(Locale.ROOT);
+        if (compact.equals("deletebutton") || compact.equals("clearbutton")
+                || compact.equals("검색어삭제") || compact.equals("입력삭제")
+                || compact.equals("지우기")) return false;
         String low = t.toLowerCase(Locale.ROOT);
         for (String d : DANGER) {
             if (low.contains(d)) return true;
