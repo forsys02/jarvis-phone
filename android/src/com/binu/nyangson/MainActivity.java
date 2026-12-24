@@ -220,7 +220,7 @@ public class MainActivity extends Activity {
         // 코드는 1회용이라 저장하지 않는다. 이미 페어링됐으면 비워둔 채 재연결한다.
         codeInput.setHint(Config.configured(this)
                 ? "페어링 코드 (이미 연결됨 — 다시 연결할 때만 입력)"
-                : "페어링 코드 (공간에 뜬 6자리)");
+                : "페어링 코드 (공간에 뜬 8자리)");
         codeInput.setSingleLine(true);
         manualBox.addView(codeInput);
 
@@ -743,7 +743,8 @@ public class MainActivity extends Activity {
                         Config.appVersion(this));
                 Config.savePairing(this, url, claimed.deviceToken, claimed.pairId,
                         claimed.rendezvousUrl != null
-                                ? claimed.rendezvousUrl : pendingRendezvousUrl);
+                                ? claimed.rendezvousUrl : pendingRendezvousUrl,
+                        claimed.rendezvousSecret);
                 runOnUiThread(() -> {
                     pairingInProgress = false;
                     codeInput.setText("");
@@ -1031,6 +1032,7 @@ public class MainActivity extends Activity {
                 File apk = new File(dir, "nyangson-" + pendingApkVersion + ".apk");
                 MessageDigest md = MessageDigest.getInstance("SHA-256");
                 HttpURLConnection conn = (HttpURLConnection) new URL(pendingApkUrl).openConnection();
+                conn.setInstanceFollowRedirects(false);
                 conn.setConnectTimeout(15000);
                 conn.setReadTimeout(60000);
                 try (InputStream in = conn.getInputStream();
@@ -1074,6 +1076,7 @@ public class MainActivity extends Activity {
 
     private String fetchText(String url) throws Exception {
         HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
+        conn.setInstanceFollowRedirects(false);
         conn.setConnectTimeout(15000);
         conn.setReadTimeout(30000);
         try (InputStream in = conn.getInputStream()) {

@@ -36,6 +36,8 @@ Env:
 
 API (JSON, Authorization: Bearer <token>):
   GET  /health                     -> {ok, version, capabilities, ...counts}
+  GET  /identity?pair_id=&nonce=   -> {ok, pair_id, proof} 릴레이 신원 증명
+                                      (폰이 새 주소에 토큰 보내기 전 검증)
   GET  /status                     -> device last-seen/online + autoupdate
                                       state (admin only: loopback or
                                       RELAY_ADMIN_TOKEN, never public)
@@ -81,10 +83,19 @@ import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlparse, parse_qs, quote, urljoin, urlencode
-from urllib.request import ProxyHandler, Request, build_opener, urlopen
+from urllib.request import (HTTPRedirectHandler, ProxyHandler, Request,
+                            build_opener)
 
-VERSION = "0.10.16"
-BLUEPRINT_VERSION = "0.10.23"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
+
+class _NoRedirect(HTTPRedirectHandler):
+    """3xx를 따라가지 않는다: auth 쿼리/자격이 리다이렉트 대상(다른
+    호스트일 수 있음)으로 새는 것을 막고, 3xx는 HTTPError로 표면화한다."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+VERSION = "0.10.17"
+BLUEPRINT_VERSION = "0.10.24"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
 SPACE_VERSION = BLUEPRINT_VERSION  # 같은 값의 별칭
 PROTOCOL_VERSION = "1.0"  # APK-릴레이 규약. 메이저가 다르면 호환 불가
 UPDATE_MANIFEST_URL = os.environ.get(
@@ -243,8 +254,9 @@ def aes_gcm_encrypt(key, nonce, plaintext, aad):
 class BoardClient:
     """Firebase 랑데부 비콘 REST 클라이언트 (익명 계정, 자기 칸만 쓰기).
 
-    토큰 값은 반환·로그에 남기지 않는다. refresh token만 릴레이 상태
-    파일(권한 600)에 저장되고 id token은 메모리 캐시만 한다.
+    토큰 값은 반환·로그에 남기지 않는다. refresh token만 별도 비밀
+    파일(권한 600, relay_data와 분리)에 저장되고 id token은 메모리
+    캐시만 한다. HTTP 리다이렉트는 따라가지 않는다(auth 쿼리 유출 방지).
     """
 
     def __init__(self, base_url=None, api_key=None, timeout=5, http=None):
@@ -270,7 +282,8 @@ class BoardClient:
             hdrs.update(headers)
         req = Request(url, data=data, headers=hdrs, method=method)
         try:
-            with urlopen(req, timeout=self.timeout) as resp:
+            opener = build_opener(_NoRedirect())
+            with opener.open(req, timeout=self.timeout) as resp:
                 raw = resp.read(64 * 1024)
                 return resp.status, json.loads(raw.decode("utf-8") or "null")
         except HTTPError as exc:
@@ -286,7 +299,8 @@ class BoardClient:
             last = exc
             for proxies in _proxy_candidates():
                 try:
-                    opener = build_opener(ProxyHandler(proxies))
+                    opener = build_opener(ProxyHandler(proxies),
+                                          _NoRedirect())
                     req = Request(url, data=data, headers=hdrs, method=method)
                     with opener.open(req, timeout=self.timeout) as resp:
                         raw = resp.read(64 * 1024)
@@ -422,7 +436,7 @@ CAPABILITIES = {
         "실패하면 실패 지점 관찰로 그 단계부터 이어가기, 전체 재실행 금지",
         "단계별 elapsed_ms로 느린 구간을 숫자로 확인",
         "연습→스크립트: 새 앱/새 작업은 처음 세 번 안전한 취소 지점까지 연습(실제 결제·삭제·발행 금지)해 순서·검증 신호를 익히고 헤맨 지점을 스크립트/분기문으로 굳힌다. 예상 밖이면 멈춰 사용자에게 넘기고, 구간 시간 기록·병목 개선으로 할수록 빨라진다",
-        "자동 자동 원칙: 아무것도 모르는 사람이 설치해도 트러블슈팅 없이 쓰게 전부 자동. 트러블(터널 죽음·주소 회전·비콘 실패·릴레이 재시작)은 감독자 내장 스레드가 자동 복구하고, 자동 복구가 안 되면 상태 파일 relay-state.json과 health.supervisor.trouble에 사유·hint_for_muse가 남으니 Muse가 사용자 설명 없이 읽고 조치·보고한다",
+        "자동 자동 원칙: 아무것도 모르는 사람이 설치해도 트러블슈팅 없이 쓰게 전부 자동. 트러블(터널 죽음·주소 회전·비콘 실패·릴레이 재시작)은 감독자 내장 스레드가 자동 복구하고, 자동 복구가 안 되면 상태 파일 relay-state.json과 health.supervisor.trouble에 사유(reason/failures/since)가 남으니 Muse가 사용자 설명 없이 읽고 조치·보고한다",
     ],
     "guards": {
         "danger_blocked": "구매·결제·삭제·송금·이체·비밀번호·인증번호 라벨 탭/입력은 릴레이+APK 양쪽 차단, 해제 스위치 없음",
@@ -436,7 +450,7 @@ CAPABILITIES = {
         "rendezvous": "기본 운용은 퀵터널+랑데부 비콘: VM 리셋·터널 주소 변경 시 폰이 제작자 운영 랑데부 비콘 공개 저장소(Firebase RTDB nyangson-board)에서 자기 칸의 서명+AES-GCM 암호화 비콘을 읽어 검증 후 재페어링·탭 없이 주소만 교체한다. 비콘 저장소는 비콘만 중계하고 작업·결과 데이터는 폰↔릴레이 직접 가며, 비콘은 암호문이라 비콘 저장소 운영자도 릴레이 주소를 못 본다. 페어링마다 익명 계정으로 자기 칸에만 쓰고 가입·도메인은 필요 없다. health.board와 status devices[].rendezvous_url/board_published_at로 송출 상태를 확인하고, 주소가 바뀌면 POST /rendezvous/pointer(관리자)로 즉시 재송출, POST /rendezvous/publish(관리자)는 전체 재송출(keepalive용)다",
         "update_check": "구성요소별 대조: 앱 표시 버전 vs MANIFEST apk_version, health relay_version vs MANIFEST relay_version, 공간 안내 버전 vs MANIFEST space_version. 숫자 동일 여부는 보지 않는다. 관제는 열 때와 보이는 동안 30초마다 health+MANIFEST를 다시 읽어 저장 기록이 아니라 지금 값을 보여주고, 조회 실패 시 기록 시각을 붙여 흐리게 표시한다",
         "autoupdate": "릴레이가 스스로 업데이트한다(Muse 신경 불필요): 부팅 20초 뒤와 6시간마다 MANIFEST 확인, relay_version이 더 새것이고 프로토콜 메이저가 같을 때만, relay_sha256 검증+구문/--check 통과+작업 큐·체크포인트가 비었을 때만 백업 후 원자 교체하고 재시작한다. 실패하면 옛 파일 그대로. RELAY_AUTOUPDATE=0으로 끌 수 있다. 자동 업데이트가 없는 옛 릴레이(0.10.3 이하)는 bootstrap_relay.py 한 줄 실행으로 끌어올린다(curl -fsSL https://forsys02.github.io/jarvis-phone/bootstrap_relay.py -o /tmp/bootstrap_relay.py && python3 /tmp/bootstrap_relay.py). 설치·업데이트 완료는 health relay_version이 MANIFEST와 일치하고 랑데부 비콘이 현재 공개 주소로 송출됐을 때(health.board)만 선언한다",
-        "hello": "냥손은 업데이트 후 실행·앱 열기·활성화 버튼 터치·접근성 켜짐/꺼짐·릴레이 서비스 시작 때 POST /hello 광고 패킷을 스스로 보낸다(apk_version/version_code/accessibility_enabled/desired_on/service_running). 폴링 헤더만 기다리지 않는다. 공개 프록시 허용목록에는 POST /hello(기기 토큰)를 health/pair claim/tasks와 함께 열고, pair/new·status는 열지 않는다",
+        "hello": "냥손은 업데이트 후 실행·앱 열기·활성화 버튼 터치·접근성 켜짐/꺼짐·릴레이 서비스 시작 때 POST /hello 광고 패킷을 스스로 보낸다(apk_version/version_code/accessibility_enabled/desired_on/service_running). 폴링 헤더만 기다리지 않는다. 공개 프록시 허용목록에는 POST /hello(기기 토큰)와 GET /identity(신원 증명, 토큰 없음)를 health/pair claim/tasks와 함께 열고, pair/new·status는 열지 않는다. 폰은 토큰 전송 전 identity HMAC proof를 확인해 주소 재활용 가짜 릴레이에 토큰을 주지 않는다. 랑데부 비콘 v3는 페어링별 비밀(relay_data와 별도 0600 비밀 파일)로 서명·암호화한다",
         "status": "GET /status(관리자 전용: 관리자 토큰 필수, ~/.config/nyangson/admin-token) = 폰별 마지막 접속·온라인·APK 보고 버전·접근성·hello 시각·자동 업데이트 상태. 폰 수는 정확히 나눈다: online_devices=최근 90초 안에 닿은 폰만(연결된 폰 수), paired_devices=페어링 완료 누적, offline_devices=페어링됐지만 지금 안 닿는 폰, pending_pairs=아직 claim 안 된 유효 코드, pairs=옛 호환용 전체 기록 수(연결 수로 표시 금지). 만료된 미claim 코드는 집계 때 정리한다. 공개 health에는 기기명 없이 device_summary(같은 개수+가장 최근 폰 상태)만 나간다. 관제는 열 때+30초마다 health device_summary를 읽고 '연결된 폰'은 online_devices만 쓴다",
         "onboarding": "접근성 마법사(제한된 설정 허용)→배터리 예외→페어링, 앱 화면 실제 버전 표시",
     },
@@ -561,8 +575,16 @@ class Relay:
     def __init__(self, data_path: str, pair_ttl: int = 600, task_ttl: int = 600,
                  admin_token: str = None, result_ttl: int = 3600,
                  claim_max_failures: int = 10, claim_window: int = 600,
-                 board_client=None):
+                 board_client=None, secrets_path: str = None):
         self.store = Store(data_path)
+        # 비밀 분리(99 검토 8): rendezvous_secret과 board_refresh_token은
+        # relay_data.json이 아니라 별도 비밀 파일(0600)에만 둔다.
+        # relay_data만 유출돼도 비콘 위조·비콘 칸 쓰기가 안 되게 한다.
+        # 구조: {pair_id: {rendezvous_secret, board_refresh_token}}
+        self.secrets_path = secrets_path or (data_path + ".secrets.json")
+        self._secrets = self._load_secrets()
+        with self.store.lock:
+            self._migrate_secrets_locked()
         self.pair_ttl = pair_ttl
         self.task_ttl = task_ttl
         self.admin_token = admin_token or None
@@ -586,6 +608,83 @@ class Relay:
             return bool(token) and hmac.compare_digest(token, self.admin_token)
         return client_ip in ("127.0.0.1", "::1", "localhost")
 
+    # ---- secrets file (rendezvous_secret / board_refresh_token) -------
+    def _load_secrets(self):
+        try:
+            with open(self.secrets_path, "r", encoding="utf-8") as f:
+                loaded = json.load(f)
+        except FileNotFoundError:
+            return {}
+        except (OSError, ValueError):
+            # 깨진 비밀 파일은 증거로 남긴다. secret/refresh는 hello
+            # 마이그레이션·비콘 칸 재생성으로 복구된다(빈 시작이 안전).
+            try:
+                os.replace(self.secrets_path, self.secrets_path + ".corrupt")
+            except OSError:
+                pass
+            return {}
+        if not isinstance(loaded, dict):
+            return {}
+        return {str(pid): entry for pid, entry in loaded.items()
+                if isinstance(entry, dict)}
+
+    def _save_secrets_locked(self):
+        """비밀 파일 원자 쓰기. 생성 시점부터 0600, fsync 후 교체."""
+        tmp = self.secrets_path + ".tmp"
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        try:
+            os.fchmod(fd, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(self._secrets, f, ensure_ascii=False)
+                f.flush()
+                os.fsync(f.fileno())
+        except BaseException:
+            try: os.unlink(tmp)
+            except OSError: pass
+            raise
+        os.replace(tmp, self.secrets_path)
+        try:
+            dfd = os.open(os.path.dirname(
+                os.path.abspath(self.secrets_path)), os.O_RDONLY)
+            try: os.fsync(dfd)
+            finally: os.close(dfd)
+        except OSError:
+            pass
+
+    def _migrate_secrets_locked(self):
+        """옛 relay_data에 있던 board_refresh_token을 비밀 파일로 옮기고
+        relay_data에서 제거한다(백업 사본까지 다시 써서 함께 청소)."""
+        moved = False
+        for pair in self.store.data["pairs"].values():
+            refresh = pair.pop("board_refresh_token", None)
+            if refresh:
+                entry = self._secrets.setdefault(pair["pair_id"], {})
+                if not entry.get("board_refresh_token"):
+                    entry["board_refresh_token"] = refresh
+                moved = True
+        if moved:
+            self._save_secrets_locked()
+            self.store.save_locked()
+
+    def _rendezvous_secret_locked(self, pair_id):
+        secret = (self._secrets.get(pair_id) or {}).get("rendezvous_secret")
+        if isinstance(secret, str) and re.fullmatch(r"[0-9a-f]{64}", secret):
+            return secret
+        return None
+
+    def _ensure_rendezvous_secret_locked(self, pair_id):
+        """페어링의 v3 비콘 비밀(32바이트 hex)을 보장한다."""
+        secret = self._rendezvous_secret_locked(pair_id)
+        if secret:
+            return secret
+        secret = secrets.token_hex(32)
+        self._secrets.setdefault(pair_id, {})["rendezvous_secret"] = secret
+        self._save_secrets_locked()
+        return secret
+
+    def _board_refresh_locked(self, pair_id):
+        return (self._secrets.get(pair_id) or {}).get("board_refresh_token")
+
     # ---- auth helpers -------------------------------------------------
     def _pair_by_token(self, token, field):
         if not token:
@@ -602,6 +701,28 @@ class Relay:
 
     def pair_for_device(self, token):
         return self._pair_by_token(token, "device_token_hash")
+
+    def identity(self, pair_id, nonce):
+        """릴레이 신원 증명: 폰이 새 주소(비콘으로 갈아탄 주소 등)에
+        device_token을 보내기 전에, 그 주소가 진짜 릴레이인지 nonce
+        HMAC으로 확인한다. 터널 주소가 남에게 재활용돼도 가짜 릴레이는
+        device_token 해시를 모르니 proof를 못 만들고, 폰은 토큰을
+        보내지 않는다. 키는 device_token 해시 원본(폰은 토큰에서 유도).
+        반환: (result, None) | (None, (status, error))"""
+        if not isinstance(nonce, str) \
+                or not re.fullmatch(r"[A-Za-z0-9_-]{16,128}", nonce):
+            return None, (400, "bad_nonce")
+        with self.store.lock:
+            pair = self.store.data["pairs"].get(str(pair_id or ""))
+            if not pair or not pair.get("device_token_hash"):
+                # 없는 pair와 미claim pair를 구분해 알려주지 않는다.
+                return None, (404, "pair_not_found")
+            message = "nyangson-identity-v1\n%s\n%s" % (pair["pair_id"], nonce)
+            proof = hmac.new(bytes.fromhex(pair["device_token_hash"]),
+                             message.encode("utf-8"),
+                             hashlib.sha256).hexdigest()
+            return {"ok": True, "pair_id": pair["pair_id"],
+                    "proof": proof}, None
 
     # ---- rendezvous board (Firebase 포인터 랑데부 비콘) ---------------------
     def board_info_locked(self):
@@ -624,7 +745,7 @@ class Relay:
             pair = self.store.data["pairs"].get(pair_id)
             if not pair:
                 return False
-            if pair.get("board_uid") and pair.get("board_refresh_token"):
+            if pair.get("board_uid") and self._board_refresh_locked(pair_id):
                 return True
         try:
             account = self.board.create_account()
@@ -634,33 +755,61 @@ class Relay:
             pair = self.store.data["pairs"].get(pair_id)
             if not pair:
                 return False
-            if not pair.get("board_uid"):
-                pair["board_uid"] = account["uid"]
-                pair["board_refresh_token"] = account["refresh_token"]
-                if not pair.get("rendezvous_url"):
-                    pair["rendezvous_url"] = self.board.pointer_url(
-                        account["uid"])
-                self.store.save_locked()
+            if pair.get("board_uid") and self._board_refresh_locked(pair_id):
+                return True  # 경합: 먼저 만든 칸을 쓴다
+            # uid만 있고 refresh가 없으면(비밀 파일 소실 등) 옛 칸은
+            # 쓸 수 없으니 새 칸으로 교체한다. 명시한 고정 포인터
+            # 주소는 존중하고, 옛 칸 주소였을 때만 새 칸으로 바꾼다.
+            old_url = (self.board.pointer_url(pair["board_uid"])
+                       if pair.get("board_uid") else None)
+            pair["board_uid"] = account["uid"]
+            self._secrets.setdefault(pair_id, {})["board_refresh_token"] = \
+                account["refresh_token"]
+            if not pair.get("rendezvous_url") \
+                    or pair["rendezvous_url"] == old_url:
+                pair["rendezvous_url"] = self.board.pointer_url(
+                    account["uid"])
+            self._save_secrets_locked()
+            self.store.save_locked()
             return True
 
     def _board_pointer_value(self, pair, public, seq, issued_at):
-        """v2 비콘: relay_url은 AES-GCM 암호문, 전체에 HMAC 서명.
-        암호 키 = SHA-256(SHA-256(device_token) 원본 + 도메인 분리 문자열).
-        릴레이는 device_token 해시만 보관하고 폰은 토큰에서 해시를
-        만들어 같은 키를 유도한다. 서명 키는 v1과 같은 해시 원본."""
-        token_hash = bytes.fromhex(pair["device_token_hash"])
-        enc_key = hashlib.sha256(token_hash + b"nyangson-board-v2").digest()
+        """비콘: relay_url은 AES-GCM 암호문, 전체에 HMAC 서명.
+
+        v3(기본): 페어링마다 따로 만든 rendezvous_secret(비밀 파일에만
+        보관, claim/hello로 폰에 전달)에서 서명·암호 키를 도메인 분리해
+        유도한다. relay_data.json(device_token 해시 포함)만 유출돼도
+        비콘을 위조·복호화할 수 없다.
+          sig_key = SHA-256(secret + "nyangson-rendezvous-v3-sig")
+          enc_key = SHA-256(secret + "nyangson-rendezvous-v3-enc")
+        v2(호환): secret이 없는 옛 페어링만. 키가 device_token 해시에서
+        유도되므로, 폰이 hello로 secret을 받아 가면 v3로 올라간다."""
+        secret = self._rendezvous_secret_locked(pair["pair_id"])
+        if secret:
+            secret_bytes = bytes.fromhex(secret)
+            sig_key = hashlib.sha256(
+                secret_bytes + b"nyangson-rendezvous-v3-sig").digest()
+            enc_key = hashlib.sha256(
+                secret_bytes + b"nyangson-rendezvous-v3-enc").digest()
+            version, prefix = 3, "nyangson-rendezvous-v3"
+        else:
+            token_hash = bytes.fromhex(pair["device_token_hash"])
+            sig_key = token_hash
+            enc_key = hashlib.sha256(
+                token_hash + b"nyangson-board-v2").digest()
+            version, prefix = 2, "nyangson-rendezvous-v2"
         nonce = secrets.token_bytes(12)
-        aad = ("nyangson-rendezvous-v2\n%s\n%d\n%d"
-               % (pair["pair_id"], seq, issued_at)).encode("utf-8")
+        aad = ("%s\n%s\n%d\n%d"
+               % (prefix, pair["pair_id"], seq, issued_at)).encode("utf-8")
         ct = aes_gcm_encrypt(enc_key, nonce, public.encode("utf-8"), aad)
         nonce_b64 = base64.b64encode(nonce).decode("ascii")
         ct_b64 = base64.b64encode(ct).decode("ascii")
-        message = ("nyangson-rendezvous-v2\n%s\n%d\n%d\n%s\n%s"
-                   % (pair["pair_id"], seq, issued_at, nonce_b64, ct_b64))
-        sig = hmac.new(token_hash, message.encode("utf-8"),
+        message = ("%s\n%s\n%d\n%d\n%s\n%s"
+                   % (prefix, pair["pair_id"], seq, issued_at,
+                      nonce_b64, ct_b64))
+        sig = hmac.new(sig_key, message.encode("utf-8"),
                        hashlib.sha256).hexdigest()
-        pointer = {"v": 2, "pair_id": pair["pair_id"], "seq": seq,
+        pointer = {"v": version, "pair_id": pair["pair_id"], "seq": seq,
                    "issued_at": issued_at, "nonce": nonce_b64,
                    "ct": ct_b64, "sig": sig}
         return json.dumps(pointer, ensure_ascii=False, separators=(",", ":"))
@@ -677,8 +826,8 @@ class Relay:
 
     def publish_board_pointer(self, pair_id, relay_url, seq=None,
                               issued_at=None):
-        """랑데부 비콘 자기 칸에 v2 비콘 송출. 실패해도 예외 없이 결과만 반환.
-        seq를 안 주면 새로 발급한다(단조 증가)."""
+        """랑데부 비콘 자기 칸에 비콘 송출(secret 있으면 v3, 없으면 v2).
+        실패해도 예외 없이 결과만 반환. seq를 안 주면 새로 발급한다(단조 증가)."""
         if not self.board:
             return {"published": False, "error": "board_disabled"}
         public = (relay_url or "").strip().rstrip("/")
@@ -696,7 +845,7 @@ class Relay:
                 self.store.save_locked()
             value = self._board_pointer_value(pair, public, seq, issued_at)
             uid = pair["board_uid"]
-            refresh = pair["board_refresh_token"]
+            refresh = self._board_refresh_locked(pair_id)
             url = self.board.pointer_url(uid)
         try:
             self.board.publish(uid, refresh, value)
@@ -768,7 +917,7 @@ class Relay:
                       or os.environ.get("RELAY_RENDEZVOUS_URL") or "").strip().rstrip("/")
         if rendezvous and not self._valid_https_url(rendezvous):
             rendezvous = ""  # bad pointer URL: pairing still works, no auto-reconnect
-        code = "%06d" % secrets.randbelow(1_000_000)
+        code = "%08d" % secrets.randbelow(100_000_000)
         muse_token = secrets.token_urlsafe(32)
         pair_id = uuid.uuid4().hex
         expires_at = _now() + self.pair_ttl
@@ -785,6 +934,9 @@ class Relay:
                 "rendezvous_seq": 0,
                 "created_at": _now(),
             }
+            # v3 비콘 비밀은 페어링 생성 때 만들어 비밀 파일에만 둔다.
+            # 폰에는 claim 응답으로만 전달한다(pair_new 응답에 넣지 않음).
+            self._ensure_rendezvous_secret_locked(pair_id)
             self.store.save_locked()
         if not rendezvous and self.board:
             # 기본값: 비콘 칸을 만들어 페어링 링크에 넣는다.
@@ -850,6 +1002,11 @@ class Relay:
                 claimed = {"pair_id": pair["pair_id"],
                            "device_token": device_token,
                            "device": pair["device"],
+                           # v3 비콘 비밀: claim 때 폰에 한 번 전달한다.
+                           # 옛 페어링(pair_new 때 secret 없음)도 여기서 보장.
+                           "rendezvous_secret":
+                               self._ensure_rendezvous_secret_locked(
+                                   pair["pair_id"]),
                            "rendezvous_url": pair.get("rendezvous_url")}
                 break
             else:
@@ -882,12 +1039,16 @@ class Relay:
         token in relay_data.json survives the reset, so no re-pairing and
         no user tap is needed.
 
-        Key: SHA-256(device_token) raw bytes. The phone derives it from its
-        token; the relay already stores exactly that hash, so no new secret
-        is stored. Anyone who can merely write the public pointer file
-        cannot forge a signature and redirect the phone (which would leak
-        the device token to a fake relay). seq is monotonic per pair so an
-        old pointer cannot be replayed over a newer one.
+        Key: v3 when the pair has a rendezvous_secret (kept only in the
+        separate secrets file, delivered to the phone at claim/hello):
+        sig_key = SHA-256(secret + "nyangson-rendezvous-v3-sig"), message
+        prefixed "nyangson-rendezvous-v3". Leaking relay_data.json alone
+        then cannot forge a pointer. Legacy pairs without a secret keep
+        v1 (key = SHA-256(device_token) raw bytes) until the phone picks
+        up the secret via hello. Anyone who can merely write the public
+        pointer file cannot forge a signature and redirect the phone
+        (which would leak the device token to a fake relay). seq is
+        monotonic per pair so an old pointer cannot be replayed.
         """
         public = (relay_url or "").strip().rstrip("/")
         if not self._valid_https_url(public):
@@ -907,17 +1068,26 @@ class Relay:
                 return None, (409, "pair_not_claimed_yet")
             seq = self._next_seq(pair)
             issued_at = int(_now())
-            message = "nyangson-rendezvous-v1\n%s\n%s\n%d\n%d" % (
-                pair["pair_id"], public, seq, issued_at)
-            sig = hmac.new(bytes.fromhex(pair["device_token_hash"]),
-                           message.encode("utf-8"), hashlib.sha256).hexdigest()
+            secret = self._rendezvous_secret_locked(pair["pair_id"])
+            if secret:
+                version, prefix = 3, "nyangson-rendezvous-v3"
+                sig_key = hashlib.sha256(
+                    bytes.fromhex(secret)
+                    + b"nyangson-rendezvous-v3-sig").digest()
+            else:
+                version, prefix = 1, "nyangson-rendezvous-v1"
+                sig_key = bytes.fromhex(pair["device_token_hash"])
+            message = "%s\n%s\n%s\n%d\n%d" % (
+                prefix, pair["pair_id"], public, seq, issued_at)
+            sig = hmac.new(sig_key, message.encode("utf-8"),
+                           hashlib.sha256).hexdigest()
             self.store.save_locked()
-            pointer = {"v": 1, "pair_id": pair["pair_id"],
+            pointer = {"v": version, "pair_id": pair["pair_id"],
                        "relay_url": public, "seq": seq,
                        "issued_at": issued_at, "sig": sig}
             target_pair = pair["pair_id"]
-        # 주소 변경 신호: 비콘 저장소에도 같은 seq로 v2 비콘을 함께 송출한다.
-        # v1 반환값은 기존 도구(파일 송출) 호환용으로 그대로 둔다.
+        # 주소 변경 신호: 비콘 저장소에도 같은 seq로 비콘을 함께 송출한다.
+        # 반환값은 기존 도구(파일 송출) 호환용 평문 포인터 그대로 둔다.
         if self.board:
             pointer["board"] = self.publish_board_pointer(
                 target_pair, public, seq=seq, issued_at=issued_at)
@@ -1404,6 +1574,14 @@ class Relay:
                 pair["protocol_version"] = protocol
             self._seen_saved_at[pair["pair_id"]] = now
             self.store.save_locked()
+            # v3 비밀 마이그레이션 전달: 폰이 명시로 원할 때만
+            # (want_rendezvous_secret=true) 응답에 싣는다. 옛 페어링은
+            # 이때 secret을 만들어 전달하고, 이후 비콘은 v3로 나간다.
+            # 원하지 않는 hello 응답에는 절대 포함하지 않는다.
+            rendezvous_secret = None
+            if body.get("want_rendezvous_secret") is True:
+                rendezvous_secret = self._ensure_rendezvous_secret_locked(
+                    pair["pair_id"])
             device_state = {
                 "online": True,
                 "apk_version": pair.get("apk_version"),
@@ -1424,11 +1602,14 @@ class Relay:
         public = (os.environ.get("RELAY_PUBLIC_URL") or "").strip().rstrip("/")
         if public:
             self._board_publish_async(pair_id, public)
-        return {"ok": True, "relay_version": VERSION,
-                "rendezvous_url": device_state["rendezvous_url"],
-                "space_version": BLUEPRINT_VERSION,
-                "protocol_version": PROTOCOL_VERSION,
-                "checked_at": now, "device": device_state}
+        result = {"ok": True, "relay_version": VERSION,
+                  "rendezvous_url": device_state["rendezvous_url"],
+                  "space_version": BLUEPRINT_VERSION,
+                  "protocol_version": PROTOCOL_VERSION,
+                  "checked_at": now, "device": device_state}
+        if rendezvous_secret:
+            result["rendezvous_secret"] = rendezvous_secret
+        return result
 
     def _devices_locked(self):
         now = _now()
@@ -1465,6 +1646,9 @@ class Relay:
                 and now > pair.get("code_expires_at", 0)]
         for pid in dead:
             del self.store.data["pairs"][pid]
+            self._secrets.pop(pid, None)  # 비밀 파일에도 잔재를 남기지 않는다
+        if dead:
+            self._save_secrets_locked()
         return len(dead)
 
     def _counts_locked(self):
@@ -1530,7 +1714,8 @@ class Relay:
     @staticmethod
     def _supervisor_summary():
         """감독자 상태 파일 요약(자동 복구 실패 시 Muse 조치용).
-        비밀값 없음: 주소·ok·trouble 사유/힌트만."""
+        health는 공개 정보라 trouble은 reason/failures/since만 내보낸다.
+        hint_for_muse 같은 내부 조치 힌트는 공개하지 않는다."""
         try:
             with open(STATE_FILE, encoding="utf-8") as f:
                 record = json.load(f)
@@ -1538,10 +1723,16 @@ class Relay:
             return None
         if not isinstance(record, dict):
             return None
+        trouble = record.get("trouble")
+        if isinstance(trouble, dict):
+            trouble = {k: trouble[k] for k in ("reason", "failures", "since")
+                       if k in trouble}
+        else:
+            trouble = None
         return {"ok": record.get("ok"),
                 "public_url": record.get("public_url"),
                 "updated_at": record.get("updated_at"),
-                "trouble": record.get("trouble")}
+                "trouble": trouble}
 
     def health(self):
         with self.store.lock:
@@ -1650,9 +1841,11 @@ def _proxy_candidates(proxy_file=None, etc_path="/etc/environment"):
 
 
 def _fetch_bytes(url, max_bytes, timeout=15):
+    # 리다이렉트 금지: MANIFEST/릴레이 파일은 지정 주소에서만 받는다.
     req = Request(url, headers={"User-Agent": "nyangson-relay-autoupdate"})
     try:
-        with urlopen(req, timeout=timeout) as resp:
+        opener = build_opener(_NoRedirect())
+        with opener.open(req, timeout=timeout) as resp:
             data = resp.read(max_bytes + 1)
     except URLError:
         # 서비스 환경 프록시가 없거나 낡았을 수 있다: 프록시 파일→
@@ -1661,7 +1854,7 @@ def _fetch_bytes(url, max_bytes, timeout=15):
         last_exc = None
         for proxies in _proxy_candidates():
             try:
-                opener = build_opener(ProxyHandler(proxies))
+                opener = build_opener(ProxyHandler(proxies), _NoRedirect())
                 req = Request(url, headers={
                     "User-Agent": "nyangson-relay-autoupdate"})
                 with opener.open(req, timeout=timeout) as resp:
@@ -1853,6 +2046,14 @@ def make_handler(relay: Relay):
             path = parsed.path.rstrip("/") or "/"
             if path == "/health":
                 return self._send(200, relay.health())
+            if path == "/identity":
+                # 토큰 없이 호출한다(신원 확인이 토큰 전송보다 먼저다).
+                # proof는 nonce HMAC이라 재사용할 수 없다.
+                qs = parse_qs(parsed.query)
+                result, err = relay.identity(
+                    qs.get("pair_id", [None])[0], qs.get("nonce", [None])[0])
+                return self._send(err[0], {"error": err[1]}) if err \
+                    else self._send(200, result)
             if path == "/status":
                 if not relay.admin_ok(self._token(), self.client_address[0]):
                     return self._send(403, {"error": "admin_only"})

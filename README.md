@@ -1,6 +1,6 @@
 # 냥손 자비스
 
-구성요소 버전 — APK **0.10.11** (`docs/nyangson-0.10.11.apk`) · 릴레이 **0.10.16** · 관제 공간 안내 **0.10.23** · 프로토콜 **1.0** (숫자는 따로 올린다. 원본은 `versions.json`, 전파는 `tools/sync_versions.py`)
+구성요소 버전 — APK **0.10.12** (`docs/nyangson-0.10.12.apk`) · 릴레이 **0.10.17** · 관제 공간 안내 **0.10.24** · 프로토콜 **1.0** (숫자는 따로 올린다. 원본은 `versions.json`, 전파는 `tools/sync_versions.py`)
 
 PC 없이 내 Muse와 안드로이드 핸드폰만으로, 화면 읽기·승인 후 탭·텍스트 입력·스크롤·배치를 맡기는 하이브리드 자비스입니다.
 
@@ -28,7 +28,7 @@ PC 없이 내 Muse와 안드로이드 핸드폰만으로, 화면 읽기·승인 
 
 - 저장소: https://github.com/forsys02/jarvis-phone
 - 앱 소스: `android/` · 릴레이 소스: `relay/relay.py`
-- APK 파일: `docs/nyangson-0.10.11.apk` · 버전·SHA-256 해시: `docs/MANIFEST.json`
+- APK 파일: `docs/nyangson-0.10.12.apk` · 버전·SHA-256 해시: `docs/MANIFEST.json`
 - 설치 페이지 소스: `docs/index.html`, `docs/install.html`
 
 APK 안전검사는 설치 전 처음 1회 합니다. Muse가 위 소스 위치의 앱·릴레이 코드, APK 권한, `MANIFEST.json`의 버전·해시가 설명과 맞는지 확인해 사용자에게 설명하고, 통과 후 사용자 승인을 받아 설치 안내로 넘어갑니다. 같은 버전·같은 해시인 동안에는 단계마다 검사를 처음부터 다시 하며 멈추지 않고, 버전이나 해시가 바뀌면 그때 다시 1회 검사합니다. 설명과 다르거나 확인할 수 없으면 설치하지 않고 멈춥니다.
@@ -64,7 +64,7 @@ E2E 한계도 처음에 말해줘: 현재 단계1은 E2E 암호화가 아니어�
 
 연결 후 첫 명령 예시는 Muse에게 “메모장 열어서 안녕 써줘”라고 말해보는 것입니다. 메모장을 여는 승인 탭과 화면 읽기로 연결을 확인한 뒤, 텍스트 입력 액션(`type`)으로 “안녕”까지 실제로 써집니다. 비밀번호 칸에는 입력하지 않습니다.
 
-직접 설치하려면 [`docs/install.html`](docs/install.html) 안내를 따라 APK([`docs/nyangson-0.10.11.apk`](docs/nyangson-0.10.11.apk), 버전·SHA-256은 [`docs/MANIFEST.json`](docs/MANIFEST.json))를 받으면 됩니다. 안드로이드 8 이상(minSdk 26) 전용입니다.
+직접 설치하려면 [`docs/install.html`](docs/install.html) 안내를 따라 APK([`docs/nyangson-0.10.12.apk`](docs/nyangson-0.10.12.apk), 버전·SHA-256은 [`docs/MANIFEST.json`](docs/MANIFEST.json))를 받으면 됩니다. 안드로이드 8 이상(minSdk 26) 전용입니다.
 
 ## 구조 — 뇌 / 관제판 / 손 / 신경
 
@@ -94,7 +94,7 @@ VM 홈 폴더에 Rust 작은 파일서버(dufs)를 설치해 상태 파일 publi
 - APK에 LLM 키를 넣지 않습니다. 판단은 Muse, 실행은 승인된 고정 액션만 합니다.
 - 폰 인바운드 포트가 없습니다. NAT/공유기 설정/테일스케일이 필요 없고, 폰이 자기 Muse VM의 릴레이로 롱폴링만 합니다.
 - 릴레이는 공용 서버 하나를 같이 쓰는 구조가 아닙니다. 사람마다 자기 Muse가 자기 VM에 릴레이를 설치합니다. APK만 범용 파일이고, 릴레이·페어링·작업 큐는 각자 VM에 분리됩니다.
-- APK는 개인 토큰 없는 범용 파일입니다. 개인화는 페어링으로만 합니다: 6자리 코드(10분·1회용)를 앱에 입력하면 `device_token`을 받아 저장하고(코드 자체는 저장 안 함), 이후 전부 Bearer 인증으로 폴링합니다.
+- APK는 개인 토큰 없는 범용 파일입니다. 개인화는 페어링으로만 합니다: 8자리 코드(10분·1회용)를 앱에 입력하면 `device_token`을 받아 저장하고(코드 자체는 저장 안 함), 이후 전부 Bearer 인증으로 폴링합니다.
 
 ## 단계1 범위와 안전 경계
 
@@ -160,7 +160,7 @@ API 요약 (자세한 내용은 [`relay/README.md`](relay/README.md)):
 
 [`docs/blueprint.md`](docs/blueprint.md)의 "공간 생성 프롬프트 (전문)"을 그대로 Muse에게 보내면 관제판 공간을 만듭니다. 상태(실시간·자동 업데이트·앱 버전 자동 대조)/페어링/승인/진행·결과(단계별 `elapsed_ms`)/감사 로그/설치 링크, VM 웹다브 카드(dufs, 상태 파일 public_url 아래 `/vm-dav/`(선택 카드), 열기 버튼은 서명 링크+세션 쿠키로 무입력 접속, 주소·아이디·비밀번호 복사), 초대코드 바로 위 냥손 설치 주소 광고 카드(https://forsys02.github.io/jarvis-phone/ · 복사 버튼), 그리고 관제 최하단 제작자 초대코드 카드(`TGT4YH`, 복사 버튼, "초대코드 등록하면 10억 토큰을 받을 수 있어요") 구성이 들어 있습니다. 관제 디자인은 자비스 쇼케이스 실물 팔레트(밝게 `--bg:#fbf8f3`, accent `#ea580c→#f59e0b`, 글로우 오브·카드 틴트 순환·상태 카드 히어로)를 수치로 박은 스펙을 따르고, 베이지 단색과 암흑 HUD는 금지입니다. 상세 수치는 설계도 디자인 스펙 절 참조. 스킨은 밝은 종이가 기본이고 맨 위 [🌙 어둡게]/[☀️ 밝게] 토글 버튼으로 바꾸며 선택이 저장됩니다. 냥손 앱 설정 최하단에도 설치 주소 카드와 초대코드 카드가 같은 순서로 있습니다. 복제 배포 시 자기 주소·코드로 교체할 수 있습니다.
 
-- **자체 업데이트·앱 버전 자동 확인**: Muse가 신경 쓰지 않아도 최신으로 붙습니다. 릴레이는 부팅 20초 뒤와 6시간마다 MANIFEST를 확인해 더 새 버전·같은 프로토콜 메이저·SHA-256 검증·실행 검사 통과·작업 큐가 비었을 때만 백업 후 스스로 교체·재시작합니다(실패하면 옛 파일 그대로, `RELAY_AUTOUPDATE=0`으로 끔). 냥손은 업데이트 후 실행·앱 열기·메인 화면 [▶ 냥손 활성화 · 관제에 알리기] 터치·접근성 켜짐/꺼짐 때 `POST /hello` 광고 패킷을 스스로 보내고, 관제 상태 카드는 열 때와 보이는 동안 30초마다 health `device_summary`+MANIFEST를 다시 읽어 지금 값을 보여주며, 보고된 실제 설치 앱 버전을 MANIFEST `apk_version`과 자동 대조해 옛것일 때만 다운로드 버튼을 펼칩니다(설치 확인은 본인). 공개 프록시 허용목록에는 `POST /hello`(기기 토큰)를 열고 `pair/new`·`status`는 열지 않습니다. 조회 실패 시 옛 기록값을 현재값처럼 표시하지 않고 제목을 반드시 '○ 확인 실패 · 폰이름'으로 바꾸며("온라인" 단어 금지), 버전 ✓를 전부 제거하고 버전·온라인은 흐리게, 점은 회색으로, '마지막 기록 시각 · 지금 확인 실패'를 주황 경고 칩으로 분리 표시합니다. 자동 업데이트가 없는 옛 릴레이(0.10.3 이하)는 `bootstrap_relay.py` 한 줄 실행으로 끌어올리며, 설치·업데이트 완료는 health `relay_version`이 MANIFEST와 일치하고 랑데부 비콘이 현재 공개 주소로 송출됐을 때만 선언합니다.
+- **자체 업데이트·앱 버전 자동 확인**: Muse가 신경 쓰지 않아도 최신으로 붙습니다. 릴레이는 부팅 20초 뒤와 6시간마다 MANIFEST를 확인해 더 새 버전·같은 프로토콜 메이저·SHA-256 검증·실행 검사 통과·작업 큐가 비었을 때만 백업 후 스스로 교체·재시작합니다(실패하면 옛 파일 그대로, `RELAY_AUTOUPDATE=0`으로 끔). 냥손은 업데이트 후 실행·앱 열기·메인 화면 [▶ 냥손 활성화 · 관제에 알리기] 터치·접근성 켜짐/꺼짐 때 `POST /hello` 광고 패킷을 스스로 보내고, 관제 상태 카드는 열 때와 보이는 동안 30초마다 health `device_summary`+MANIFEST를 다시 읽어 지금 값을 보여주며, 보고된 실제 설치 앱 버전을 MANIFEST `apk_version`과 자동 대조해 옛것일 때만 다운로드 버튼을 펼칩니다(설치 확인은 본인). 공개 프록시 허용목록에는 `POST /hello`(기기 토큰)와 `GET /identity`(신원 증명, 토큰 없음)를 열고 `pair/new`·`status`는 열지 않습니다. 폰은 토큰을 보내기 전에 GET /identity 신원 증명(HMAC)을 확인해 터널 주소가 재활용된 가짜 릴레이에 토큰을 주지 않고, 랑데부 비콘은 v3(페어링별 비밀 분리, relay_data와 별도 0600 비밀 파일)만 받는다. 공개 프록시 허용목록에 GET /identity(토큰 없음)도 연다. 비밀 파일(relay_data.json.secrets.json)은 백업·VM 복구 시 relay_data와 함께 챙긴다. 조회 실패 시 옛 기록값을 현재값처럼 표시하지 않고 제목을 반드시 '○ 확인 실패 · 폰이름'으로 바꾸며("온라인" 단어 금지), 버전 ✓를 전부 제거하고 버전·온라인은 흐리게, 점은 회색으로, '마지막 기록 시각 · 지금 확인 실패'를 주황 경고 칩으로 분리 표시합니다. 자동 업데이트가 없는 옛 릴레이(0.10.3 이하)는 `bootstrap_relay.py` 한 줄 실행으로 끌어올리며, 설치·업데이트 완료는 health `relay_version`이 MANIFEST와 일치하고 랑데부 비콘이 현재 공개 주소로 송출됐을 때만 선언합니다.
 - **관제 메뉴 안내는 필요할 때만 업데이트합니다.** 공간 갱신 안내는 `space_version`이 다를 때만 띄웁니다. APK나 릴레이만 바뀌었으면 기존 공간은 그대로 둡니다. 안내가 실제로 바뀐 경우에만 설계도의 "기존 공간 갱신 절차" 복사 문구를 자기 Muse에게 보내 갱신하고, 갱신 뒤 공간 안내 버전을 상태 카드에 표시합니다.
 - **속도 규칙 동기화**: 공간 작업 규칙에 `search`/`tap_best`/`scroll_find_tap`/`wait_package`, batch observe=diff+expect 신호, 결과·체크포인트 롱폴링(`?timeout=10`/`?timeout=5`)을 박아, 손·릴레이 속도판을 공간이 실제로 쓰게 합니다.
 
@@ -195,8 +195,8 @@ Gradle 없이 수동 빌드합니다. JDK와 Android SDK(build-tools, platforms)
 ```bash
 cd android
 ./build.sh
-# 출력: ../dist/nyangson-0.10.11.apk
-#       ../docs/nyangson-0.10.11.apk 복사 (GitHub Pages에서 바로 받게)
+# 출력: ../dist/nyangson-0.10.12.apk
+#       ../docs/nyangson-0.10.12.apk 복사 (GitHub Pages에서 바로 받게)
 #       ../docs/MANIFEST.json sha256 갱신
 ```
 
@@ -209,12 +209,12 @@ cd android
 배포본을 설치하기 전에 최소한 아래를 대조합니다.
 
 ```bash
-python3 tools/verify_apk.py docs/nyangson-0.10.11.apk --manifest docs/MANIFEST.json
+python3 tools/verify_apk.py docs/nyangson-0.10.12.apk --manifest docs/MANIFEST.json
 # 소스를 다시 빌드했다면 배포본과 내용 해시 비교(서명 파일·zip 타임스탬프 제외)
-python3 tools/verify_apk.py docs/nyangson-0.10.11.apk --manifest docs/MANIFEST.json --compare dist/nyangson-0.10.11.apk
-apksigner verify --print-certs docs/nyangson-0.10.11.apk
-aapt2 dump badging docs/nyangson-0.10.11.apk
-aapt2 dump permissions docs/nyangson-0.10.11.apk
+python3 tools/verify_apk.py docs/nyangson-0.10.12.apk --manifest docs/MANIFEST.json --compare dist/nyangson-0.10.12.apk
+apksigner verify --print-certs docs/nyangson-0.10.12.apk
+aapt2 dump badging docs/nyangson-0.10.12.apk
+aapt2 dump permissions docs/nyangson-0.10.12.apk
 ```
 
 `tools/verify_apk.py`는 MANIFEST SHA-256 일치와 APK 내부 항목(dex·리소스·AndroidManifest 등)의 내용 해시를 비교합니다. 서명 파일과 zip 타임스탬프 차이는 제외하므로, 전체 APK 바이트가 완전히 같은 재현 빌드까지 보장하지는 않습니다. 항목 해시가 다르면 어떤 항목이 다른지 출력하고 실패로 끝납니다.
@@ -226,7 +226,7 @@ aapt2 dump permissions docs/nyangson-0.10.11.apk
 - 앱 UI가 바뀌면 플레이북 갱신이 필요합니다. 실패 지점에서 멈추고 묻는 구조를 유지합니다.
 
 
-## 기능 카탈로그 — 관제 Muse는 여기서 확인 (0.10.23)
+## 기능 카탈로그 — 관제 Muse는 여기서 확인 (0.10.24)
 
 관제 공간/Muse는 기억이나 옛 프롬프트로 기능을 추측하지 않는다. 작업 전
 릴레이 `GET /health`를 읽으면 `capabilities`에 실제 제공 기능이 전부 들어 있다:

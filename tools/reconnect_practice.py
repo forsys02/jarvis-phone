@@ -76,17 +76,17 @@ class FakeBoard:
         return True
 
 
-def decrypt_pointer(device_token, pointer):
-    """폰 RelayClient와 같은 유도/복호화."""
-    token_hash = hashlib.sha256(device_token.encode()).digest()
-    enc_key = hashlib.sha256(token_hash + b"nyangson-board-v2").digest()
+def decrypt_pointer(secret_hex, pointer):
+    """폰 RelayClient v3와 같은 유도/복호화."""
+    secret = bytes.fromhex(secret_hex)
+    enc_key = hashlib.sha256(secret + b"nyangson-rendezvous-v3-enc").digest()
     nonce = base64.b64decode(pointer["nonce"])
     ct_tag = base64.b64decode(pointer["ct"])
     ct, tag = ct_tag[:-16], ct_tag[-16:]
     words = relay_mod._aes256_round_keys(enc_key)
     h_int = int.from_bytes(
         relay_mod._aes256_encrypt_block(words, b"\0" * 16), "big")
-    aad = ("nyangson-rendezvous-v2\n%s\n%d\n%d" % (
+    aad = ("nyangson-rendezvous-v3\n%s\n%d\n%d" % (
         pointer["pair_id"], pointer["seq"], pointer["issued_at"])).encode()
     s = relay_mod._ghash(h_int, aad, ct)
     mask = int.from_bytes(relay_mod._aes256_encrypt_block(
@@ -106,12 +106,13 @@ def decrypt_pointer(device_token, pointer):
 class SimPhone:
     """APK 폴링/랑데부 규칙 시뮬레이션. hello는 실제 HTTP로 릴레이에 친다."""
 
-    def __init__(self, env, device_token, pair_id, rendezvous_url, relay_url):
+    def __init__(self, env, device_token, pair_id, rendezvous_url, relay_url, rendezvous_secret=None):
         self.env = env
         self.device_token = device_token
         self.pair_id = pair_id
         self.rendezvous_url = rendezvous_url
         self.relay_url = relay_url
+        self.rendezvous_secret = rendezvous_secret
         self.last_seq = 0
         self.failures = 0
         self.last_error = None
@@ -119,6 +120,23 @@ class SimPhone:
     def hello(self):
         if not self.env.tunnel_alive(self.relay_url):
             self.last_error = "hello_tunnel_down"
+            return False
+        # 토큰 보내기 전 릴레이 신원 증명 확인(주소 재활용 탈취 방지)
+        nonce = "simnonce0123456789abcdef"
+        try:
+            with urllib.request.urlopen(
+                    self.env.local_url + "/identity?pair_id=" + self.pair_id
+                    + "&nonce=" + nonce, timeout=5) as resp:
+                ident = json.loads(resp.read().decode())
+            key = hashlib.sha256(self.device_token.encode()).digest()
+            proof = hmac.new(key, ("nyangson-identity-v1\n%s\n%s"
+                                   % (self.pair_id, nonce)).encode(),
+                             hashlib.sha256).hexdigest()
+            if not hmac.compare_digest(proof, ident.get("proof") or ""):
+                self.last_error = "relay_identity_failed"
+                return False
+        except Exception as e:
+            self.last_error = "relay_identity_" + type(e).__name__
             return False
         req = urllib.request.Request(self.env.local_url + "/hello",
                                      method="POST",
@@ -150,7 +168,7 @@ class SimPhone:
                 pointer = json.loads(pointer)
         except ValueError:
             return False, "rendezvous_bad_json"
-        if pointer.get("v") != 2:
+        if pointer.get("v") != 3:
             return False, "rendezvous_bad_version"
         seq = int(pointer.get("seq") or 0)
         issued = int(pointer.get("issued_at") or 0)
@@ -161,15 +179,16 @@ class SimPhone:
         now = int(time.time())
         if issued <= 0 or issued > now + 3600 or issued < now - 7 * 86400:
             return False, "rendezvous_stale_pointer"
-        key = hashlib.sha256(self.device_token.encode()).digest()
-        message = "nyangson-rendezvous-v2\n%s\n%d\n%d\n%s\n%s" % (
+        secret = bytes.fromhex(self.rendezvous_secret or "")
+        key = hashlib.sha256(secret + b"nyangson-rendezvous-v3-sig").digest()
+        message = "nyangson-rendezvous-v3\n%s\n%d\n%d\n%s\n%s" % (
             pointer["pair_id"], seq, issued, pointer["nonce"],
             pointer["ct"])
         sig = hmac.new(key, message.encode(), hashlib.sha256).hexdigest()
         if not hmac.compare_digest(sig, pointer.get("sig") or ""):
             return False, "rendezvous_bad_signature"
         try:
-            relay_url = decrypt_pointer(self.device_token, pointer)
+            relay_url = decrypt_pointer(self.rendezvous_secret, pointer)
         except Exception:
             return False, "rendezvous_decrypt_failed"
         self.relay_url = relay_url
@@ -319,7 +338,8 @@ class Env:
         outcome = self.relay.publish_all_board(url, force=True)
         assert outcome["published"] == 1, outcome
         self.phone = SimPhone(self, claimed["device_token"], self.pair_id,
-                              claimed["rendezvous_url"], url)
+                              claimed["rendezvous_url"], url,
+                              claimed.get("rendezvous_secret"))
         ok, reason = self.phone.try_rendezvous()
         assert ok, reason
         assert self.phone.hello()

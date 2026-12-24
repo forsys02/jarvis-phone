@@ -8,7 +8,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * 한 번에 페어링: URL과 6자리 코드를 따로 입력하지 않는다.
+ * 한 번에 페어링: URL과 코드(8자리, 옛 6자리도 허용)를 따로 입력하지 않는다.
  * 아래 중 아무거나 통째로 붙여넣거나, 링크를 탭하면 된다.
  *   nyangson://pair?relay=https%3A%2F%2Frelay.example.com&code=123456
  *       &rendezvous=https%3A%2F%2Fexample.github.io%2Frendezvous.json (선택)
@@ -51,9 +51,9 @@ final class PairingLink {
     private static final Pattern URL_RE =
             Pattern.compile("(?i)https?://[^\\s\"'<>]+");
     private static final Pattern CODE_RE =
-            Pattern.compile("(?<!\\d)(\\d{6})(?!\\d)");
+            Pattern.compile("(?<!\\d)(\\d{6,8})(?!\\d)");
     private static final Pattern QUERY_CODE_RE =
-            Pattern.compile("[?&]code=(\\d{6})(?:&|$)");
+            Pattern.compile("[?&]code=(\\d{6,8})(?:&|$)");
     private static final Pattern QUERY_RELAY_RE =
             Pattern.compile("[?&]relay=([^&\\s]+)");
     private static final Pattern QUERY_RENDEZVOUS_RE =

@@ -11,7 +11,7 @@ import time
 import unittest
 import urllib.error
 import urllib.request
-from http.server import ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import relay as relay_mod
 
@@ -53,7 +53,7 @@ class RelayTest(unittest.TestCase):
     def pair(self):
         status, created = call(self.base, "POST", "/pair/new", {})
         self.assertEqual(status, 201)
-        self.assertRegex(created["code"], r"^\d{6}$")
+        self.assertRegex(created["code"], r"^\d{8}$")
         status, claimed = call(self.base, "POST", "/pair/claim",
                                {"code": created["code"], "device": "test-phone"})
         self.assertEqual(status, 200)
@@ -73,12 +73,12 @@ class RelayTest(unittest.TestCase):
         status, body = call(self.base, "GET", "/health")
         self.assertEqual(status, 200)
         self.assertTrue(body["ok"])
-        self.assertEqual(body["version"], "0.10.16")
-        self.assertEqual(body["blueprint_version"], "0.10.23")
-        self.assertEqual(body["space_prompt_version"], "0.10.23")
+        self.assertEqual(body["version"], "0.10.17")
+        self.assertEqual(body["blueprint_version"], "0.10.24")
+        self.assertEqual(body["space_prompt_version"], "0.10.24")
         self.assertTrue(body["update_manifest_url"].endswith("/MANIFEST.json"))
         cap = body["capabilities"]
-        self.assertEqual(cap["catalog_version"], "0.10.23")
+        self.assertEqual(cap["catalog_version"], "0.10.24")
         for group in ("screen", "system", "routines"):
             self.assertIn(group, cap)
         self.assertIn("search", cap["screen"])
@@ -249,6 +249,10 @@ class RelayTest(unittest.TestCase):
         self.assertNotIn(created["muse_token"], raw)
         self.assertNotIn(claimed["device_token"], raw)
         self.assertNotIn('"%s"' % created["code"], raw)
+        # v3 비밀은 relay_data에 없다(별도 비밀 파일에만).
+        self.assertNotIn(claimed["rendezvous_secret"], raw)
+        self.assertNotIn("rendezvous_secret", raw)
+        self.assertNotIn("board_refresh_token", raw)
 
     def test_routine_create_and_danger_step_blocked(self):
         created, claimed = self.pair()
@@ -330,13 +334,24 @@ class RelayTest(unittest.TestCase):
         self.assertEqual(pointer["relay_url"], "https://new-tunnel.example.com")
         # seq 하한은 epoch 초: 상태 리셋 뒤에도 옛 seq보다 크다
         self.assertGreaterEqual(pointer["seq"], pointer["issued_at"])
-        # 폰과 같은 방식으로 검증: 키 = SHA-256(device_token) 원본 바이트
-        key = hashlib.sha256(claimed["device_token"].encode()).digest()
-        message = "nyangson-rendezvous-v1\n%s\n%s\n%d\n%d" % (
+        # v3: 폰과 같은 방식으로 검증. 서명 키는 claim 때 받은
+        # rendezvous_secret에서 도메인 분리해 유도한다.
+        self.assertEqual(pointer["v"], 3)
+        secret = bytes.fromhex(claimed["rendezvous_secret"])
+        sig_key = hashlib.sha256(
+            secret + b"nyangson-rendezvous-v3-sig").digest()
+        message = "nyangson-rendezvous-v3\n%s\n%s\n%d\n%d" % (
             pointer["pair_id"], pointer["relay_url"],
             pointer["seq"], pointer["issued_at"])
-        expected = hmac.new(key, message.encode(), hashlib.sha256).hexdigest()
+        expected = hmac.new(sig_key, message.encode(),
+                            hashlib.sha256).hexdigest()
         self.assertEqual(pointer["sig"], expected)
+        # relay_data만으로는 위조 불가: device_token 해시로 만든 서명은
+        # v3 검증에서 실패한다.
+        token_hash = hashlib.sha256(claimed["device_token"].encode()).digest()
+        forged = hmac.new(token_hash, message.encode(),
+                          hashlib.sha256).hexdigest()
+        self.assertNotEqual(pointer["sig"], forged)
         # 재발급하면 seq가 올라가 옛 포인터 재사용을 막는다
         status, pointer2 = call(self.base, "POST", "/rendezvous/pointer",
                                 {"relay_url": "https://newer.example.com"})
@@ -744,6 +759,33 @@ def decrypt_board_pointer(device_token, pointer):
     return bytes(plain).decode()
 
 
+def decrypt_board_pointer_v3(rendezvous_secret, pointer):
+    """폰 v3 방식: secret에서 enc 키를 도메인 분리해 유도·복호화."""
+    secret = bytes.fromhex(rendezvous_secret)
+    enc_key = hashlib.sha256(
+        secret + b"nyangson-rendezvous-v3-enc").digest()
+    nonce = base64.b64decode(pointer["nonce"])
+    ct_tag = base64.b64decode(pointer["ct"])
+    ct, tag = ct_tag[:-16], ct_tag[-16:]
+    words = relay_mod._aes256_round_keys(enc_key)
+    h_int = int.from_bytes(
+        relay_mod._aes256_encrypt_block(words, b"\0" * 16), "big")
+    aad = ("nyangson-rendezvous-v3\n%s\n%d\n%d" % (
+        pointer["pair_id"], pointer["seq"], pointer["issued_at"])).encode()
+    s = relay_mod._ghash(h_int, aad, ct)
+    mask = int.from_bytes(relay_mod._aes256_encrypt_block(
+        words, nonce + b"\0\0\0\x01"), "big")
+    assert (s ^ mask).to_bytes(16, "big") == tag, "gcm tag mismatch"
+    plain = bytearray()
+    counter = 2
+    for i in range(0, len(ct), 16):
+        stream = relay_mod._aes256_encrypt_block(
+            words, nonce + counter.to_bytes(4, "big"))
+        plain.extend(b ^ k for b, k in zip(ct[i:i + 16], stream))
+        counter += 1
+    return bytes(plain).decode()
+
+
 class BoardTest(unittest.TestCase):
     def make_relay(self, board):
         tmp = tempfile.TemporaryDirectory()
@@ -775,25 +817,46 @@ class BoardTest(unittest.TestCase):
         cell = board.cells["uid1"]
         self.assertNotIn("new-tunnel", cell)  # 주소는 암호문으로만
         pointer = json.loads(cell)
-        self.assertEqual(pointer["v"], 2)
-        # 서명 검증 (폰 방식)
-        key = hashlib.sha256(claimed["device_token"].encode()).digest()
-        message = "nyangson-rendezvous-v2\n%s\n%d\n%d\n%s\n%s" % (
+        self.assertEqual(pointer["v"], 3)
+        # 서명 검증 (폰 v3 방식: secret에서 sig 키 도메인 분리 유도)
+        secret = bytes.fromhex(claimed["rendezvous_secret"])
+        sig_key = hashlib.sha256(
+            secret + b"nyangson-rendezvous-v3-sig").digest()
+        message = "nyangson-rendezvous-v3\n%s\n%d\n%d\n%s\n%s" % (
             pointer["pair_id"], pointer["seq"], pointer["issued_at"],
             pointer["nonce"], pointer["ct"])
         self.assertEqual(
             pointer["sig"],
-            hmac.new(key, message.encode(), hashlib.sha256).hexdigest())
+            hmac.new(sig_key, message.encode(), hashlib.sha256).hexdigest())
+        # relay_data만으로는 위조 불가: device_token 해시 서명은 실패
+        token_hash = hashlib.sha256(claimed["device_token"].encode()).digest()
+        self.assertNotEqual(
+            pointer["sig"],
+            hmac.new(token_hash, message.encode(),
+                     hashlib.sha256).hexdigest())
         self.assertEqual(
-            decrypt_board_pointer(claimed["device_token"], pointer),
+            decrypt_board_pointer_v3(claimed["rendezvous_secret"], pointer),
             "https://new-tunnel.example.com")
         health = relay.health()
         self.assertTrue(health["board"]["enabled"])
         self.assertEqual(health["board"]["pairs_with_board"], 1)
         self.assertIsNotNone(health["board"]["last_published_at"])
-        # 상태 파일 권한 600 (refresh token 보호)
-        mode = os.stat(relay.store.path).st_mode & 0o777
-        self.assertEqual(mode, 0o600)
+        # 상태 파일·비밀 파일 권한 600
+        self.assertEqual(os.stat(relay.store.path).st_mode & 0o777, 0o600)
+        self.assertEqual(
+            os.stat(relay.secrets_path).st_mode & 0o777, 0o600)
+        # secret/refresh는 relay_data에 없고 비밀 파일에만 있다
+        with open(relay.store.path, encoding="utf-8") as f:
+            raw = f.read()
+        self.assertNotIn(claimed["rendezvous_secret"], raw)
+        self.assertNotIn("refresh-1", raw)
+        self.assertNotIn("board_refresh_token", raw)
+        with open(relay.secrets_path, encoding="utf-8") as f:
+            secrets_data = json.load(f)
+        entry = secrets_data[created["pair_id"]]
+        self.assertEqual(entry["rendezvous_secret"],
+                         claimed["rendezvous_secret"])
+        self.assertEqual(entry["board_refresh_token"], "refresh-1")
 
     def test_board_down_pairing_still_works(self):
         relay = self.make_relay(FakeBoard(fail=True))
@@ -816,7 +879,7 @@ class BoardTest(unittest.TestCase):
         pointer, err = relay.rendezvous_pointer(
             "https://new.example.com", created["pair_id"])
         self.assertIsNone(err)
-        self.assertEqual(pointer["v"], 1)  # v1 파일 송출 호환 유지
+        self.assertEqual(pointer["v"], 3)  # secret 있으면 v3 평문 포인터
         self.assertTrue(pointer["board"]["published"])  # 비콘 저장소에도 함께
         pair = relay.store.data["pairs"][created["pair_id"]]
         self.assertEqual(pair["rendezvous_url"],
@@ -837,6 +900,280 @@ class BoardTest(unittest.TestCase):
         self.assertEqual(forced["published"], 1)
         seq = json.loads(board.cells["uid1"])["seq"]
         self.assertGreaterEqual(seq, int(time.time()) - 5)  # epoch 하한·단조
+
+
+class SecurityTest(unittest.TestCase):
+    """랑데부 탈취 수정: identity 증명, v3 비밀 분리, 리다이렉트 금지."""
+
+    def make_relay(self, board=None):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        data = os.path.join(tmp.name, "relay_data.json")
+        return relay_mod.Relay(data, board_client=board), data
+
+    def claimed_pair(self, relay):
+        created = relay.pair_new()
+        claimed, err = relay.pair_claim(created["code"], "phone")
+        self.assertIsNone(err)
+        return created, claimed
+
+    def test_identity_proof_and_errors(self):
+        relay, _ = self.make_relay()
+        created, claimed = self.claimed_pair(relay)
+        nonce = "abcDEF123_-xyz09"  # 16자
+        result, err = relay.identity(created["pair_id"], nonce)
+        self.assertIsNone(err)
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["pair_id"], created["pair_id"])
+        # 폰 검증 방식: 키 = SHA-256(device_token) 원본
+        key = hashlib.sha256(claimed["device_token"].encode()).digest()
+        message = "nyangson-identity-v1\n%s\n%s" % (
+            created["pair_id"], nonce)
+        self.assertEqual(
+            result["proof"],
+            hmac.new(key, message.encode(), hashlib.sha256).hexdigest())
+        # 없는 pair / 미claim pair는 404로 구분 없이
+        _, err = relay.identity("0" * 32, nonce)
+        self.assertEqual(err[0], 404)
+        pending = relay.pair_new()
+        _, err = relay.identity(pending["pair_id"], nonce)
+        self.assertEqual(err[0], 404)
+        # 나쁜 nonce: 짧음/김/허용 밖 문자/None
+        for bad in ("short", "a" * 129, "bad nonce with spaces!",
+                    "한글nonce12345678", None, ""):
+            _, err = relay.identity(created["pair_id"], bad)
+            self.assertEqual(err[0], 400, bad)
+        # 경계값 128자는 통과
+        result, err = relay.identity(created["pair_id"], "a" * 128)
+        self.assertIsNone(err)
+
+    def test_identity_http_endpoint(self):
+        relay, _ = self.make_relay()
+        created, claimed = self.claimed_pair(relay)
+        server = ThreadingHTTPServer(("127.0.0.1", 0),
+                                     relay_mod.make_handler(relay))
+        base = "http://127.0.0.1:%d" % server.server_address[1]
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            nonce = "nonce-1234567890"
+            status, body = call(
+                base, "GET", "/identity?pair_id=%s&nonce=%s"
+                % (created["pair_id"], nonce))
+            self.assertEqual(status, 200)
+            key = hashlib.sha256(claimed["device_token"].encode()).digest()
+            message = "nyangson-identity-v1\n%s\n%s" % (
+                created["pair_id"], nonce)
+            self.assertEqual(
+                body["proof"],
+                hmac.new(key, message.encode(), hashlib.sha256).hexdigest())
+            status, _ = call(base, "GET",
+                             "/identity?pair_id=nope&nonce=" + nonce)
+            self.assertEqual(status, 404)
+            status, _ = call(base, "GET", "/identity?pair_id=%s&nonce=x"
+                             % created["pair_id"])
+            self.assertEqual(status, 400)
+            status, _ = call(base, "GET", "/identity")
+            self.assertEqual(status, 400)
+        finally:
+            server.shutdown()
+
+    def test_claim_hello_secret_delivery_rules(self):
+        relay, _ = self.make_relay()
+        created, claimed = self.claimed_pair(relay)
+        # claim 응답에 32바이트 hex secret 포함, pair_new 응답에는 없음
+        self.assertRegex(claimed["rendezvous_secret"], r"^[0-9a-f]{64}$")
+        self.assertNotIn("rendezvous_secret", created)
+        pair = relay.pair_for_device(claimed["device_token"])
+        # want 없으면 hello 응답에 secret 금지
+        out = relay.device_hello(pair, {"apk_version": "0.10.16"})
+        self.assertNotIn("rendezvous_secret", out)
+        out = relay.device_hello(pair, {"want_rendezvous_secret": "yes"})
+        self.assertNotIn("rendezvous_secret", out)
+        # want=true면 같은 secret 전달
+        out = relay.device_hello(pair, {"want_rendezvous_secret": True})
+        self.assertEqual(out["rendezvous_secret"],
+                         claimed["rendezvous_secret"])
+
+    def test_legacy_pair_hello_migration_then_v3(self):
+        # secret 없는 옛 페어링: 비콘 v2/포인터 v1 호환 → hello로 secret
+        # 받아 가면 이후 v3.
+        board = FakeBoard()
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        data = os.path.join(tmp.name, "relay_data.json")
+        device_token = "legacy-device-token"
+        pair_id = "a" * 32
+        with open(data, "w", encoding="utf-8") as f:
+            json.dump({"pairs": {pair_id: {
+                "pair_id": pair_id, "code_hash": "x", "code_used": True,
+                "code_expires_at": 0, "muse_token_hash": "y",
+                "device_token_hash": hashlib.sha256(
+                    device_token.encode()).hexdigest(),
+                "device": "old-phone", "claimed_at": 1,
+                "board_uid": "uid1",
+                "rendezvous_url": board.pointer_url("uid1"),
+                "rendezvous_seq": 0}}, "tasks": {}, "checkpoints": {}}, f)
+        with open(data + ".secrets.json", "w", encoding="utf-8") as f:
+            json.dump({pair_id: {"board_refresh_token": "refresh-1"}}, f)
+        relay = relay_mod.Relay(data, board_client=board)
+        # secret 없으면 v2 비콘 (폰 옛 방식 검증/복호화)
+        outcome = relay.publish_board_pointer(
+            pair_id, "https://old.example.com")
+        self.assertTrue(outcome["published"])
+        pointer = json.loads(board.cells["uid1"])
+        self.assertEqual(pointer["v"], 2)
+        self.assertEqual(decrypt_board_pointer(device_token, pointer),
+                         "https://old.example.com")
+        # secret 없으면 v1 평문 포인터
+        plain, err = relay.rendezvous_pointer(
+            "https://old.example.com", pair_id)
+        self.assertIsNone(err)
+        self.assertEqual(plain["v"], 1)
+        key = hashlib.sha256(device_token.encode()).digest()
+        message = "nyangson-rendezvous-v1\n%s\n%s\n%d\n%d" % (
+            pair_id, plain["relay_url"], plain["seq"], plain["issued_at"])
+        self.assertEqual(
+            plain["sig"],
+            hmac.new(key, message.encode(), hashlib.sha256).hexdigest())
+        # hello want=true: secret 생성+전달, 이후 비콘/포인터 v3
+        pair = relay.pair_for_device(device_token)
+        out = relay.device_hello(pair, {"want_rendezvous_secret": True})
+        secret = out["rendezvous_secret"]
+        self.assertRegex(secret, r"^[0-9a-f]{64}$")
+        outcome = relay.publish_board_pointer(
+            pair_id, "https://new.example.com")
+        self.assertTrue(outcome["published"])
+        pointer = json.loads(board.cells["uid1"])
+        self.assertEqual(pointer["v"], 3)
+        self.assertEqual(decrypt_board_pointer_v3(secret, pointer),
+                         "https://new.example.com")
+        plain, err = relay.rendezvous_pointer(
+            "https://new.example.com", pair_id)
+        self.assertIsNone(err)
+        self.assertEqual(plain["v"], 3)
+
+    def test_board_refresh_migrated_out_of_relay_data(self):
+        board = FakeBoard()
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        data = os.path.join(tmp.name, "relay_data.json")
+        pair_id = "b" * 32
+        with open(data, "w", encoding="utf-8") as f:
+            json.dump({"pairs": {pair_id: {
+                "pair_id": pair_id, "code_hash": "x", "code_used": True,
+                "code_expires_at": 0, "muse_token_hash": "y",
+                "device_token_hash": hashlib.sha256(b"tok").hexdigest(),
+                "device": "old-phone", "claimed_at": 1,
+                "board_uid": "uid1", "board_refresh_token": "refresh-1",
+                "rendezvous_url": board.pointer_url("uid1"),
+                "rendezvous_seq": 0}}, "tasks": {}, "checkpoints": {}}, f)
+        relay = relay_mod.Relay(data, board_client=board)
+        with open(data, encoding="utf-8") as f:
+            raw = f.read()
+        self.assertNotIn("refresh-1", raw)
+        self.assertNotIn("board_refresh_token", raw)
+        with open(data + ".bak", encoding="utf-8") as f:
+            self.assertNotIn("refresh-1", f.read())  # 백업 사본도 청소
+        with open(relay.secrets_path, encoding="utf-8") as f:
+            self.assertEqual(json.load(f)[pair_id]["board_refresh_token"],
+                             "refresh-1")
+        self.assertEqual(
+            os.stat(relay.secrets_path).st_mode & 0o777, 0o600)
+        # 마이그레이션된 refresh로 실제 송출이 된다
+        outcome = relay.publish_board_pointer(
+            pair_id, "https://new.example.com")
+        self.assertTrue(outcome["published"])
+
+    def test_secrets_survive_reload_and_custom_path(self):
+        board = FakeBoard()
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        data = os.path.join(tmp.name, "relay_data.json")
+        secrets_path = os.path.join(tmp.name, "my-secrets.json")
+        relay = relay_mod.Relay(data, board_client=board,
+                                secrets_path=secrets_path)
+        created, claimed = self.claimed_pair(relay)
+        relay.publish_board_pointer(created["pair_id"],
+                                    "https://a.example.com")
+        relay2 = relay_mod.Relay(data, board_client=board,
+                                 secrets_path=secrets_path)
+        pair = relay2.pair_for_device(claimed["device_token"])
+        out = relay2.device_hello(pair, {"want_rendezvous_secret": True})
+        self.assertEqual(out["rendezvous_secret"],
+                         claimed["rendezvous_secret"])
+
+    def test_health_trouble_hides_hint(self):
+        relay, _ = self.make_relay()
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        state = os.path.join(tmp.name, "relay-state.json")
+        with open(state, "w", encoding="utf-8") as f:
+            json.dump({"ok": False, "public_url": "https://x.example.com",
+                       "updated_at": 123,
+                       "trouble": {"reason": "tunnel_down", "failures": 3,
+                                   "since": 100,
+                                   "hint_for_muse": "내부 힌트",
+                                   "extra": "x"}}, f)
+        old = relay_mod.STATE_FILE
+        relay_mod.STATE_FILE = state
+        try:
+            health = relay.health()
+        finally:
+            relay_mod.STATE_FILE = old
+        self.assertEqual(health["supervisor"]["trouble"],
+                         {"reason": "tunnel_down", "failures": 3,
+                          "since": 100})
+        self.assertNotIn("hint_for_muse", json.dumps(health))
+
+    def test_no_redirect_board_and_fetch(self):
+        hits = []
+
+        class Redirector(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                hits.append(self.path)
+                if self.path.startswith("/redir"):
+                    self.send_response(302)
+                    self.send_header("Location", "/target?auth=leaked")
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                else:
+                    body = b'{"ok": true}'
+                    self.send_response(200)
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+
+            do_PUT = do_GET
+            do_POST = do_GET
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Redirector)
+        base = "http://127.0.0.1:%d" % server.server_address[1]
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        old_candidates = relay_mod._proxy_candidates
+        relay_mod._proxy_candidates = lambda *a, **k: [{}]
+        old_no_proxy = os.environ.get("no_proxy")
+        os.environ["no_proxy"] = "127.0.0.1"
+        try:
+            client = relay_mod.BoardClient(base_url=base, api_key="k")
+            status, _ = client._default_http(
+                "PUT", base + "/redir?auth=secret-token", "value")
+            self.assertEqual(status, 302)
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                relay_mod._fetch_bytes(base + "/redir", 1024, timeout=5)
+            self.assertEqual(ctx.exception.code, 302)
+        finally:
+            relay_mod._proxy_candidates = old_candidates
+            if old_no_proxy is None:
+                os.environ.pop("no_proxy", None)
+            else:
+                os.environ["no_proxy"] = old_no_proxy
+            server.shutdown()
+        # 리다이렉트 대상은 한 번도 맞지 않았다(auth 쿼리 유출 없음)
+        self.assertTrue(hits)
+        self.assertTrue(all(h.startswith("/redir") for h in hits), hits)
 
 
 if __name__ == "__main__":

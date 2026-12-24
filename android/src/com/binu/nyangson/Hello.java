@@ -35,6 +35,11 @@ final class Hello {
         p.put("service_running", serviceRunning);
         p.put("device", deviceName());
         p.put("protocol_version", "1.0");
+        // 비콘 v3 비밀이 아직 없으면 릴레이에 달라고 한다. 이미 있으면
+        // 매번 실어 보내지 않는다(비밀은 응답으로만 오고, 자주 오갈수록 샌다).
+        if (Config.rendezvousSecret(c).isEmpty()) {
+            p.put("want_rendezvous_secret", true);
+        }
         return p;
     }
 
@@ -44,13 +49,19 @@ final class Hello {
             throw new IllegalStateException("아직 페어링 안 됨");
         }
         RelayClient client = new RelayClient(
-                Config.relayUrl(c), Config.deviceToken(c), Config.appVersion(c));
+                Config.relayUrl(c), Config.deviceToken(c), Config.pairId(c),
+                Config.appVersion(c));
         JSONObject out = client.hello(payload(c, serviceRunning));
+        // 비콘 v3 비밀을 받았으면 저장한다. 이후 비콘은 v3만 받는다.
+        String secret = out.optString("rendezvous_secret", "").trim();
+        if (!secret.isEmpty()) Config.saveRendezvousSecret(c, secret);
         // 릴레이가 비콘 칸을 새로 만들었으면 그 주소를 저장한다.
         // 기존 페어링 폰도 재페어링 없이 자동 재연결이 켜진다.
+        // 단 이미 주소가 있으면 교체하지 않는다 — hello 응답으로 기존
+        // 랑데부 칸을 다른 칸으로 갈아치우는 경로를 만들지 않는다.
         String rendezvous = out.optString("rendezvous_url", "").trim();
         if (rendezvous.startsWith("https://")
-                && !rendezvous.equals(Config.rendezvousUrl(c))) {
+                && Config.rendezvousUrl(c).isEmpty()) {
             Config.saveRendezvousUrl(c, rendezvous);
         }
         lastSentAtMs = System.currentTimeMillis();

@@ -21,6 +21,9 @@ final class Config {
     static final String KEY_RENDEZVOUS_URL = "rendezvous_url";
     static final String KEY_PAIR_ID = "pair_id";
     static final String KEY_RENDEZVOUS_SEQ = "rendezvous_seq";
+    /** 랑데부 비콘 v3 전용 비밀(hex). 토큰 해시와 분리돼 relay_data
+     *  유출만으로는 비콘을 위조할 수 없다. claim/hello로만 받는다. */
+    static final String KEY_RENDEZVOUS_SECRET = "rendezvous_secret";
     static final String KEY_LAST_STATUS = "last_status";
 
     private Config() {}
@@ -52,27 +55,61 @@ final class Config {
 
     static void savePairing(Context c, String url, String deviceToken,
                             String pairId, String rendezvousUrl) {
+        savePairing(c, url, deviceToken, pairId, rendezvousUrl, null);
+    }
+
+    /**
+     * 새 페어링 결과를 저장한다. 인자가 null/빈 값이면 옛 설정을 남기지
+     * 않고 지운다 — 옛 pair/포인터/비밀이 새 토큰과 섞이면 엉뚱한
+     * 랑데부 칸을 읽거나 옛 비밀 기준으로 비콘을 검증하게 된다.
+     * pair나 랑데부 주소가 바뀌면 포인터 순번(seq)은 0부터 다시 받는다.
+     */
+    static void savePairing(Context c, String url, String deviceToken,
+                            String pairId, String rendezvousUrl,
+                            String rendezvousSecret) {
         // 새 페어링은 https 릴레이만 저장한다. 옛 http 설정의 폴링은
         // 건드리지 않지만, 재페어링 시점에는 https로 갈아타야 한다.
         if (!PairingLink.isHttpsUrl(url)) {
             throw new IllegalArgumentException("relay_url_must_be_https");
         }
-        if (rendezvousUrl != null && !PairingLink.isHttpsUrl(rendezvousUrl)) {
-            rendezvousUrl = null;  // https 아닌 포인터는 저장하지 않는다
-        }
+        String newPairId = pairId == null ? "" : pairId.trim();
+        String newRendezvous = rendezvousUrl != null
+                && PairingLink.isHttpsUrl(rendezvousUrl)
+                ? rendezvousUrl.trim() : null;  // https 아닌 포인터는 저장 안 함
+        String oldPairId = pairId(c);
+        String oldRendezvous = rendezvousUrl(c);
         android.content.SharedPreferences.Editor e = prefs(c).edit()
                 .putString(KEY_URL, url.trim())
                 .putString(KEY_DEVICE_TOKEN, deviceToken.trim())
                 .remove(KEY_LEGACY_CODE);
-        if (pairId != null && !pairId.trim().isEmpty()) {
-            // 새 페어링이면 포인터 순번을 처음부터 받는다.
-            if (!pairId.trim().equals(pairId(c))) e.putLong(KEY_RENDEZVOUS_SEQ, 0);
-            e.putString(KEY_PAIR_ID, pairId.trim());
+        if (newPairId.isEmpty()) {
+            e.remove(KEY_PAIR_ID).remove(KEY_RENDEZVOUS_SEQ);
+        } else {
+            e.putString(KEY_PAIR_ID, newPairId);
+            boolean rendezvousChanged = newRendezvous == null
+                    ? !oldRendezvous.isEmpty()
+                    : !newRendezvous.equals(oldRendezvous);
+            if (!newPairId.equals(oldPairId) || rendezvousChanged) {
+                e.putLong(KEY_RENDEZVOUS_SEQ, 0);
+            }
         }
-        if (rendezvousUrl != null && !rendezvousUrl.trim().isEmpty()) {
-            e.putString(KEY_RENDEZVOUS_URL, rendezvousUrl.trim());
-        }
+        if (newRendezvous == null) e.remove(KEY_RENDEZVOUS_URL);
+        else e.putString(KEY_RENDEZVOUS_URL, newRendezvous);
+        String secret = normalizeSecret(rendezvousSecret);
+        if (secret == null) e.remove(KEY_RENDEZVOUS_SECRET);
+        else e.putString(KEY_RENDEZVOUS_SECRET, secret);
         e.apply();
+    }
+
+    /** hex 비밀만 정규화해 돌려준다. 형식이 틀리면 null(저장 안 함). */
+    private static String normalizeSecret(String secret) {
+        if (secret == null) return null;
+        String s = secret.trim().toLowerCase(java.util.Locale.ROOT);
+        if (s.length() < 32 || s.length() % 2 != 0) return null;
+        for (int i = 0; i < s.length(); i++) {
+            if (Character.digit(s.charAt(i), 16) < 0) return null;
+        }
+        return s;
     }
 
     static String rendezvousUrl(Context c) {
@@ -87,10 +124,27 @@ final class Config {
         return prefs(c).getLong(KEY_RENDEZVOUS_SEQ, 0);
     }
 
-    /** 이미 페어링된 폰에 랑데부 주소만 나중에 켜줄 때 (재페어링 없이). */
+    /** 비콘 v3 비밀(hex). 없으면 빈 문자열 — 그때는 v1/v2 마이그레이션 허용. */
+    static String rendezvousSecret(Context c) {
+        return prefs(c).getString(KEY_RENDEZVOUS_SECRET, "").trim();
+    }
+
+    /** hello 응답으로 받은 비콘 v3 비밀 저장. 형식이 틀리면 저장하지 않는다. */
+    static void saveRendezvousSecret(Context c, String secret) {
+        String normalized = normalizeSecret(secret);
+        if (normalized == null) return;
+        prefs(c).edit().putString(KEY_RENDEZVOUS_SECRET, normalized).apply();
+    }
+
+    /** 이미 페어링된 폰에 랑데부 주소만 나중에 켜줄 때 (재페어링 없이).
+     *  주소가 바뀌면 옛 칸의 seq가 새 칸 포인터를 stale로 막지 않게 0으로. */
     static void saveRendezvousUrl(Context c, String rendezvousUrl) {
         if (!PairingLink.isHttpsUrl(rendezvousUrl)) return;
-        prefs(c).edit().putString(KEY_RENDEZVOUS_URL, rendezvousUrl.trim()).apply();
+        String next = rendezvousUrl.trim();
+        android.content.SharedPreferences.Editor e = prefs(c).edit()
+                .putString(KEY_RENDEZVOUS_URL, next);
+        if (!next.equals(rendezvousUrl(c))) e.putLong(KEY_RENDEZVOUS_SEQ, 0);
+        e.apply();
     }
 
     /** 서명 검증된 포인터로 릴레이 주소만 갈아탄다. 토큰은 그대로다. */

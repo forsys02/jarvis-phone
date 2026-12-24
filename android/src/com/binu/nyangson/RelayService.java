@@ -103,7 +103,7 @@ public class RelayService extends Service {
                     }
                     RelayClient client = new RelayClient(
                             Config.relayUrl(this), Config.deviceToken(this),
-                            Config.appVersion(this));
+                            Config.pairId(this), Config.appVersion(this));
                     setStatus("대기 중 (릴레이 폴링)");
                     JSONObject task = client.pollTask();
                     failures = 0;
@@ -171,7 +171,8 @@ public class RelayService extends Service {
         try {
             RelayClient.Pointer pointer = RelayClient.fetchRendezvous(
                     pointerUrl, Config.deviceToken(this),
-                    Config.pairId(this), Config.rendezvousSeq(this));
+                    Config.pairId(this), Config.rendezvousSeq(this),
+                    Config.rendezvousSecret(this));
             boolean changed = !pointer.relayUrl.equals(Config.relayUrl(this));
             Config.applyRendezvous(this, pointer.relayUrl, pointer.pairId, pointer.seq);
             setStatus(changed

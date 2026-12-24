@@ -772,7 +772,7 @@ final class JobExecutor {
             throw new IllegalStateException("checkpoint_no_relay_stop");
         }
         RelayClient client = new RelayClient(Config.relayUrl(ctx), Config.deviceToken(ctx),
-                Config.appVersion(ctx));
+                Config.pairId(ctx), Config.appVersion(ctx));
         JSONObject snapshot = hand == null ? null : (InstallMode.active(ctx)
                 ? installModeSnapshot(ctx, hand, false)
                 : hand.snapshot("compact", 0));
