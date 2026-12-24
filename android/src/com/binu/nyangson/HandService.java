@@ -279,11 +279,9 @@ public class HandService extends AccessibilityService {
      * 일반 확인(팝업 닫기 등)은 문맥이 없어 통과한다.
      */
     private String confirmationDangerContext(AccessibilityNodeInfo root) {
+        // 최소 가드: 취소+금액이 함께 있는 최종 확인 다이얼로그만 막는다.
+        // 안내 문구에 구매/삭제 단어가 있다는 이유로는 막지 않는다.
         ScreenScan scan = scanScreen(root);
-        if (scan.messageDanger != null) return scan.messageDanger;
-        if (scan.hasCancel && scan.clickableDanger != null) {
-            return scan.clickableDanger;
-        }
         if (scan.hasCancel && scan.hasMoney) return "금액 확인";
         return null;
     }
@@ -305,9 +303,9 @@ public class HandService extends AccessibilityService {
             if (getPackageName().equals(str(root.getPackageName()))) {
                 return "냥손 앱 화면";
             }
+            // 최소 가드: 화면 어딘가의 위험 단어로 좌표 탭 전체를 막지 않는다.
+            // 직접 라벨 탭 가드와 금액 확인 다이얼로그만 유지한다.
             ScreenScan scan = scanScreen(root);
-            if (scan.hardLabel != null) return scan.hardLabel;
-            if (scan.messageDanger != null) return scan.messageDanger;
             if (scan.confirmLabel != null && scan.hasCancel && scan.hasMoney) {
                 return scan.confirmLabel + " (금액 확인 화면)";
             }
