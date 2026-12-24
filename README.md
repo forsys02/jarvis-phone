@@ -1,6 +1,6 @@
 # 냥손 자비스
 
-구성요소 버전 — APK **0.11.4** (`docs/nyangson-0.11.4.apk`) · 릴레이 **0.10.44** · 관제 공간 안내 **0.10.56** · 프로토콜 **1.0** (숫자는 따로 올린다. 원본은 `versions.json`, 전파는 `tools/sync_versions.py`)
+구성요소 버전 — APK **0.11.4** (`docs/nyangson-0.11.4.apk`) · 릴레이 **0.10.44** · 관제 공간 안내 **0.10.57** · 프로토콜 **1.0** (숫자는 따로 올린다. 원본은 `versions.json`, 전파는 `tools/sync_versions.py`)
 
 PC 없이 내 Muse와 안드로이드 핸드폰만으로, 화면 읽기·승인 후 탭·텍스트 입력·스크롤·배치를 맡기는 하이브리드 자비스입니다.
 
@@ -259,7 +259,7 @@ MANIFEST 서명 공개키 지문(별도 게시): RSA-3072, 공개키 DER SHA256 
 
 스크립트는 파일로 주고받지 않고 GitHub에 올려 링크로 받아 쓴다. 스크립트 카탈로그 실행은 핵심 설치 승인과 분리해 별도 승인 후에만 한다. 관제 Muse는 작업 전에 [`scripts/catalog.json`](scripts/catalog.json)(https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/catalog.json)을 먼저 체크하고, 있는 스크립트는 고정 raw 링크로 내려받아 카탈로그에 고정된 sha256과 대조해 일치할 때만 쓴다(불일치·검증 불가면 실행 금지). 목록·사용법은 [`scripts/README.md`](scripts/README.md).
 
-## 기능 카탈로그 — 관제 Muse는 여기서 확인 (0.10.56)
+## 기능 카탈로그 — 관제 Muse는 여기서 확인 (0.10.57)
 
 관제 공간/Muse는 기억이나 옛 프롬프트로 기능을 추측하지 않는다. 작업 전
 관리자 토큰으로 로컬 릴레이(127.0.0.1)를 조회하면 `capabilities`에(공개 health에는 상세 없음) 실제 제공 기능이 전부 들어 있다:

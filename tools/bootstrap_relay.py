@@ -12,22 +12,27 @@ keepalive 한 줄(인자 없이 실행)이 죽은 릴레이 복구까지 맡는�
   python3 /tmp/bootstrap_relay.py
 
 하는 일:
-  1. MANIFEST를 읽고 RSA-3072 서명(RS256)을 검증한다. 서명 검증
+  1. 로컬 우선 기동: health가 무응답이고 설치된 relay.py가 있으면
+     네트워크를 타기 전에 그 파일로 먼저 띄운다(keepalive 복구:
+     relay.py 옆 run-relay.sh가 있으면 그걸로, 없으면 python3
+     relay.py로). 복구 경로가 다운로드에 매달리면 다운로드가 끊길
+     때(IncompleteRead 실측 2026-12-25 03:18·05:50) 죽은 릴레이를
+     못 살리기 때문이다.
+  2. MANIFEST를 읽고 RSA-3072 서명(RS256)을 검증한다. 서명 검증
      실패/누락이면 교체하지 않는다(payload 안 값만 신뢰).
      최신 relay_version·relay_sha256은 서명된 payload에서 읽는다.
-  2. 지금 돌고 있는 relay.py 프로세스를 찾아(파일 경로·작업 폴더·환경
-     그대로) health 버전을 실측한다. 프로세스가 없으면(릴레이 사망)
-     기본 설치 후보 경로에서 relay.py를 찾는다.
+     다운로드는 IncompleteRead·연결 끊김·타임아웃이면 재시도한다.
   3. 이미 최신(health 버전 일치 + 파일 해시 일치)이면 아무것도 안 한다.
-     파일은 최신인데 health만 무응답이면 교체 없이 바로 기동한다
-     (keepalive 복구: relay.py 옆 run-relay.sh가 있으면 그걸로,
-     없으면 python3 relay.py로).
   4. 옛것이면 새 relay.py를 내려받아 SHA-256과 `--check` 실행 검사를
      통과할 때만 백업 후 원자 교체하고, 같은 명령·환경으로 재시작한다.
      프로세스가 없어도 교체 후 기동까지 한다(restart_needed로 끝내지
      않는다).
-  5. 기동 후 health relay_version이 MANIFEST와 일치할 때만 성공(exit 0).
-     교체 후 기동 실패면 옛 파일로 롤백하고 exit 1, 사유·new_pid·
+  5. MANIFEST·다운로드가 재시도해도 실패하면, 로컬 파일로 이미
+     살아난 릴레이는 그대로 두고 업데이트만 연기한다
+     (update_deferred=true, exit 0). 살아 있는 릴레이를 업데이트
+     실패 때문에 죽이지 않는다. 로컬 파일도 없고 다운로드도
+     실패하면 exit 1이다.
+  6. 교체 후 기동 실패면 옛 파일로 롤백하고 exit 1, 사유·new_pid·
      로그 경로를 JSON에 남긴다. relay_data.json(페어링)은 건드리지
      않는다.
 
@@ -54,6 +59,7 @@ import argparse
 import base64
 import hmac
 import hashlib
+import http.client
 import json
 import os
 import signal
@@ -62,6 +68,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -187,21 +194,46 @@ def is_placeholder_url(url):
             or host.endswith(_PLACEHOLDER_SUFFIXES))
 
 
-def fetch(url, timeout=20):
+FETCH_ATTEMPTS = 3
+FETCH_RETRY_DELAYS = (0.5, 1.5)
+
+
+def fetch(url, timeout=10, attempts=FETCH_ATTEMPTS, sleep=time.sleep):
+    """다운로드. IncompleteRead·연결 끊김·타임아웃·5xx는 재시도한다.
+
+    2026-12-25 03:18·05:50 실측: MANIFEST 다운로드가 IncompleteRead로
+    끊겨 keepalive 복구가 통째로 실패했다. 한 번 끊겼다고 포기하지
+    않는다. 4xx(없는 파일 등)는 재시도해도 같으므로 바로 실패한다."""
     if is_placeholder_url(url):
         raise ValueError("placeholder_url")
-    req = urllib.request.Request(url, headers={"User-Agent": "nyangson-bootstrap"})
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        return r.read()
+    last_error = None
+    for attempt in range(max(1, attempts)):
+        if attempt:
+            sleep(FETCH_RETRY_DELAYS[min(attempt - 1,
+                                         len(FETCH_RETRY_DELAYS) - 1)])
+        req = urllib.request.Request(
+            url, headers={"User-Agent": "nyangson-bootstrap"})
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                return r.read()
+        except urllib.error.HTTPError as e:
+            if e.code < 500:
+                raise
+            last_error = e
+        except (http.client.HTTPException, urllib.error.URLError,
+                ConnectionError, TimeoutError, OSError) as e:
+            last_error = e
+    raise last_error
 
 
-def fetch_json(url, timeout=20):
-    return json.loads(fetch(url, timeout).decode("utf-8"))
+def fetch_json(url, timeout=10, attempts=FETCH_ATTEMPTS):
+    return json.loads(fetch(url, timeout, attempts=attempts).decode("utf-8"))
 
 
 def health(url, timeout=5):
+    # 로컬 health는 재시도 없이 한 번만 본다(호출 쪽이 반복 확인한다).
     try:
-        return fetch_json(url, timeout)
+        return fetch_json(url, timeout, attempts=1)
     except Exception:
         return None
 
@@ -251,6 +283,34 @@ def wait_health(url, want_version, timeout=30):
             return last
         time.sleep(0.5)
     return last
+
+
+def _pid_dead(pid):
+    """기동한 자식이 이미 죽었는지. 좀비(Z)도 죽은 것으로 본다."""
+    if not pid:
+        return False
+    try:
+        stat = Path("/proc/%d/stat" % pid).read_text()
+        return stat.rsplit(")", 1)[-1].split()[0] == "Z"
+    except Exception:
+        try:
+            os.kill(pid, 0)
+            return False
+        except OSError:
+            return True
+
+
+def wait_health_any(url, timeout=15, pid=None):
+    """버전 무관 health 응답 대기(로컬 우선 기동 확인용)."""
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        last = health(url, timeout=3)
+        if last:
+            return last
+        if _pid_dead(pid):
+            return None
+        time.sleep(0.5)
+    return health(url, timeout=3)
 
 
 # 프로세스가 없을 때(릴레이 사망) 찾는 기본 설치 후보. 설치 Muse마다
@@ -461,6 +521,52 @@ def revive(result, proc, health_url, want, replaced=False, backup=None,
     return 1
 
 
+def revive_local(result, proc, health_url):
+    """네트워크 전에 설치된 relay.py로 먼저 띄운다(로컬 우선 기동).
+
+    성공하면 health dict, 실패하면 None. 실패 사유는 result에 남기되
+    여기서 끝내지 않는다 — 뒤이어 MANIFEST 다운로드·교체 경로가
+    한 번 더 기회를 갖는다. 포트를 다른 프로세스가 잡고 있으면
+    중복 기동하지 않는다."""
+    relay_path = Path(proc["path"])
+    result["local_first"] = True
+    try:
+        compile(relay_path.read_bytes(), str(relay_path), "exec")
+    except Exception as e:
+        result["local_first_error"] = "로컬 relay.py 문법 오류: %s" % e
+        return None
+    parsed = urllib.parse.urlparse(health_url)
+    host = parsed.hostname or "127.0.0.1"
+    port = parsed.port or int(prepare_relay_env(proc)["RELAY_PORT"])
+    if port_listening(host, port):
+        result["local_first_error"] = (
+            "포트는 점유돼 있는데 health가 응답하지 않는다. "
+            "중복 기동하지 않는다.")
+        result["error_code"] = "port_occupied_health_dead"
+        return None
+    try:
+        new_pid, log_path, method = launch_relay(proc)
+    except OSError as e:
+        result["local_first_error"] = "로컬 기동 실패: %s" % e
+        return None
+    result["new_pid"] = new_pid
+    result["log_path"] = log_path
+    result["launch_method"] = method
+    after = wait_health_any(health_url, timeout=15, pid=new_pid)
+    if not after:
+        result["local_first_error"] = (
+            "로컬 파일로 기동했지만 health가 응답하지 않는다. "
+            "로그를 확인해라.")
+        return None
+    version = str(after.get("relay_version") or after.get("version"))
+    result["action"] = "revived"
+    result["health_relay_version_after"] = version
+    result["local_first_version"] = version
+    # 뒤이어 업데이트 교체가 필요하면 이 프로세스를 멈추고 교체한다.
+    proc["pid"] = new_pid
+    return after
+
+
 def main():
     ap = argparse.ArgumentParser(description="옛 냥손 릴레이를 최신으로 교체·재시작·검증")
     ap.add_argument("--check-only", action="store_true")
@@ -492,20 +598,6 @@ def main():
             "health 버전 일치와 랑데부 비콘이 현재 공개 주소로 송출된 것"
             "(관리자 health/status의 board)으로 판정한다. 무인증 health는 "
             "버전만 나온다.")
-
-    raw_manifest = fetch_json(args.manifest_url)
-    manifest = verify_manifest_signature(raw_manifest)
-    if manifest is None:
-        result["error"] = ("MANIFEST 서명 검증 실패. 교체하지 않는다. "
-                           "서명된 MANIFEST인지 확인해라.")
-        result["error_code"] = "manifest_signature_invalid"
-        print(json.dumps(result, ensure_ascii=False))
-        return 1
-    result["manifest_signature"] = "verified"
-    result["signing_key_fingerprint"] = manifest.get(
-        "signing_key_fingerprint")
-    want = str(manifest["relay_version"])
-    result["manifest_relay_version"] = want
 
     procs = discover_relays()
     if args.pid:
@@ -555,13 +647,61 @@ def main():
     if relay_path.exists():
         file_sha = hashlib.sha256(relay_path.read_bytes()).hexdigest()
     result["file_sha256_before"] = file_sha
+
+    # 로컬 우선 기동: 죽어 있으면 네트워크 전에 설치된 파일로 띄운다.
+    alive_version = before_version
+    if before is None and relay_path.exists() \
+            and not args.check_only and not args.no_restart:
+        local = revive_local(result, proc, health_url)
+        if local:
+            before = local
+            before_version = result["local_first_version"]
+            alive_version = before_version
+            result["pid"] = proc["pid"]
+
+    def finish_deferred(reason, code):
+        """업데이트를 못 해도 살아 있는 릴레이는 성공으로 보고한다."""
+        if alive_version is not None and not args.check_only \
+                and not args.no_restart:
+            result["ok"] = True
+            result["update_deferred"] = True
+            result["update_deferred_reason"] = reason
+            result["error_code"] = code
+            result.setdefault("action", "none")
+            result["health_relay_version_after"] = alive_version
+            print(json.dumps(result, ensure_ascii=False))
+            return 0
+        result["error"] = reason
+        result["error_code"] = code
+        print(json.dumps(result, ensure_ascii=False))
+        return 1
+
+    try:
+        raw_manifest = fetch_json(args.manifest_url)
+    except Exception as e:
+        return finish_deferred(
+            "MANIFEST 다운로드 실패(재시도 %d회): %s" % (FETCH_ATTEMPTS, e),
+            "manifest_fetch_failed")
+    manifest = verify_manifest_signature(raw_manifest)
+    if manifest is None:
+        return finish_deferred(
+            "MANIFEST 서명 검증 실패. 교체하지 않는다. "
+            "서명된 MANIFEST인지 확인해라.",
+            "manifest_signature_invalid")
+    result["manifest_signature"] = "verified"
+    result["signing_key_fingerprint"] = manifest.get(
+        "signing_key_fingerprint")
+    want = str(manifest["relay_version"])
+    result["manifest_relay_version"] = want
     result["manifest_relay_sha256"] = manifest.get("relay_sha256")
 
     up_to_date = before_version == want and file_sha == manifest.get("relay_sha256")
     result["up_to_date"] = up_to_date
     if up_to_date:
         result["ok"] = True
-        result["action"] = "none"
+        # 로컬 우선으로 방금 살렸으면 revived, 원래 살아 있었으면 none.
+        result.setdefault("action", "none")
+        result["health_relay_version_after"] = want
         print(json.dumps(result, ensure_ascii=False))
         return 0
     if args.check_only:
@@ -571,17 +711,22 @@ def main():
         print(json.dumps(result, ensure_ascii=False))
         return 2
     if before is None and file_sha == manifest.get("relay_sha256") \
-            and not args.no_restart:
+            and not args.no_restart and "local_first" not in result:
         # 파일은 최신인데 health만 무응답: 교체 없이 바로 기동한다.
         return revive(result, proc, health_url, want)
 
     relay_url = urllib.parse.urljoin(args.manifest_url, manifest.get("relay_url", "relay.py"))
-    data = fetch(relay_url)
+    try:
+        data = fetch(relay_url)
+    except Exception as e:
+        return finish_deferred(
+            "relay.py 다운로드 실패(재시도 %d회): %s" % (FETCH_ATTEMPTS, e),
+            "relay_fetch_failed")
     sha = hashlib.sha256(data).hexdigest()
     if sha != manifest.get("relay_sha256"):
-        result["error"] = "내려받은 relay.py 해시가 MANIFEST와 다르다. 교체하지 않는다."
-        print(json.dumps(result, ensure_ascii=False))
-        return 1
+        return finish_deferred(
+            "내려받은 relay.py 해시가 MANIFEST와 다르다. 교체하지 않는다.",
+            "relay_hash_mismatch")
     with tempfile.NamedTemporaryFile("wb", suffix=".py", delete=False) as tf:
         tf.write(data)
         tmp_check = tf.name
@@ -589,9 +734,9 @@ def main():
         chk = subprocess.run([sys.executable, tmp_check, "--check"],
                              capture_output=True, timeout=30)
         if chk.returncode != 0:
-            result["error"] = "새 relay.py --check 실패. 교체하지 않는다."
-            print(json.dumps(result, ensure_ascii=False))
-            return 1
+            return finish_deferred(
+                "새 relay.py --check 실패. 교체하지 않는다.",
+                "relay_check_failed")
     finally:
         os.unlink(tmp_check)
 
@@ -616,7 +761,10 @@ def main():
     if proc["pid"]:
         stop(proc["pid"])
         # 워치독이 새 파일로 먼저 되살렸으면 그걸로 충분하다.
-        after = wait_health(health_url, want, timeout=8)
+        # 로컬 우선으로 방금 띄운 프로세스를 멈춘 경우엔 워치독이
+        # 끼어들 틈이 거의 없어 짧게만 기다린다(keepalive 45초 예산).
+        after = wait_health(health_url, want,
+                            timeout=3 if result.get("local_first") else 8)
         if after and str(after.get("relay_version")
                          or after.get("version")) == want:
             result["ok"] = True

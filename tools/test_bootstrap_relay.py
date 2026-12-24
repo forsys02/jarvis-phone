@@ -229,6 +229,135 @@ class JarvisPhoneRelayDirReviveTest(unittest.TestCase):
                         pass
 
 
+class FetchRetryTest(unittest.TestCase):
+    """IncompleteRead 재시도: 2026-12-25 03:18·05:50 실측 재현."""
+
+    def test_incomplete_read_retried_then_success(self):
+        import http.client
+        from unittest import mock
+
+        class Resp:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            def read(self):
+                return b"ok-body"
+
+        calls = []
+
+        def flaky(req, timeout=None):
+            calls.append(1)
+            if len(calls) < 3:
+                raise http.client.IncompleteRead(b"partial")
+            return Resp()
+
+        with mock.patch.object(boot.urllib.request, "urlopen", flaky):
+            data = boot.fetch(
+                "https://forsys02.github.io/jarvis-phone/MANIFEST.json",
+                sleep=lambda s: None)
+        self.assertEqual(data, b"ok-body")
+        self.assertEqual(len(calls), 3)
+
+    def test_404_not_retried(self):
+        import urllib.error
+        from unittest import mock
+        calls = []
+
+        def not_found(req, timeout=None):
+            calls.append(1)
+            raise urllib.error.HTTPError(req.full_url, 404, "nf", {}, None)
+
+        with mock.patch.object(boot.urllib.request, "urlopen", not_found):
+            with self.assertRaises(urllib.error.HTTPError):
+                boot.fetch("https://forsys02.github.io/jarvis-phone/x",
+                           sleep=lambda s: None)
+        self.assertEqual(len(calls), 1)
+
+    def test_exhausts_attempts(self):
+        import http.client
+        from unittest import mock
+        calls = []
+
+        def always(req, timeout=None):
+            calls.append(1)
+            raise http.client.IncompleteRead(b"")
+
+        with mock.patch.object(boot.urllib.request, "urlopen", always):
+            with self.assertRaises(http.client.IncompleteRead):
+                boot.fetch("https://forsys02.github.io/jarvis-phone/x",
+                           sleep=lambda s: None)
+        self.assertEqual(len(calls), boot.FETCH_ATTEMPTS)
+
+
+class LocalFirstTest(unittest.TestCase):
+    """MANIFEST를 못 받아도 로컬 relay.py로 먼저 살린다."""
+
+    def _run_bootstrap(self, install, home, port, manifest_url):
+        env = dict(os.environ)
+        env.update({"HOME": str(home), "RELAY_PORT": str(port),
+                    "RELAY_BOARD": "0", "RELAY_AUTOUPDATE": "0"})
+        env.pop("NYANGSON_RELAY_PATH", None)
+        env.pop("RELAY_PATH", None)
+        return subprocess.run(
+            [sys.executable, str(ROOT / "tools/bootstrap_relay.py"),
+             "--relay-path", str(install / "relay.py"),
+             "--manifest-url", manifest_url],
+            capture_output=True, text=True, env=env, timeout=90)
+
+    def test_dead_relay_revived_locally_when_manifest_unreachable(self):
+        port = free_port()
+        dead_manifest_port = free_port()
+        with tempfile.TemporaryDirectory() as td:
+            home = Path(td)
+            install = home / "jarvis-phone-relay"
+            install.mkdir(parents=True)
+            shutil.copy(ROOT / "docs/relay.py", install / "relay.py")
+            (install / "relay_data.json").write_text("{}")
+            (install / "run-relay.sh").write_text(
+                "#!/bin/sh\nexec python3 \"$(dirname \"$0\")/relay.py\"\n")
+            proc = self._run_bootstrap(
+                install, home, port,
+                "http://127.0.0.1:%d/MANIFEST.json" % dead_manifest_port)
+            result = json.loads(proc.stdout.strip().splitlines()[-1])
+            try:
+                self.assertEqual(proc.returncode, 0,
+                                 proc.stdout + proc.stderr)
+                self.assertTrue(result["ok"])
+                self.assertTrue(result["local_first"])
+                self.assertEqual(result["action"], "revived")
+                self.assertTrue(result["update_deferred"])
+                self.assertEqual(result["error_code"],
+                                 "manifest_fetch_failed")
+                with urllib.request.urlopen(
+                        "http://127.0.0.1:%d/health" % port,
+                        timeout=5) as r:
+                    self.assertTrue(json.loads(r.read().decode())["ok"])
+            finally:
+                if result.get("new_pid"):
+                    try:
+                        os.killpg(os.getpgid(result["new_pid"]), 9)
+                    except (ProcessLookupError, PermissionError):
+                        pass
+
+    def test_no_local_file_and_manifest_unreachable_fails(self):
+        port = free_port()
+        dead_manifest_port = free_port()
+        with tempfile.TemporaryDirectory() as td:
+            home = Path(td)
+            install = home / "jarvis-phone-relay"
+            install.mkdir(parents=True)
+            proc = self._run_bootstrap(
+                install, home, port,
+                "http://127.0.0.1:%d/MANIFEST.json" % dead_manifest_port)
+            result = json.loads(proc.stdout.strip().splitlines()[-1])
+            self.assertEqual(proc.returncode, 1, proc.stdout)
+            self.assertFalse(result["ok"])
+            self.assertEqual(result["error_code"], "manifest_fetch_failed")
+
+
 class PortGuardTest(unittest.TestCase):
     def test_port_occupied_health_dead_no_duplicate_launch(self):
         with tempfile.TemporaryDirectory() as td:

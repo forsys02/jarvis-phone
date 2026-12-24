@@ -18,7 +18,9 @@
   끄려면 NYANGSON_MIRROR=0 또는 --no-mirror.
 - 죽어 있으면: 설치·업데이트 때 서명 MANIFEST 해시로 검증해 같은 폴더
   (~/.config/nyangson/)에 둔 로컬 bootstrap_relay.py를 실행해 되살리고
-  health를 재확인한다. 매분 외부에서 받아오지 않는다.
+  health를 재확인한다. 매분 외부에서 받아오지 않는다. bootstrap은
+  설치된 relay.py로 먼저 띄우고(로컬 우선) 다운로드는 재시도하며,
+  다운로드가 실패해도 살아난 릴레이는 그대로 두고 업데이트만 연기한다.
 - 단일 비행 잠금: 앞 실행이 아직 돌고 있으면 겹쳐 실행하지 않고
   {"ok": true, "skipped": "locked"}로 즉시 종료한다.
 - 종료 코드: 0 = 정상/복구됨/건너뜀(크론은 조용히 종료),
@@ -40,9 +42,12 @@ import time
 import urllib.request
 from pathlib import Path
 
-KEEPALIVE_VERSION = "2"
+KEEPALIVE_VERSION = "3"
 HEALTH_TIMEOUT = 2.0
-BOOTSTRAP_TIMEOUT = 45.0
+# bootstrap은 로컬 우선 기동(최대 15초) 뒤 MANIFEST·relay.py
+# 다운로드를 재시도하므로 45초로는 중간에 잘릴 수 있다. 단일 비행
+# 잠금이 겹침을 막으니 90초까지 기다린다(다음 분 실행은 건너뜀).
+BOOTSTRAP_TIMEOUT = 90.0
 RECHECK_SECONDS = 10.0
 MIRROR_TIMEOUT = 20.0
 
