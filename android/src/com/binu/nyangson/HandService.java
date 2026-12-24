@@ -15,6 +15,7 @@ import org.json.JSONObject;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -23,9 +24,10 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.regex.Pattern;
 
 /**
  * 접근성 손. snapshot / tap_text / tap_xy / type_text / back / home / open_app / wait 실행.
@@ -84,20 +86,229 @@ public class HandService extends AccessibilityService {
         return System.currentTimeMillis() - started;
     }
 
-    /** 이 텍스트를 가진 것은 절대 누르지 않는다. */
+    /**
+     * 이 텍스트를 가진 것은 절대 누르지 않는다 (하드 위험).
+     * "확인"은 여기 넣지 않는다: 일반 다이얼로그 닫기·설치 모드 허용
+     * 라벨이라 무조건 막으면 정상 동선이 깨진다. 대신 확인/예/승인류는
+     * 화면 문맥(위험 메시지, 취소+금액 등)이 있을 때만 막는다
+     * (confirmationDangerContext). "동의"는 약관·개인정보 최종 동의라
+     * 하드로 막는다. "주문"은 주문내역 같은 조회 메뉴와 구분해
+     * 단독/주문하기/바로주문/주문확정만 막는다.
+     */
     private static final String[] DANGER = {
             "구매", "결제", "삭제", "송금", "비밀번호", "패스워드", "인증번호",
-            "이체", "출금", "주문하기", "바로구매", "탈퇴", "초기화",
-            "password", "passwd", "pay now", "purchase", "delete", "transfer"
+            "이체", "출금", "주문하기", "바로구매", "바로주문", "주문확정",
+            "탈퇴", "초기화", "구입", "동의", "환불", "해지하기", "해지신청",
+            "본인인증",
+            "password", "passwd", "passcode", "verification code"
+    };
+
+    /**
+     * 영어 위험 단어. 부분 문자열로 보면 display의 pay 같은 오탐이 나므로
+     * 단어 경계로 본다. buy/pay 단독 버튼, payment, checkout 등을 잡는다.
+     */
+    private static final Pattern DANGER_EN = Pattern.compile(
+            "\\b(buy|pay|payment|payments|purchase|purchasing|checkout"
+                    + "|delete|transfer|withdraw|withdrawal|agree"
+                    + "|subscribe|unsubscribe)\\b"
+                    + "|\\b(place order|order now|pay now|send money)\\b");
+
+    /** 조회 메뉴는 위험 행위가 아니다: "결제 내역", "주문 조회" 등. */
+    private static final Pattern HISTORY_VIEW = Pattern.compile(
+            "^(구매|결제|주문|구입|삭제|송금|이체|환불)\\s*"
+                    + "(내역|조회|기록|목록|현황)(\\s*(보기|확인))?$");
+
+    /**
+     * 문맥 조건부 확인 라벨. 단독으로는 허용하고, 위험 화면 문맥에서만
+     * 막는다. 동의/agree는 하드 위험이라 여기 없다.
+     */
+    private static final String[] CONFIRM_LABELS = {
+            "확인", "확인하기", "예", "네", "승인", "승인하기", "허용",
+            "ok", "yes", "confirm", "allow", "accept"
     };
 
     static boolean isDangerous(String s) {
         if (s == null) return false;
-        String low = s.toLowerCase(Locale.ROOT);
+        String t = s.trim();
+        if (t.isEmpty()) return false;
+        if (HISTORY_VIEW.matcher(t).matches()) return false;
+        String low = t.toLowerCase(Locale.ROOT);
         for (String d : DANGER) {
             if (low.contains(d)) return true;
         }
-        return false;
+        if (DANGER_EN.matcher(low).find()) return true;
+        // 주문 단독 버튼만. 주문내역/주문조회는 위 조회 메뉴 예외로 통과.
+        return t.equals("주문") || t.startsWith("주문 및")
+                || low.equals("order");
+    }
+
+    static boolean isConfirmationLabel(String s) {
+        if (s == null) return false;
+        String t = s.trim().toLowerCase(Locale.ROOT);
+        for (String c : CONFIRM_LABELS) {
+            if (t.equals(c)) return true;
+        }
+        return t.startsWith("확인하고") || t.startsWith("확인 및")
+                || t.startsWith("승인하고") || t.startsWith("confirm and")
+                || t.startsWith("confirm &");
+    }
+
+    /** 노드 하나의 text/desc/hint 중 하드 위험 라벨. 없으면 null. */
+    private static String labelDanger(AccessibilityNodeInfo n, boolean includeText) {
+        if (includeText && !n.isPassword()) {
+            String text = str(n.getText());
+            if (isDangerous(text)) return text;
+        }
+        String desc = str(n.getContentDescription());
+        if (isDangerous(desc)) return desc;
+        String hint = str(n.getHintText());
+        if (isDangerous(hint)) return hint;
+        return null;
+    }
+
+    /**
+     * 탭 대상의 text/desc/hint 전부와, 실제로 클릭되는 조상(첫 클릭 가능
+     * 조상, 최대 6단계)까지의 라벨을 전부 검사한다. 자식 라벨은 안전해
+     * 보여도 조상 카드/버튼 라벨이 "결제"면 우회로 누를 수 없다.
+     */
+    private static String tapDangerLabel(AccessibilityNodeInfo node,
+                                         boolean includeNodeText) {
+        String danger = labelDanger(node, includeNodeText);
+        if (danger != null) return danger;
+        AccessibilityNodeInfo cur = node.getParent();
+        for (int depth = 0; depth < 6 && cur != null; depth++) {
+            danger = labelDanger(cur, true);
+            boolean clickable = cur.isClickable();
+            AccessibilityNodeInfo parent = danger == null && !clickable && depth < 5
+                    ? cur.getParent() : null;
+            cur.recycle();
+            if (danger != null) return danger;
+            if (clickable) return null;  // 클릭되는 조상까지만 본다
+            cur = parent;
+        }
+        return null;
+    }
+
+    /** 화면 전체 스캔 결과 (좌표 탭·확인 문맥 판단 공용). */
+    private static final class ScreenScan {
+        String hardLabel;        // 클릭 가능 또는 짧은 라벨의 하드 위험
+        String messageDanger;    // 비클릭 메시지 문구의 하드 위험
+        String clickableDanger;  // 클릭 가능 노드의 하드 위험
+        String confirmLabel;     // 클릭 가능한 확인/예/승인류 라벨
+        boolean hasCancel;
+        boolean hasMoney;
+    }
+
+    private static final Pattern MONEY_RE = Pattern.compile(
+            ".*(\\d[\\d,.]*\\s*(만|억)?\\s*원|₩\\s*\\d|KRW\\s*\\d"
+                    + "|\\$\\s*\\d).*");
+
+    private ScreenScan scanScreen(AccessibilityNodeInfo root) {
+        ScreenScan scan = new ScreenScan();
+        Rect screen = new Rect();
+        root.getBoundsInScreen(screen);
+        ArrayDeque<AccessibilityNodeInfo> queue = new ArrayDeque<>();
+        queue.add(AccessibilityNodeInfo.obtain(root));
+        int visited = 0;
+        while (!queue.isEmpty() && visited < 2000) {
+            AccessibilityNodeInfo n = queue.poll();
+            visited++;
+            Rect b = new Rect();
+            n.getBoundsInScreen(b);
+            boolean visible = b.width() > 0 && b.height() > 0
+                    && (screen.width() <= 0 || Rect.intersects(screen, b));
+            if (visible) {
+                String[] labels = {
+                        n.isPassword() ? "" : str(n.getText()),
+                        str(n.getContentDescription())};
+                for (String label : labels) {
+                    if (label.isEmpty()) continue;
+                    if (!scan.hasMoney && MONEY_RE.matcher(label).matches()) {
+                        scan.hasMoney = true;
+                    }
+                    if (isDangerous(label)) {
+                        if (n.isClickable()) {
+                            if (scan.clickableDanger == null) scan.clickableDanger = label;
+                            if (scan.hardLabel == null) scan.hardLabel = label;
+                        } else {
+                            if (label.length() <= 60 && scan.hardLabel == null) {
+                                scan.hardLabel = label;
+                            }
+                            if (label.length() <= 200 && scan.messageDanger == null) {
+                                scan.messageDanger = label;
+                            }
+                        }
+                    }
+                    if (n.isClickable()) {
+                        String low = label.toLowerCase(Locale.ROOT);
+                        if (label.equals("취소") || label.equals("아니요")
+                                || label.equals("아니오")
+                                || low.equals("cancel") || low.equals("no")) {
+                            scan.hasCancel = true;
+                        }
+                        if (scan.confirmLabel == null && isConfirmationLabel(label)) {
+                            scan.confirmLabel = label;
+                        }
+                    }
+                }
+            }
+            for (int i = 0; i < n.getChildCount(); i++) {
+                AccessibilityNodeInfo child = n.getChild(i);
+                if (child != null) queue.add(child);
+            }
+            n.recycle();
+        }
+        while (!queue.isEmpty()) queue.poll().recycle();
+        return scan;
+    }
+
+    /**
+     * 확인/예/승인 버튼을 막아야 하는 화면 문맥인가.
+     * 위험 메시지가 있거나, 취소 버튼과 함께 금액/위험 버튼이 있는
+     * 최종 확인 다이얼로그 모양이면 문맥 라벨을 반환한다.
+     * 일반 확인(팝업 닫기 등)은 문맥이 없어 통과한다.
+     */
+    private String confirmationDangerContext(AccessibilityNodeInfo root) {
+        ScreenScan scan = scanScreen(root);
+        if (scan.messageDanger != null) return scan.messageDanger;
+        if (scan.hasCancel && scan.clickableDanger != null) {
+            return scan.clickableDanger;
+        }
+        if (scan.hasCancel && scan.hasMoney) return "금액 확인";
+        return null;
+    }
+
+    /**
+     * 좌표 탭(tap_xy·adb input tap/swipe) 화면 단위 검사.
+     * 좌표는 무엇을 누르는지 라벨로 특정할 수 없으므로, 현재 화면에
+     * 위험 라벨이 하나라도 있으면 좌표 탭 전체를 거부한다.
+     * 냥손 자기 화면도 거부한다(설치 도움·부스터 허용·페어링 동의는
+     * 본인이 직접 눌러야 한다). 활성 창이 없으면 검증 불가라 거부한다.
+     * 반환값이 null이면 좌표 탭 가능.
+     */
+    String screenDangerForCoordinateTap() {
+        AccessibilityNodeInfo root = getRootInActiveWindow();
+        if (root == null) {
+            throw new SecurityException("danger_guard_no_active_window");
+        }
+        try {
+            if (getPackageName().equals(str(root.getPackageName()))) {
+                return "냥손 앱 화면";
+            }
+            ScreenScan scan = scanScreen(root);
+            if (scan.hardLabel != null) return scan.hardLabel;
+            if (scan.messageDanger != null) return scan.messageDanger;
+            if (scan.confirmLabel != null && scan.hasCancel && scan.hasMoney) {
+                return scan.confirmLabel + " (금액 확인 화면)";
+            }
+            return null;
+        } finally {
+            root.recycle();
+        }
+    }
+
+    private boolean isOwnPackage(AccessibilityNodeInfo root) {
+        return root != null && getPackageName().equals(str(root.getPackageName()));
     }
 
     @Override
@@ -414,17 +625,37 @@ public class HandService extends AccessibilityService {
         if (isDangerous(query)) throw new SecurityException("danger_guard: " + query);
         AccessibilityNodeInfo root = getRootInActiveWindow();
         if (root == null) throw new IllegalStateException("no_active_window");
+        if (isOwnPackage(root)) {
+            // 냥손 자기 화면의 버튼(설치 도움 시작·부스터 허용·페어링
+            // 동의 등)은 릴레이가 대신 누를 수 없다. 본인 직접 조작만.
+            root.recycle();
+            throw new SecurityException("own_app_tap_blocked");
+        }
         AccessibilityNodeInfo found = findByText(root, query, exact);
         if (found == null) {
             root.recycle();
             throw new IllegalStateException("not_found: " + query);
         }
-        String matched = str(found.getText());
-        if (matched.isEmpty()) matched = str(found.getContentDescription());
-        if (isDangerous(matched)) {
+        String text = str(found.getText());
+        String desc = str(found.getContentDescription());
+        String matched = text.isEmpty() ? desc : text;
+        // text/desc/hint와 클릭 조상 라벨 전부 검사한다. 한쪽만 보면
+        // desc가 "확인"이고 조상이 "결제"인 버튼으로 우회할 수 있다.
+        String danger = tapDangerLabel(found, true);
+        if (danger != null) {
             found.recycle();
             root.recycle();
-            throw new SecurityException("danger_guard: " + matched);
+            throw new SecurityException("danger_guard: " + danger);
+        }
+        // 확인/예/승인류는 위험 화면 문맥에서만 막는다(일반 확인 통과).
+        if (isConfirmationLabel(text) || isConfirmationLabel(desc)) {
+            String context = confirmationDangerContext(root);
+            if (context != null) {
+                found.recycle();
+                root.recycle();
+                throw new SecurityException(
+                        "danger_guard_confirmation_context: " + context);
+            }
         }
         Rect b = new Rect();
         found.getBoundsInScreen(b);
@@ -476,6 +707,10 @@ public class HandService extends AccessibilityService {
         for (String t : tokens) if (t.length() > key.length()) key = t;
         AccessibilityNodeInfo root = getRootInActiveWindow();
         if (root == null) throw new IllegalStateException("no_active_window");
+        if (isOwnPackage(root)) {
+            root.recycle();
+            throw new SecurityException("own_app_tap_blocked");
+        }
         try {
             Rect rootBounds = new Rect();
             root.getBoundsInScreen(rootBounds);
@@ -499,7 +734,8 @@ public class HandService extends AccessibilityService {
                         && (text.contains(key) || desc.contains(key)
                                 || (hasPriceSignal(text + " " + desc)
                                         && anyToken(text + " " + desc, tokens)))
-                        && !isDangerous(label) && !isDangerous(desc);
+                        && !isDangerous(label) && !isDangerous(desc)
+                        && tapDangerLabel(n, true) == null;
                 if (candidate) {
                     int score = 50;
                     boolean all = true;
@@ -529,6 +765,14 @@ public class HandService extends AccessibilityService {
                 n.recycle();
             }
             if (best == null) throw new IllegalStateException("not_found: " + key);
+            if (isConfirmationLabel(bestLabel)) {
+                String context = confirmationDangerContext(root);
+                if (context != null) {
+                    best.recycle();
+                    throw new SecurityException(
+                            "danger_guard_confirmation_context: " + context);
+                }
+            }
             String method = clickNodeOrAncestor(best);
             best.recycle();
             boolean clicked = method != null;
@@ -593,12 +837,12 @@ public class HandService extends AccessibilityService {
     }
 
     JSONObject tapXy(int x, int y) throws Exception {
-        // 좌표 아래 노드의 글자가 위험하면 좌표 탭으로도 우회 못 한다.
-        AccessibilityNodeInfo root = getRootInActiveWindow();
-        if (root != null) {
-            String danger = dangerTextAt(root, x, y);
-            root.recycle();
-            if (danger != null) throw new SecurityException("danger_guard: " + danger);
+        // 화면 단위 검사: 현재 화면에 위험 라벨이 있으면 좌표가 어디든
+        // 거부한다. 좌표 아래 노드만 보면 라벨 없는 캔버스 버튼이나
+        // 조상 라벨로 우회할 수 있다.
+        String danger = screenDangerForCoordinateTap();
+        if (danger != null) {
+            throw new SecurityException("danger_guard_screen: " + danger);
         }
         if (!dispatchTap(x, y)) throw new IllegalStateException("tap_failed_xy");
         JSONObject out = new JSONObject();
@@ -659,12 +903,19 @@ public class HandService extends AccessibilityService {
         if (field == null) throw new IllegalStateException("editable_not_found"
                 + (target == null || target.isEmpty() ? "" : ": " + target));
         try {
+            if (getPackageName().equals(curPkg)) {
+                // 냥손 자기 화면 입력칸(페어링 코드 등)은 본인 직접 입력만.
+                throw new SecurityException("own_app_input_blocked");
+            }
             if (field.isPassword()) {
                 throw new SecurityException("danger_blocked_password_field");
             }
-            String label = str(field.getContentDescription());
-            if (label.isEmpty()) label = str(field.getHintText());
-            if (isDangerous(label)) throw new SecurityException("danger_guard: " + label);
+            // desc/hint 둘 다 + 조상 라벨까지. 입력값(text) 자체는 검사하지
+            // 않는다(검색어에 "구매"가 들어가는 정상 입력과 구분).
+            String danger = tapDangerLabel(field, false);
+            if (danger != null) {
+                throw new SecurityException("danger_guard: " + danger);
+            }
 
             String existing = str(field.getText());
             String hint = str(field.getHintText());
@@ -866,34 +1117,6 @@ public class HandService extends AccessibilityService {
         return best;
     }
 
-    private String dangerTextAt(AccessibilityNodeInfo root, int x, int y) {
-        ArrayDeque<AccessibilityNodeInfo> queue = new ArrayDeque<>();
-        queue.add(AccessibilityNodeInfo.obtain(root));
-        String found = null;
-        while (!queue.isEmpty()) {
-            AccessibilityNodeInfo n = queue.poll();
-            Rect b = new Rect();
-            n.getBoundsInScreen(b);
-            if (b.contains(x, y)) {
-                String text = n.isPassword() ? "" : str(n.getText());
-                String desc = str(n.getContentDescription());
-                if (isDangerous(text)) found = text;
-                else if (isDangerous(desc)) found = desc;
-                for (int i = 0; i < n.getChildCount(); i++) {
-                    AccessibilityNodeInfo child = n.getChild(i);
-                    if (child != null) queue.add(child);
-                }
-            }
-            n.recycle();
-        }
-        return found;
-    }
-
-    private void drain(ArrayDeque<AccessibilityNodeInfo> queue) {
-        while (!queue.isEmpty()) queue.poll().recycle();
-    }
-
-
     // ---------- scroll / deep link ----------
 
     /** direction: down/up/left/right. 스크롤 가능한 노드 액션 우선, 안 되면 스와이프 제스처. */
@@ -991,7 +1214,43 @@ public class HandService extends AccessibilityService {
         return ok[0];
     }
 
-    /** 딥링크 열기. 위험 스킴(file/content/intent/javascript 등)은 거부. */
+    /**
+     * 딥링크 허용 스킴. 기본 거부(allowlist)라 새 앱 스킴은 여기 없으면
+     * 열리지 않는다. 자기 스킴(nyangson://pair 등)은 당연히 없고,
+     * file/content/intent/javascript/data/blob/about/package 등도 없다.
+     * http는 https로 대체 가능해 넣지 않는다.
+     * tel/sms/mailto는 작성/다이얼 화면까지만 열고, 발신·전송 탭은
+     * 위험 가드와 본인 확인을 거친다.
+     */
+    private static final Set<String> DEEP_LINK_SCHEMES = new HashSet<>(Arrays.asList(
+            "https", "tel", "sms", "smsto", "mailto", "geo", "market",
+            "vnd.youtube", "youtube", "spotify", "nmap", "kakaomap"));
+
+    /** 릴레이 변환 단계에서도 같은 검사를 쓰기 위한 정적 판정. */
+    static boolean deepLinkAllowed(String uri) {
+        if (uri == null) return false;
+        String trimmed = uri.trim();
+        if (trimmed.isEmpty() || trimmed.length() > 2048) return false;
+        for (int i = 0; i < trimmed.length(); i++) {
+            char c = trimmed.charAt(i);
+            if (c <= ' ' || c == 0x7f) return false;
+        }
+        // 리다이렉트 파라미터에 자기 스킴을 숨겨 페어링 링크로 튀는 우회 차단.
+        String low = trimmed.toLowerCase(Locale.ROOT);
+        if (low.contains("nyangson:")) return false;
+        int colon = trimmed.indexOf(':');
+        if (colon <= 0) return false;
+        String scheme = trimmed.substring(0, colon).toLowerCase(Locale.ROOT);
+        if (!scheme.matches("[a-z][a-z0-9+.-]*")) return false;
+        if (!DEEP_LINK_SCHEMES.contains(scheme)) return false;
+        if ("https".equals(scheme)) {
+            // 호스트 없는 https와 userinfo 눈속임(https://user@host) 거부.
+            return PairingLink.isHttpsUrl(trimmed);
+        }
+        return true;
+    }
+
+    /** 딥링크 열기. 허용 목록 밖 스킴과 자기 스킴은 거부. */
     JSONObject deepLink(String uri) throws Exception {
         if (uri == null || uri.trim().isEmpty() || uri.length() > 2048) {
             throw new IllegalArgumentException("bad_uri");
@@ -999,11 +1258,10 @@ public class HandService extends AccessibilityService {
         Uri parsed = Uri.parse(uri.trim());
         String scheme = parsed.getScheme() == null ? ""
                 : parsed.getScheme().toLowerCase(Locale.ROOT);
-        String[] blocked = {"file", "content", "intent", "javascript", "data", "blob", "about"};
-        for (String b : blocked) {
-            if (b.equals(scheme)) throw new SecurityException("danger_blocked_scheme: " + scheme);
-        }
         if (scheme.isEmpty()) throw new IllegalArgumentException("bad_uri_scheme");
+        if (!deepLinkAllowed(uri)) {
+            throw new SecurityException("danger_blocked_scheme: " + scheme);
+        }
         Intent intent = new Intent(Intent.ACTION_VIEW, parsed);
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         try {

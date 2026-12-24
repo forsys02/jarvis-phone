@@ -272,6 +272,11 @@ final class JobExecutor {
                 if (uri.isEmpty() || uri.length() > 2048) {
                     throw new IllegalArgumentException("bad_uri");
                 }
+                if (!HandService.deepLinkAllowed(uri)) {
+                    int colon = uri.indexOf(':');
+                    throw new SecurityException("danger_blocked_scheme: "
+                            + (colon > 0 ? uri.substring(0, colon) : "unknown"));
+                }
                 step.put("action", "deep_link");
                 step.put("uri", uri);
                 break;
@@ -478,7 +483,7 @@ final class JobExecutor {
             if (hand != null && !observe.isEmpty() && !"none".equals(observe)) {
                 try {
                     result.put("observation", InstallMode.active(ctx)
-                            ? hand.snapshotSummary()
+                            ? installModeSnapshot(ctx, hand, false)
                             : hand.snapshot(observe, 0));
                     result.put("observe", observe);
                 } catch (Exception ignored) {}
@@ -496,7 +501,7 @@ final class JobExecutor {
                         && !msg.startsWith("stale_generation")) {
                     try {
                         result.put("observation", InstallMode.active(ctx)
-                                ? hand.snapshotSummary()
+                                ? installModeSnapshot(ctx, hand, false)
                                 : hand.snapshot("compact", 0));
                     } catch (Exception ignored) {}
                 }
@@ -593,12 +598,31 @@ final class JobExecutor {
             }
             String cur = hand.currentPackage();
             if (("snapshot".equals(action) || "wait_text".equals(action)
-                    || "tap_text".equals(action) || "back".equals(action))
+                    || "tap_text".equals(action) || "back".equals(action)
+                    || "scroll".equals(action))
                     && InstallMode.packageAllowed(cur)) {
                 return;  // 허용 전이 안에서는 창 가드 완화
             }
             if ("snapshot".equals(action) && !InstallMode.packageAllowed(cur)) {
-                return;  // runStep에서 패키지만 보고하고 멈춘다
+                return;  // installModeSnapshot에서 패키지만 보고하고 멈춘다
+            }
+            // 허용 패키지 밖 화면은 읽지도(wait_text 오라클), 누르지도,
+            // 스크롤하지도 않는다. back/home 탈출과 deep_link(스킴
+            // 허용목록 통과분), 허용 패키지 open_app만 예외다.
+            if (("wait_text".equals(action) || "tap_text".equals(action)
+                    || "scroll".equals(action))
+                    && !InstallMode.packageAllowed(cur)) {
+                throw new SecurityException(
+                        "install_mode_outside_allowlist: " + cur);
+            }
+            if ("open_app".equals(action)
+                    && !InstallMode.packageAllowed(step.optString("pkg", ""))) {
+                throw new SecurityException("install_mode_outside_allowlist: "
+                        + step.optString("pkg", ""));
+            }
+            if ("open_app".equals(action) || "back".equals(action)
+                    || "home".equals(action)) {
+                return;  // 허용 패키지 열기/탈출은 창 가드 완화 대상
             }
         }
         if (targetPkg.isEmpty() || hand == null) return;
@@ -618,6 +642,37 @@ final class JobExecutor {
         }
     }
 
+    /**
+     * 설치 모드 요약 snapshot 단일 경로. 명시 snapshot·observe·실패 관찰·
+     * 체크포인트가 전부 여기를 거친다: 허용 패키지 밖이면 화면 내용 없이
+     * 패키지명만 보내고, 30회 상한은 어느 경로든 공통으로 센다.
+     * 예전에는 observe/체크포인트가 allowlist와 상한을 모두 우회했다.
+     */
+    private static JSONObject installModeSnapshot(Context ctx, HandService hand,
+                                                  boolean enforceInterval)
+            throws Exception {
+        String cur = hand.currentPackage();
+        InstallMode.consumeSnapshot(ctx, enforceInterval);
+        if (!InstallMode.packageAllowed(cur)) {
+            JSONObject out = new JSONObject();
+            out.put("ok", false);
+            out.put("mode", "summary");
+            out.put("pkg", cur == null ? JSONObject.NULL : cur);
+            out.put("nodes", new JSONArray());
+            out.put("error", "install_mode_outside_allowlist");
+            out.put("install_mode", true);
+            out.put("install_mode_remaining_ms", InstallMode.remainingMs(ctx));
+            out.put("install_mode_snapshots_used", InstallMode.snapshotsUsed(ctx));
+            return out;
+        }
+        JSONObject summary = hand.snapshotSummary();
+        summary.put("ok", true);
+        summary.put("install_mode", true);
+        summary.put("install_mode_remaining_ms", InstallMode.remainingMs(ctx));
+        summary.put("install_mode_snapshots_used", InstallMode.snapshotsUsed(ctx));
+        return summary;
+    }
+
     private static JSONObject runStep(Context ctx, HandService hand, String action,
                                       JSONObject step, StopCheck stop, String routineId)
             throws Exception {
@@ -631,24 +686,7 @@ final class JobExecutor {
         switch (action) {
             case "snapshot":
                 if (InstallMode.active(ctx)) {
-                    String cur = hand.currentPackage();
-                    if (!InstallMode.packageAllowed(cur)) {
-                        JSONObject out = new JSONObject();
-                        out.put("ok", false);
-                        out.put("mode", "summary");
-                        out.put("pkg", cur == null ? JSONObject.NULL : cur);
-                        out.put("nodes", new JSONArray());
-                        out.put("error", "install_mode_outside_allowlist");
-                        out.put("install_mode_remaining_ms", InstallMode.remainingMs(ctx));
-                        return out;
-                    }
-                    InstallMode.consumeSnapshot(ctx);
-                    JSONObject summary = hand.snapshotSummary();
-                    summary.put("ok", true);
-                    summary.put("install_mode", true);
-                    summary.put("install_mode_remaining_ms", InstallMode.remainingMs(ctx));
-                    summary.put("install_mode_snapshots_used", InstallMode.snapshotsUsed(ctx));
-                    return summary;
+                    return installModeSnapshot(ctx, hand, true);
                 }
                 return hand.snapshot(step.optString("mode", "full"),
                         step.optInt("max_nodes", 0));
@@ -735,7 +773,9 @@ final class JobExecutor {
         }
         RelayClient client = new RelayClient(Config.relayUrl(ctx), Config.deviceToken(ctx),
                 Config.appVersion(ctx));
-        JSONObject snapshot = hand == null ? null : (InstallMode.active(ctx) ? hand.snapshotSummary() : hand.snapshot("compact", 0));
+        JSONObject snapshot = hand == null ? null : (InstallMode.active(ctx)
+                ? installModeSnapshot(ctx, hand, false)
+                : hand.snapshot("compact", 0));
         String cpId = client.postCheckpoint(routineId, question, snapshot);
         out.put("checkpoint_id", cpId);
         long deadline = System.currentTimeMillis() + timeoutSec * 1000L;

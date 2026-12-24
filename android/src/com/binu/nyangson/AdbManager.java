@@ -218,6 +218,44 @@ final class AdbManager extends AbsAdbConnectionManager {
             Pattern.compile("^cmd package list packages$"),
     };
 
+    /**
+     * keyevent 허용 키. 숫자·문자 키는 PIN/비밀번호 타이핑 우회라 거부하고,
+     * 전원(26)·삭제(67) 등도 거부한다. 탐색/미디어/볼륨/뒤로/홈만 허용.
+     * 활성화 키(엔터/DPAD_CENTER)는 shell()에서 화면 위험 검사를 거친다.
+     */
+    private static final java.util.Set<Integer> SAFE_KEYEVENTS =
+            new java.util.HashSet<>(java.util.Arrays.asList(
+                    3,    // HOME
+                    4,    // BACK
+                    19, 20, 21, 22,  // DPAD up/down/left/right
+                    24, 25, 164,     // VOLUME up/down/mute
+                    61,   // TAB
+                    82,   // MENU
+                    84,   // SEARCH
+                    85, 86, 87, 88, 89, 90,  // MEDIA play-pause/stop/next/prev/rw/ff
+                    92, 93,          // PAGE up/down
+                    111,  // ESCAPE
+                    122, 123,        // MOVE home/end
+                    187));           // APP_SWITCH
+    private static final java.util.Set<Integer> ACTIVATION_KEYEVENTS =
+            new java.util.HashSet<>(java.util.Arrays.asList(
+                    23,   // DPAD_CENTER
+                    66,   // ENTER
+                    160)); // NUMPAD_ENTER
+
+    private static Integer keyeventCode(String cmd) {
+        String[] parts = cmd.split("\\s+");
+        if (parts.length == 3 && "input".equals(parts[0])
+                && "keyevent".equals(parts[1])) {
+            try {
+                return Integer.parseInt(parts[2]);
+            } catch (NumberFormatException e) {
+                return null;
+            }
+        }
+        return null;
+    }
+
     static boolean shellAllowed(String command) {
         if (command == null) return false;
         String cmd = command.trim();
@@ -225,15 +263,50 @@ final class AdbManager extends AbsAdbConnectionManager {
         // 셸 메타문자는 화이트리스트 정규식 이전에 전부 거부한다.
         if (cmd.matches(".*[;|&$`\\\\<>\\n\\r\"'(){}!#*?~].*")) return false;
         for (Pattern p : ALLOWED_SHELL) {
-            if (p.matcher(cmd).matches()) return true;
+            if (p.matcher(cmd).matches()) {
+                Integer key = keyeventCode(cmd);
+                if (key != null) {
+                    return SAFE_KEYEVENTS.contains(key)
+                            || ACTIVATION_KEYEVENTS.contains(key);
+                }
+                return true;
+            }
         }
         return false;
+    }
+
+    /**
+     * input tap/swipe·활성화 키 별도 게이트. 접근성 tap_xy와 같은 화면
+     * 단위 위험 검사를 거치지 않으면 adb 좌표 탭이 위험 가드 우회로가
+     * 된다. 접근성이 꺼져 화면을 검증할 수 없거나 설치 모드 중이면
+     * 거부한다(접근성 복구는 settings put 경로가 남아 있다).
+     */
+    private void gateInputCommand(String cmd) {
+        String[] parts = cmd.split("\\s+");
+        if (parts.length < 2 || !"input".equals(parts[0])) return;
+        boolean tapOrSwipe = "tap".equals(parts[1]) || "swipe".equals(parts[1]);
+        Integer key = keyeventCode(cmd);
+        boolean activation = key != null && ACTIVATION_KEYEVENTS.contains(key);
+        if (!tapOrSwipe && !activation) return;
+        if (InstallMode.active(ctx)) {
+            throw new SecurityException("install_mode_action_blocked: adb_input");
+        }
+        HandService hand = HandService.instance;
+        if (hand == null) {
+            throw new SecurityException(
+                    "adb_input_needs_accessibility_screen_check");
+        }
+        String danger = hand.screenDangerForCoordinateTap();
+        if (danger != null) {
+            throw new SecurityException("danger_guard_screen: " + danger);
+        }
     }
 
     JSONObject shell(String command) throws Exception {
         if (!shellAllowed(command)) {
             throw new SecurityException("adb_shell_not_allowed: " + command);
         }
+        gateInputCommand(command.trim());
         if (!isConnected()) connectInternal();
         String out = shellRaw(command.trim());
         JSONObject o = new JSONObject();

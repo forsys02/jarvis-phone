@@ -95,10 +95,21 @@ final class InstallMode {
 
     /** snapshot 1회 사용 기록. 상한/간격 초과면 SecurityException. */
     static void consumeSnapshot(Context c) {
+        consumeSnapshot(c, true);
+    }
+
+    /**
+     * snapshot 1회 사용 기록. 30회 상한은 모든 요약 경로(명시 snapshot,
+     * observe, 실패 관찰, 체크포인트)에 공통으로 적용한다. 간격 제한은
+     * 명시 snapshot에만 걸어, 액션 직후 observe가 너무 빠르다는 이유로
+     * 통째로 버려지는 일은 없게 한다(상한은 그대로 센다).
+     */
+    static void consumeSnapshot(Context c, boolean enforceInterval) {
         SharedPreferences p = prefs(c);
         long now = System.currentTimeMillis();
         long last = p.getLong(KEY_LAST_SNAPSHOT, 0);
-        if (last != 0 && now - last < MIN_SNAPSHOT_INTERVAL_MS) {
+        if (enforceInterval && last != 0
+                && now - last < MIN_SNAPSHOT_INTERVAL_MS) {
             throw new SecurityException("install_mode_snapshot_too_fast");
         }
         int used = p.getInt(KEY_SNAPSHOTS, 0);
@@ -106,7 +117,11 @@ final class InstallMode {
             stop(c);
             throw new SecurityException("install_mode_snapshot_limit");
         }
-        p.edit().putInt(KEY_SNAPSHOTS, used + 1).putLong(KEY_LAST_SNAPSHOT, now).apply();
+        SharedPreferences.Editor e = p.edit().putInt(KEY_SNAPSHOTS, used + 1);
+        // 간격 기준 시각은 명시 snapshot만 갱신한다. observe가 갱신하면
+        // 직후 명시 snapshot이 too_fast로 튕겨 정상 동선이 끊긴다.
+        if (enforceInterval) e.putLong(KEY_LAST_SNAPSHOT, now);
+        e.apply();
     }
 
     static int snapshotsUsed(Context c) {

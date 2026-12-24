@@ -1,7 +1,9 @@
 package com.binu.nyangson;
 
 import java.io.UnsupportedEncodingException;
+import java.net.URI;
 import java.net.URLDecoder;
+import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -14,24 +16,40 @@ import java.util.regex.Pattern;
  *       랑데부 자동 재연결만 켜기, 재페어링 없음)
  *   https://relay.example.com/phone-relay/pair?code=123456
  *   (채팅 문장 통째로) 릴레이 https://relay.example.com 코드 123456
+ *
+ * 릴레이·랑데부 주소는 https만 받는다. http 주소가 들어오면 조용히
+ * 저장된 주소로 대체하지 않고 insecure 플래그를 세워 호출자가 명시적으로
+ * 거부하게 한다. 폰이 닿는 릴레이는 터널/고정 주소라 항상 https이고,
+ * http://127.0.0.1 같은 로컬 주소는 VM 쪽 내부 주소라 폰 페어링에
+ * 쓸 일이 없어 로컬 개발 예외를 두지 않는다.
  */
 final class PairingLink {
     static final class Parsed {
         final String relayUrl;
         final String code;
         final String rendezvousUrl;
+        /** http 등 https가 아닌 릴레이 주소가 링크에 있었다. */
+        final boolean insecureRelay;
+        /** http 등 https가 아닌 랑데부 주소가 링크에 있었다. */
+        final boolean insecureRendezvous;
         Parsed(String relayUrl, String code) {
-            this(relayUrl, code, null);
+            this(relayUrl, code, null, false, false);
         }
         Parsed(String relayUrl, String code, String rendezvousUrl) {
+            this(relayUrl, code, rendezvousUrl, false, false);
+        }
+        Parsed(String relayUrl, String code, String rendezvousUrl,
+               boolean insecureRelay, boolean insecureRendezvous) {
             this.relayUrl = relayUrl;
             this.code = code;
             this.rendezvousUrl = rendezvousUrl;
+            this.insecureRelay = insecureRelay;
+            this.insecureRendezvous = insecureRendezvous;
         }
     }
 
     private static final Pattern URL_RE =
-            Pattern.compile("https?://[^\\s\"'<>]+");
+            Pattern.compile("(?i)https?://[^\\s\"'<>]+");
     private static final Pattern CODE_RE =
             Pattern.compile("(?<!\\d)(\\d{6})(?!\\d)");
     private static final Pattern QUERY_CODE_RE =
@@ -42,6 +60,35 @@ final class PairingLink {
             Pattern.compile("[?&](?:rendezvous|pointer)=([^&\\s]+)");
 
     private PairingLink() {}
+
+    /**
+     * https + 호스트 있음 + userinfo 없음일 때만 true.
+     * userinfo(https://user@host)는 호스트를 눈속임할 수 있어 거부한다.
+     */
+    static boolean isHttpsUrl(String url) {
+        if (url == null) return false;
+        try {
+            URI uri = new URI(url.trim());
+            return "https".equalsIgnoreCase(uri.getScheme())
+                    && uri.getHost() != null && !uri.getHost().isEmpty()
+                    && uri.getUserInfo() == null;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** 확인 다이얼로그에 보여줄 호스트(포트 포함). 못 읽으면 주소 원문. */
+    static String hostOf(String url) {
+        if (url == null) return "";
+        try {
+            URI uri = new URI(url.trim());
+            String host = uri.getHost();
+            if (host == null || host.isEmpty()) return url.trim();
+            return uri.getPort() > 0 ? host + ":" + uri.getPort() : host;
+        } catch (Exception e) {
+            return url.trim();
+        }
+    }
 
     /** 파싱 실패 시 null. relay가 없으면 code만으로도 반환한다(저장된 URL 재사용용). */
     static Parsed parse(String raw) {
@@ -61,14 +108,25 @@ final class PairingLink {
         if (cm.find()) code = cm.group(1);
 
         if (relay == null) {
+            // 문장 속 주소들 중 https를 우선한다. http만 있으면 그대로
+            // 잡아 insecure로 거부한다(저장된 주소로 조용히 대체 금지).
             Matcher um = URL_RE.matcher(text);
-            if (um.find()) {
-                relay = stripTrailing(um.group());
+            String firstHttp = null;
+            while (um.find()) {
+                String candidate = stripTrailing(um.group());
+                int q = candidate.indexOf('?');
+                if (q >= 0) candidate = candidate.substring(0, q);
                 // https://host/phone-relay/pair?code=... 형태면 /pair 꼬리를 떼어 릴레이 주소로.
-                int q = relay.indexOf('?');
-                if (q >= 0) relay = relay.substring(0, q);
-                if (relay.endsWith("/pair")) relay = relay.substring(0, relay.length() - 5);
+                if (candidate.toLowerCase(Locale.ROOT).endsWith("/pair")) {
+                    candidate = candidate.substring(0, candidate.length() - 5);
+                }
+                if (isHttpsUrl(candidate)) {
+                    relay = candidate;
+                    break;
+                }
+                if (firstHttp == null) firstHttp = candidate;
             }
+            if (relay == null) relay = firstHttp;
         }
         if (code == null) {
             // URL 안 숫자를 코드로 오인하지 않게 URL을 지운 뒤 찾는다.
@@ -78,7 +136,12 @@ final class PairingLink {
         }
         if (code == null && relay == null && rendezvous == null) return null;
         if (relay != null) relay = stripTrailing(relay.trim());
-        return new Parsed(relay, code, rendezvous);
+        boolean insecureRelay = relay != null && !relay.isEmpty()
+                && !isHttpsUrl(relay);
+        boolean insecureRendezvous = rendezvous != null && !rendezvous.isEmpty()
+                && !isHttpsUrl(rendezvous);
+        return new Parsed(relay, code, rendezvous,
+                insecureRelay, insecureRendezvous);
     }
 
     private static String stripTrailing(String s) {

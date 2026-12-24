@@ -85,6 +85,10 @@ final class RelayClient {
      */
     static ClaimResult claim(String relayUrl, String code, String device,
                              String appVersion) throws Exception {
+        // 페어링 코드는 https 릴레이에만 보낸다. http면 코드가 평문으로 샌다.
+        if (!PairingLink.isHttpsUrl(relayUrl)) {
+            throw new IllegalArgumentException("relay_url_must_be_https");
+        }
         JSONObject payload = new JSONObject();
         payload.put("code", code.trim());
         payload.put("device", device);
@@ -102,7 +106,7 @@ final class RelayClient {
         if (token.isEmpty()) throw new IllegalStateException("pair_claim_no_device_token");
         String rendezvous = json.optString("rendezvous_url", "").trim();
         return new ClaimResult(token, json.optString("pair_id", "").trim(),
-                rendezvous.isEmpty() ? null : rendezvous);
+                PairingLink.isHttpsUrl(rendezvous) ? rendezvous : null);
     }
 
     /**
@@ -114,7 +118,7 @@ final class RelayClient {
      */
     static Pointer fetchRendezvous(String pointerUrl, String deviceToken,
                                    String knownPairId, long lastSeq) throws Exception {
-        if (pointerUrl == null || !pointerUrl.startsWith("https://")) {
+        if (!PairingLink.isHttpsUrl(pointerUrl)) {
             throw new IllegalStateException("rendezvous_url_must_be_https");
         }
         // 랑데부 포인터 호스트에는 토큰도 앱 버전도 보내지 않는다.
@@ -171,12 +175,12 @@ final class RelayClient {
             verifySignature(key, message, sig);
             relayUrl = normalize(decryptBoardPointer(
                     key, pairId, seq, issuedAt, nonceB64, ctB64));
-            if (!relayUrl.startsWith("https://")) {
+            if (!PairingLink.isHttpsUrl(relayUrl)) {
                 throw new IllegalStateException("rendezvous_bad_fields");
             }
             return new Pointer(relayUrl, pairId, seq);
         }
-        if (!relayUrl.startsWith("https://")) {
+        if (!PairingLink.isHttpsUrl(relayUrl)) {
             throw new IllegalStateException("rendezvous_bad_fields");
         }
         verifySignature(key, message, sig);

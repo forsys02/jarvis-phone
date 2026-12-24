@@ -5,7 +5,7 @@
 랑데부 비콘을 재송출하지 않아, 폰은 hello 502로 폴링하고 관제판 기록은
 옛 주소로 남아 "확인 실패"로 보였다. 복구에 Muse 수동 개입이 필요했다.
 
-이 도구는 1분 cron(keepalive)에서 한 번씩 실행돼 고리를 닫는다:
+감독자 본체는 릴레이 내장 스레드가 1분마다 ensure를 돌린다(Muse VM엔 OS crontab 없음). 이 CLI는 수동 점검용:
 
   터널 생존·공개 URL health 점검
     → 죽었거나 주소가 바뀌면 새 퀵터널을 띄워 새 URL 확보
@@ -122,6 +122,23 @@ def pid_alive(pid):
         return False
 
 
+def pid_is_tunnel(pid):
+    """PID 재사용 방지: cmdline이 터널 명령일 때만 우리 것으로 본다."""
+    if not pid_alive(pid):
+        return False
+    try:
+        cmd = pathlib_read_cmdline(pid)
+    except OSError:
+        return True  # /proc 없는 환경은 생존만으로 판단
+    return any(k in cmd for k in ("localhost.run", "cloudflared", "ssh"))
+
+
+def pathlib_read_cmdline(pid):
+    from pathlib import Path as _P
+    return _P("/proc/%s/cmdline" % int(pid)).read_bytes().replace(
+        b"\0", b" ").decode("utf-8", "replace")
+
+
 def decide(state, local_ok, public_ok, tunnel_alive, now):
     """감독자 판정(순수 함수, 테스트 대상).
 
@@ -129,7 +146,8 @@ def decide(state, local_ok, public_ok, tunnel_alive, now):
           "wait_backoff" / "local_down"(릴레이부터)"""
     if not local_ok:
         return "local_down"
-    if public_ok and tunnel_alive:
+    if public_ok:
+        # 공개 health 성공이 터널 생존의 증거다(PID 판정보다 우선).
         return "ok"
     if state.get("next_retry_at") and now < state["next_retry_at"] \
             and not public_ok:
@@ -180,8 +198,16 @@ def publish_beacon(cfg, public_url):
                                  method="POST", data=body)
     req.add_header("Content-Type", "application/json")
     token_env = cfg.get("admin_token_env") or "RELAY_ADMIN_TOKEN"
-    if os.environ.get(token_env):
-        req.add_header("Authorization", "Bearer " + os.environ[token_env])
+    token = os.environ.get(token_env)
+    if not token:
+        token_file = expand(cfg.get("admin_token_file")
+                            or CONFIG_DIR / "admin-token")
+        try:
+            token = token_file.read_text(encoding="utf-8").strip()
+        except OSError:
+            token = None
+    if token:
+        req.add_header("Authorization", "Bearer " + token)
     with urllib.request.urlopen(req, timeout=20) as resp:
         return json.loads(resp.read().decode("utf-8"))
 
@@ -230,7 +256,7 @@ def spawn_detached(cmd, log_path, pid_path):
     return proc.pid
 
 
-def ensure(cfg, wait_seconds=40, health_fn=health, spawn_fn=spawn_detached,
+def ensure(cfg, wait_seconds=90, health_fn=health, spawn_fn=spawn_detached,
            publish_fn=publish_beacon, sleep_fn=time.sleep, now_fn=time.time,
            force=False):
     validate_config(cfg)
@@ -260,12 +286,18 @@ def ensure(cfg, wait_seconds=40, health_fn=health, spawn_fn=spawn_detached,
     result["local_ok"] = local_ok
 
     # 현재 주소의 원본 우선순위: 감독자 상태 > 관제 기록 파일 > 릴레이 health
-    current_url = (state.get("public_url") or record.get("public_url")
+    log_url = None
+    try:
+        log_url = parse_tunnel_url(
+            paths["tunnel_log"].read_text(encoding="utf-8", errors="replace"), cfg)
+    except OSError:
+        pass
+    current_url = (log_url or state.get("public_url") or record.get("public_url")
                    or local_detail.get("public_url") or cfg.get("public_url"))
     tunnel_pid = state.get("tunnel_pid")
     if paths["tunnel_pid"].exists():
         tunnel_pid = paths["tunnel_pid"].read_text(encoding="utf-8").strip() or tunnel_pid
-    tunnel_alive = pid_alive(tunnel_pid) if tunnel_pid else False
+    tunnel_alive = pid_is_tunnel(tunnel_pid) if tunnel_pid else False
     public_ok, public_detail = (health_fn(current_url) if current_url
                                 else (False, {"error": "no_url"}))
     result["public_url_before"] = current_url
@@ -290,16 +322,12 @@ def ensure(cfg, wait_seconds=40, health_fn=health, spawn_fn=spawn_detached,
         failures = 0
         result["action"] = "none"
     elif action == "restart_tunnel":
-        if tunnel_pid and tunnel_alive:
-            try:
-                os.kill(int(tunnel_pid), signal.SIGTERM)
-            except OSError:
-                pass
-        # 옛 로그의 URL을 새것으로 오인하지 않게 로그를 비우고 시작
+        # 옛 터널은 새 URL 검증 후에만 종료(높음 7). 로그는 비우지 않고
+        # 시작 오프셋 이후만 읽어 옛 URL 오인을 막는다.
         try:
-            paths["tunnel_log"].write_bytes(b"")
+            log_offset = paths["tunnel_log"].stat().st_size
         except OSError:
-            pass
+            log_offset = 0
         new_pid = spawn_fn(tunnel_command(cfg), paths["tunnel_log"],
                            paths["tunnel_pid"])
         result["tunnel_pid"] = new_pid
@@ -309,7 +337,8 @@ def ensure(cfg, wait_seconds=40, health_fn=health, spawn_fn=spawn_detached,
         while now_fn() < deadline:
             sleep_fn(2)
             try:
-                text = paths["tunnel_log"].read_text(encoding="utf-8", errors="replace")
+                raw = paths["tunnel_log"].read_bytes()[log_offset:]
+                text = raw.decode("utf-8", "replace")
             except OSError:
                 text = ""
             new_url = parse_tunnel_url(text, cfg)
@@ -323,6 +352,11 @@ def ensure(cfg, wait_seconds=40, health_fn=health, spawn_fn=spawn_detached,
         if new_url:
             ok, _detail = health_fn(new_url)
             if ok:
+                if tunnel_pid and tunnel_alive and str(tunnel_pid) != str(new_pid):
+                    try:
+                        os.kill(int(tunnel_pid), signal.SIGTERM)
+                    except OSError:
+                        pass
                 public_url = new_url
                 public_ok = True
                 try:
@@ -332,7 +366,11 @@ def ensure(cfg, wait_seconds=40, health_fn=health, spawn_fn=spawn_detached,
                     result["beacon_error"] = type(e).__name__
                     failures += 1
             else:
-                result["error"] = "new_tunnel_health_failed"
+                # 느린 터널: 주소 후보를 상태에 남기고 다음 ensure에서
+                # 재확인한다. 새 터널 프로세스는 죽이지 않는다.
+                result["error"] = "new_tunnel_health_pending"
+                result["candidate_url"] = new_url
+                public_url = new_url
                 failures += 1
         else:
             result["error"] = "new_tunnel_url_not_found"
@@ -381,6 +419,12 @@ def install_cron(script_path, config_path, run_fn=subprocess.run):
     """1분 cron 등록(멱등). 기존 감독자 줄은 교체하고 나머지는 보존."""
     line = cron_line(script_path, config_path)
     proc = run_fn(["crontab", "-l"], capture_output=True, text=True)
+    if proc.returncode != 0 and "no crontab" not in (proc.stderr or "").lower():
+        # crontab 부재/오류를 빈 목록으로 취급해 기존 cron을 지우지 않는다.
+        raise RuntimeError(
+            "crontab 사용 불가(%s). Muse VM엔 OS crontab이 없어요. "
+            "감독자 본체는 릴레이 내장 스레드이고, Muse 예약 작업은 "
+            "되살리기 감시층으로 쓰세요." % (proc.stderr or "").strip()[:120])
     existing = proc.stdout if proc.returncode == 0 else ""
     kept = [l for l in existing.splitlines() if CRON_MARKER not in l]
     kept.append(line)
@@ -405,7 +449,7 @@ def cmd_init(args):
     path.write_text(json.dumps(cfg, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     os.chmod(path, 0o600)
     print("감독자 설정 저장: %s (provider=%s)" % (path, cfg["provider"]))
-    print("다음: python3 tunnel_supervisor.py install-cron && python3 tunnel_supervisor.py ensure")
+    print("다음: 릴레이를 (재)시작하면 내장 감독자 스레드가 1분마다 ensure를 돌립니다. 수동 확인: python3 tunnel_supervisor.py ensure")
     return 0
 
 

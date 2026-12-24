@@ -1,6 +1,7 @@
 package com.binu.nyangson;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
@@ -65,6 +66,7 @@ public class MainActivity extends Activity {
     private boolean updateBusy;
     private boolean pairingInProgress;
     private String pendingRendezvousUrl;
+    private AlertDialog pairingConfirmDialog;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable refresher = new Runnable() {
         @Override public void run() {
@@ -409,8 +411,13 @@ public class MainActivity extends Activity {
         handlePairingIntent(intent);
     }
 
-    /** nyangson://pair?relay=...&code=... 링크 탭 = 그 자리에서 자동 연결.
-     *  nyangson://rendezvous?pointer=... 탭 = 이미 페어링된 폰에 자동 재연결만 켜기. */
+    /**
+     * nyangson://pair?relay=...&code=... 링크 탭.
+     * nyangson://rendezvous?pointer=... 탭 = 이미 페어링된 폰에 자동 재연결만 켜기.
+     * 어느 쪽도 탭만으로 바로 적용하지 않는다: 호스트와 기존 페어링 교체
+     * 여부를 보여주는 확인 다이얼로그에서 본인이 동의해야 진행한다.
+     * 모르는 링크를 눌렀을 때 폰이 남의 릴레이로 갈아타는 것을 막는 단계다.
+     */
     private void handlePairingIntent(Intent intent) {
         if (intent == null || intent.getData() == null) return;
         PairingLink.Parsed parsed = PairingLink.parse(intent.getDataString());
@@ -421,12 +428,70 @@ public class MainActivity extends Activity {
             connectParsed(parsed);
         } else if (parsed.rendezvousUrl != null) {
             intent.setData(null);
-            enableRendezvous(parsed.rendezvousUrl);
+            confirmEnableRendezvous(parsed);
         }
     }
 
+    private void dismissPairingConfirm() {
+        if (pairingConfirmDialog != null && pairingConfirmDialog.isShowing()) {
+            pairingConfirmDialog.dismiss();
+        }
+        pairingConfirmDialog = null;
+    }
+
+    @Override
+    protected void onDestroy() {
+        dismissPairingConfirm();
+        super.onDestroy();
+    }
+
+    /** 랑데부 켜기 전 확인: 포인터 호스트와 기존 포인터 교체 여부를 보여준다. */
+    private void confirmEnableRendezvous(PairingLink.Parsed parsed) {
+        if (parsed.insecureRendezvous
+                || !PairingLink.isHttpsUrl(parsed.rendezvousUrl)) {
+            showMessage("랑데부 주소는 https 주소여야 해요. Muse가 준 링크를 통째로 복사해주세요.");
+            return;
+        }
+        String pointerUrl = parsed.rendezvousUrl;
+        String existing = Config.rendezvousUrl(this);
+        StringBuilder msg = new StringBuilder();
+        msg.append("랑데부 포인터 호스트: ").append(PairingLink.hostOf(pointerUrl))
+                .append("\n주소: ").append(pointerUrl).append("\n\n");
+        if (!existing.isEmpty() && !existing.equals(pointerUrl)) {
+            msg.append("⚠️ 이미 랑데부 자동 재연결이 켜져 있어요 (현재 호스트: ")
+                    .append(PairingLink.hostOf(existing))
+                    .append(").\n동의하면 기존 포인터가 새 주소로 교체돼요.");
+        } else if (!existing.isEmpty()) {
+            msg.append("현재와 같은 포인터 주소예요.");
+        } else {
+            msg.append("아직 랑데부 자동 재연결이 꺼져 있어요. 동의하면 이 주소로 켜져요.");
+        }
+        if (!Config.configured(this)) {
+            msg.append("\n아직 페어링 전이라 주소만 저장되고, 연결은 페어링 뒤에 돼요.");
+        }
+        msg.append("\n\n본인이 Muse/공간에서 받은 링크가 맞을 때만 동의하세요. "
+                + "모르는 링크면 취소하세요.");
+        dismissPairingConfirm();
+        pairingConfirmDialog = new AlertDialog.Builder(this)
+                .setTitle("랑데부 자동 재연결 확인")
+                .setMessage(msg.toString())
+                .setPositiveButton("동의하고 켜기", (dialog, which) -> {
+                    pairingConfirmDialog = null;
+                    enableRendezvous(pointerUrl);
+                })
+                .setNegativeButton("취소", (dialog, which) -> {
+                    pairingConfirmDialog = null;
+                    showMessage("랑데부 켜기를 취소했어요. 기존 설정은 그대로예요.");
+                })
+                .setOnCancelListener(dialog -> {
+                    pairingConfirmDialog = null;
+                    showMessage("랑데부 켜기를 취소했어요. 기존 설정은 그대로예요.");
+                })
+                .show();
+    }
+
     private void enableRendezvous(String pointerUrl) {
-        if (pointerUrl == null || !pointerUrl.startsWith("https://")) {
+        if (!PairingLink.isHttpsUrl(pointerUrl)) {
             showMessage("랑데부 주소는 https 주소여야 해요. Muse가 준 링크를 통째로 복사해주세요.");
             return;
         }
@@ -455,7 +520,10 @@ public class MainActivity extends Activity {
             showMessage("랑데부 주소를 찾지 못했어요. Muse가 준 링크를 통째로 복사해주세요.");
             return;
         }
-        enableRendezvous(pointer);
+        // 클립보드 경로도 호스트 확인을 거친다(복사된 내용이 무엇인지 보여준다).
+        confirmEnableRendezvous(new PairingLink.Parsed(null, null, pointer,
+                false, parsed.insecureRendezvous
+                        || (parsed.rendezvousUrl == null && parsed.insecureRelay)));
     }
 
     private void connectFromClipboard() {
@@ -483,17 +551,74 @@ public class MainActivity extends Activity {
         connectParsed(parsed);
     }
 
+    /**
+     * 페어링 전 확인 단계. 링크 탭·클립보드·붙여넣기 어느 경로든
+     * 새 릴레이 호스트와 기존 페어링 교체 여부를 보여주고, 본인이
+     * "동의하고 연결"을 눌러야만 코드를 릴레이에 보낸다. 취소하면
+     * 코드는 소모되지 않고 기존 연결도 그대로다.
+     */
     private void connectParsed(PairingLink.Parsed parsed) {
+        if (parsed.insecureRelay) {
+            showMessage("http 릴레이 주소는 거부해요. https 페어링 링크를 다시 받아주세요.");
+            return;
+        }
+        if (parsed.insecureRendezvous) {
+            showMessage("랑데부 주소가 https가 아니라 거부해요. 링크를 통째로 다시 받아주세요.");
+            return;
+        }
         String url = parsed.relayUrl != null && !parsed.relayUrl.isEmpty()
                 ? parsed.relayUrl : Config.relayUrl(this);
         if (url.isEmpty()) {
             showMessage("링크에 릴레이 주소가 없어요. 링크를 통째로 다시 받아주세요.");
             return;
         }
-        pendingRendezvousUrl = parsed.rendezvousUrl;
-        urlInput.setText(url);
-        codeInput.setText(parsed.code);
-        connect();
+        if (!PairingLink.isHttpsUrl(url)) {
+            showMessage("릴레이 주소는 https 주소여야 해요. 링크를 통째로 다시 받아주세요.");
+            return;
+        }
+        String newHost = PairingLink.hostOf(url);
+        StringBuilder msg = new StringBuilder();
+        msg.append("새 릴레이 호스트: ").append(newHost)
+                .append("\n주소: ").append(url).append("\n\n");
+        if (Config.configured(this)) {
+            String currentHost = PairingLink.hostOf(Config.relayUrl(this));
+            if (currentHost.equals(newHost)) {
+                msg.append("현재와 같은 호스트예요 (").append(currentHost)
+                        .append(").\n동의하면 기존 페어링 토큰이 새 토큰으로 교체돼요.");
+            } else {
+                msg.append("⚠️ 이미 페어링돼 있어요 (현재 호스트: ").append(currentHost)
+                        .append(").\n동의하면 기존 페어링이 새 호스트로 교체되고 "
+                                + "기존 연결은 끊어져요.");
+            }
+        } else {
+            msg.append("아직 페어링이 없어요. 동의하면 이 호스트와 새로 연결해요.");
+        }
+        if (parsed.rendezvousUrl != null && !parsed.rendezvousUrl.isEmpty()) {
+            msg.append("\n랑데부 자동 재연결도 함께 켜져요 (포인터 호스트: ")
+                    .append(PairingLink.hostOf(parsed.rendezvousUrl)).append(").");
+        }
+        msg.append("\n\n본인이 Muse/공간에서 받은 링크가 맞을 때만 동의하세요. "
+                + "모르는 링크면 취소하세요.");
+        dismissPairingConfirm();
+        pairingConfirmDialog = new AlertDialog.Builder(this)
+                .setTitle("페어링 연결 확인")
+                .setMessage(msg.toString())
+                .setPositiveButton("동의하고 연결", (dialog, which) -> {
+                    pairingConfirmDialog = null;
+                    pendingRendezvousUrl = parsed.rendezvousUrl;
+                    urlInput.setText(url);
+                    codeInput.setText(parsed.code);
+                    connect();
+                })
+                .setNegativeButton("취소", (dialog, which) -> {
+                    pairingConfirmDialog = null;
+                    showMessage("페어링을 취소했어요. 기존 연결은 그대로예요.");
+                })
+                .setOnCancelListener(dialog -> {
+                    pairingConfirmDialog = null;
+                    showMessage("페어링을 취소했어요. 기존 연결은 그대로예요.");
+                })
+                .show();
     }
 
     @Override
@@ -601,6 +726,11 @@ public class MainActivity extends Activity {
             } else {
                 showMessage("페어링 코드를 넣어주세요.");
             }
+            return;
+        }
+        // 새 페어링 코드는 https 릴레이에만 보낸다(직접 입력 포함).
+        if (!PairingLink.isHttpsUrl(url)) {
+            showMessage("릴레이 URL은 https 주소여야 해요. http 주소로는 페어링하지 않아요.");
             return;
         }
         pairingInProgress = true;

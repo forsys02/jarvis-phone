@@ -52,6 +52,14 @@ final class Config {
 
     static void savePairing(Context c, String url, String deviceToken,
                             String pairId, String rendezvousUrl) {
+        // 새 페어링은 https 릴레이만 저장한다. 옛 http 설정의 폴링은
+        // 건드리지 않지만, 재페어링 시점에는 https로 갈아타야 한다.
+        if (!PairingLink.isHttpsUrl(url)) {
+            throw new IllegalArgumentException("relay_url_must_be_https");
+        }
+        if (rendezvousUrl != null && !PairingLink.isHttpsUrl(rendezvousUrl)) {
+            rendezvousUrl = null;  // https 아닌 포인터는 저장하지 않는다
+        }
         android.content.SharedPreferences.Editor e = prefs(c).edit()
                 .putString(KEY_URL, url.trim())
                 .putString(KEY_DEVICE_TOKEN, deviceToken.trim())
@@ -81,11 +89,15 @@ final class Config {
 
     /** 이미 페어링된 폰에 랑데부 주소만 나중에 켜줄 때 (재페어링 없이). */
     static void saveRendezvousUrl(Context c, String rendezvousUrl) {
+        if (!PairingLink.isHttpsUrl(rendezvousUrl)) return;
         prefs(c).edit().putString(KEY_RENDEZVOUS_URL, rendezvousUrl.trim()).apply();
     }
 
     /** 서명 검증된 포인터로 릴레이 주소만 갈아탄다. 토큰은 그대로다. */
     static void applyRendezvous(Context c, String relayUrl, String pairId, long seq) {
+        if (!PairingLink.isHttpsUrl(relayUrl)) {
+            throw new IllegalArgumentException("rendezvous_relay_must_be_https");
+        }
         prefs(c).edit()
                 .putString(KEY_URL, relayUrl.trim())
                 .putString(KEY_PAIR_ID, pairId.trim())
