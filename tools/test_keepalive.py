@@ -33,8 +33,11 @@ class HealthHandler(BaseHTTPRequestHandler):
         pass
 
 
-def run_keepalive(port, config_dir, bootstrap=None):
-    env = dict(os.environ, NYANGSON_CONFIG_DIR=str(config_dir))
+def run_keepalive(port, config_dir, bootstrap=None, extra_env=None):
+    env = dict(os.environ, NYANGSON_CONFIG_DIR=str(config_dir),
+               HOME=str(config_dir))
+    if extra_env:
+        env.update(extra_env)
     cmd = [sys.executable, str(KEEPALIVE), "--port", str(port)]
     if bootstrap:
         cmd += ["--bootstrap", str(bootstrap)]
@@ -135,6 +138,60 @@ class KeepaliveTest(unittest.TestCase):
         payload = json.loads(proc.stdout)
         self.assertFalse(payload["ok"])
         self.assertIn("reason", payload)
+
+
+class MirrorTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.config = Path(self.tmp.name)
+        self.server = HTTPServer(("127.0.0.1", 0), HealthHandler)
+        threading.Thread(target=self.server.serve_forever,
+                         daemon=True).start()
+        self.port = self.server.server_address[1]
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.tmp.cleanup()
+
+    def make_mirror(self, body):
+        script = (self.config / "workspace" / "ts-spaces" / "space1"
+                  / "mirror-control.py")
+        script.parent.mkdir(parents=True)
+        script.write_text(body, encoding="utf-8")
+        return script
+
+    def test_alive_refreshes_mirror(self):
+        marker = self.config / "mirror-ran.txt"
+        self.make_mirror(
+            "open(%r, 'w').write('ran')\n" % str(marker))
+        proc, _ = run_keepalive(self.port, self.config)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        payload = json.loads(proc.stdout)
+        self.assertEqual(payload["mirror_scripts"], 1)
+        self.assertEqual(payload["mirror_ok"], 1)
+        self.assertEqual(marker.read_text(), "ran")
+
+    def test_no_mirror_script_skips_quietly(self):
+        proc, _ = run_keepalive(self.port, self.config)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertNotIn("mirror_scripts", json.loads(proc.stdout))
+
+    def test_mirror_failure_reported_once_then_suppressed(self):
+        self.make_mirror("import sys; print('boom'); sys.exit(1)\n")
+        proc1, _ = run_keepalive(self.port, self.config)
+        self.assertEqual(proc1.returncode, 1)
+        self.assertIn("mirror", json.loads(proc1.stdout)["reason"])
+        proc2, _ = run_keepalive(self.port, self.config)
+        self.assertEqual(proc2.returncode, 0, proc2.stdout)
+        self.assertTrue(json.loads(proc2.stdout)["mirror_error_suppressed"])
+
+    def test_mirror_can_be_disabled(self):
+        marker = self.config / "mirror-ran.txt"
+        self.make_mirror("open(%r, 'w').write('ran')\n" % str(marker))
+        proc, _ = run_keepalive(self.port, self.config,
+                                extra_env={"NYANGSON_MIRROR": "0"})
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertFalse(marker.exists())
 
 
 if __name__ == "__main__":

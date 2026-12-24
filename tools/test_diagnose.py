@@ -212,6 +212,20 @@ class DiagnoseTest(unittest.TestCase):
             self.assertTrue(any("미러" in w
                                 for w in report["warnings"]))
 
+    def test_control_mirror_fresh_not_warned(self):
+        with tempfile.TemporaryDirectory() as td:
+            home = make_home(td)
+            mirror = (home / ".config" / "nyangson"
+                      / "control-mirror.json")
+            mirror.write_text(json.dumps({"public_url": None}))
+            report = _diag.diagnose(
+                home=home, env={}, port=9, no_network=True)
+            info = report["public"]["control_mirror"]
+            self.assertTrue(info["present"])
+            self.assertTrue(info["fresh"])
+            self.assertFalse(any("미러" in w
+                                 for w in report["warnings"]))
+
     def test_mask_line(self):
         self.assertNotIn(SECRET, _diag.mask_line("token=%s" % SECRET))
         self.assertNotIn(SECRET, _diag.mask_line(

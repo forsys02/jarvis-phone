@@ -429,7 +429,7 @@ def public_probe(public_url, proxy_file, timeout=5.0):
 
 
 def control_mirror_info(config_dir, home, state_url, now=None):
-    """관제 미러 파일 신선도. 미러 자체가 프레시 라이브 위반이다."""
+    """관제 미러 파일 신선도. keepalive가 매분 갱신하면 신선하다."""
     now = time.time() if now is None else now
     files = []
     seen = set()
@@ -580,9 +580,14 @@ def diagnose(home=None, env=None, port=None, manifest_url=DEFAULT_MANIFEST,
                         % (probe.get("error") or "not_ok"))
     mirror = control_mirror_info(config_dir, home,
                                  state.get("public_url"))
-    if mirror["present"]:
-        warnings.append("관제 미러 파일 존재 — 프레시 라이브 위반"
-                        "(미러 제거, 로컬 라이브 조회로 교체)")
+    if mirror["present"] and not mirror["fresh"]:
+        warnings.append("관제 미러가 낡음 — keepalive 미러 갱신이 멈췄거나"
+                        " 미러 공간이 옛값을 현재값처럼 표시 중"
+                        "(keepalive.py 미러 갱신 확인, 프레시 라이브 교체 권장)")
+    elif mirror["present"] and any(
+            not f.get("url_matches_state") for f in mirror["files"]
+            if f.get("public_url")):
+        warnings.append("관제 미러 주소가 상태 파일과 다름 — 옛 주소 표시 중")
 
     report = {
         "diagnose_version": DIAGNOSE_VERSION,

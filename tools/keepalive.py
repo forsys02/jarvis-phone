@@ -7,6 +7,15 @@
   못 따라가고 다음 실행이 취소되는 구조 문제가 있었다.
 - 살아 있으면: 로컬 lite health 한 번(타임아웃 2초) → {"ok": true} 출력,
   종료 코드 0. 외부 네트워크·다운로드·토큰 사용 없음. 수십 ms 안에 끝난다.
+- 관제 미러 갱신(2026-12-25 실측): 미러 방식 공간은 상태 파일이 5분
+  신선할 때만 온라인으로 보이는데, 가벼운 한 줄로 바꾸며 매분 미러
+  갱신이 빠져 릴레이가 살아 있어도 확인 실패로 떨어졌다. 그래서
+  공간 폴더의 mirror-control.py가 있으면(레거시 미러 공간만) 살아
+  있을 때와 복구 직후에 그 스크립트를 한 번 실행해 미러를 프레시하게
+  유지한다. 미러 스크립트가 없는 프레시 라이브 공간은 건너뛰므로
+  가벼움이 유지된다. 미러 실패는 상태가 바뀔 때만 종료 코드 1로
+  보고하고 같은 실패 반복은 조용히 넘긴다(매분 보고 스팸 방지).
+  끄려면 NYANGSON_MIRROR=0 또는 --no-mirror.
 - 죽어 있으면: 설치·업데이트 때 서명 MANIFEST 해시로 검증해 같은 폴더
   (~/.config/nyangson/)에 둔 로컬 bootstrap_relay.py를 실행해 되살리고
   health를 재확인한다. 매분 외부에서 받아오지 않는다.
@@ -18,7 +27,8 @@
 사용:
   python3 keepalive.py                 # 기본 포트 8787
   python3 keepalive.py --port 8787 --bootstrap ~/.config/nyangson/bootstrap_relay.py
-환경변수: NYANGSON_RELAY_PORT, NYANGSON_BOOTSTRAP, NYANGSON_CONFIG_DIR
+환경변수: NYANGSON_RELAY_PORT, NYANGSON_BOOTSTRAP, NYANGSON_CONFIG_DIR,
+  NYANGSON_MIRROR_SCRIPT(명시 경로), NYANGSON_MIRROR=0(미러 갱신 끄기)
 """
 import argparse
 import fcntl
@@ -30,10 +40,11 @@ import time
 import urllib.request
 from pathlib import Path
 
-KEEPALIVE_VERSION = "1"
+KEEPALIVE_VERSION = "2"
 HEALTH_TIMEOUT = 2.0
 BOOTSTRAP_TIMEOUT = 45.0
 RECHECK_SECONDS = 10.0
+MIRROR_TIMEOUT = 20.0
 
 # bootstrap_relay.py의 DEFAULT_RELAY_CANDIDATES와 반드시 동일하게
 # 유지한다(테스트로 고정). 죽은 릴레이 복구 때 여기서 찾은 설치본을
@@ -110,16 +121,114 @@ def find_bootstrap(explicit=None):
     return None
 
 
+def find_mirror_scripts(env=None, home=None):
+    """레거시 미러 공간의 mirror-control.py 목록. 없으면 빈 목록.
+
+    명시 환경변수 NYANGSON_MIRROR_SCRIPT가 있으면 그것만 본다.
+    NYANGSON_MIRROR=0이면 끈다. 기본 탐색은 공간 폴더 규격
+    ~/workspace/ts-spaces/*/mirror-control.py 뿐이다(엉뚱한 스크립트
+    실행 방지)."""
+    env = os.environ if env is None else env
+    if str(env.get("NYANGSON_MIRROR", "")).strip() in ("0", "off", "no"):
+        return []
+    explicit = env.get("NYANGSON_MIRROR_SCRIPT")
+    if explicit:
+        path = Path(explicit).expanduser()
+        return [path] if path.is_file() else []
+    home = Path(home) if home else Path.home()
+    base = home / "workspace" / "ts-spaces"
+    try:
+        return sorted(p for p in base.glob("*/mirror-control.py")
+                      if p.is_file())
+    except OSError:
+        return []
+
+
+def refresh_mirrors(scripts=None):
+    """미러 스크립트들을 한 번씩 실행. (성공 수, 실패 사유 목록) 반환."""
+    if scripts is None:
+        scripts = find_mirror_scripts()
+    ok = 0
+    failures = []
+    for script in scripts:
+        try:
+            proc = subprocess.run(
+                [sys.executable, str(script)], capture_output=True,
+                text=True, timeout=MIRROR_TIMEOUT)
+        except subprocess.TimeoutExpired:
+            failures.append("%s timeout %ds" % (script.name, MIRROR_TIMEOUT))
+            continue
+        except Exception as exc:
+            failures.append("%s run failed: %s" % (script.name, exc))
+            continue
+        if proc.returncode == 0:
+            ok += 1
+        else:
+            tail = (proc.stdout or proc.stderr or "").strip().splitlines()
+            detail = tail[-1][:200] if tail else "exit %d" % proc.returncode
+            failures.append("%s: %s" % (script.parent.name, detail))
+    return ok, failures
+
+
+def mirror_report(scripts=None):
+    """미러 갱신 + 실패 보고 중복 억제.
+
+    반환: (payload에 섞을 dict 또는 None, 보고해야 할 실패 사유 또는 None)
+    같은 실패가 이어지면 사유를 다시 보고하지 않는다. 성공하면 기록을
+    지워 다음 실패는 다시 보고된다."""
+    if scripts is None:
+        scripts = find_mirror_scripts()
+    if not scripts:
+        return None, None
+    ok, failures = refresh_mirrors(scripts)
+    info = {"mirror_scripts": len(scripts), "mirror_ok": ok}
+    state_path = config_dir() / "mirror-fail-state.json"
+    if not failures:
+        try:
+            state_path.unlink()
+        except OSError:
+            pass
+        return info, None
+    reason = "control mirror refresh failed: " + "; ".join(failures)
+    previous = None
+    try:
+        previous = json.loads(state_path.read_text("utf-8")).get("reason")
+    except Exception:
+        pass
+    info["mirror_error"] = reason
+    if previous == reason:
+        info["mirror_error_suppressed"] = True
+        return info, None
+    try:
+        state_path.parent.mkdir(parents=True, exist_ok=True)
+        state_path.write_text(json.dumps(
+            {"reason": reason, "at": int(time.time())}), encoding="utf-8")
+    except OSError:
+        pass
+    return info, reason
+
+
 def emit(payload):
     print(json.dumps(payload, ensure_ascii=False))
 
 
-def run(port, bootstrap_arg=None):
+def run(port, bootstrap_arg=None, mirror=True):
     started = time.monotonic()
     health = lite_health(port)
     if health:
-        emit({"ok": True, "relay_version": health.get("relay_version"),
-              "ms": round((time.monotonic() - started) * 1000)})
+        payload = {"ok": True, "relay_version": health.get("relay_version")}
+        if mirror:
+            info, reason = mirror_report()
+            if info:
+                payload.update(info)
+            if reason:
+                payload["ok"] = False
+                payload["reason"] = reason
+                payload["ms"] = round((time.monotonic() - started) * 1000)
+                emit(payload)
+                return 1
+        payload["ms"] = round((time.monotonic() - started) * 1000)
+        emit(payload)
         return 0
 
     bootstrap = find_bootstrap(bootstrap_arg)
@@ -146,9 +255,16 @@ def run(port, bootstrap_arg=None):
     while time.monotonic() < deadline:
         health = lite_health(port)
         if health:
-            emit({"ok": True, "recovered": True,
-                  "relay_version": health.get("relay_version"),
-                  "ms": round((time.monotonic() - started) * 1000)})
+            payload = {"ok": True, "recovered": True,
+                       "relay_version": health.get("relay_version")}
+            if mirror:
+                info, reason = mirror_report()
+                if info:
+                    payload.update(info)
+                if reason:
+                    payload["reason"] = reason
+            payload["ms"] = round((time.monotonic() - started) * 1000)
+            emit(payload)
             return 0
         time.sleep(0.5)
     emit({"ok": False, "reason": "relay still dead after bootstrap: " + detail})
@@ -159,6 +275,8 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="냥손 keepalive (가벼운 한 줄 실행)")
     parser.add_argument("--port", type=int,
                         default=int(os.environ.get("NYANGSON_RELAY_PORT", "8787")))
+    parser.add_argument("--no-mirror", action="store_true",
+                        help="관제 미러 갱신을 하지 않는다")
     parser.add_argument("--bootstrap", default=None,
                         help="로컬 bootstrap_relay.py 경로 (기본: ~/.config/nyangson/)")
     args = parser.parse_args(argv)
@@ -173,7 +291,7 @@ def main(argv=None):
         emit({"ok": True, "skipped": "locked"})
         return 0
     try:
-        return run(args.port, args.bootstrap)
+        return run(args.port, args.bootstrap, mirror=not args.no_mirror)
     finally:
         lock_file.close()
 
