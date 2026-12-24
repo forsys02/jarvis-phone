@@ -18,3 +18,8 @@ __pycache__/
 
 # page2 의존성 다운로드 캐시 (해시 고정, 저장소 미포함)
 android/deps/
+
+# 재접속 연습 구간 시간 기록 (로컬 누적, 커밋 금지)
+tools/reconnect_practice_history.jsonl
+relay/relay_data.json.bak
+relay/relay_data.json.corrupt

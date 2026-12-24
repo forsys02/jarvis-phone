@@ -83,8 +83,8 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlparse, parse_qs, quote, urljoin, urlencode
 from urllib.request import ProxyHandler, Request, build_opener, urlopen
 
-VERSION = "0.10.15"
-BLUEPRINT_VERSION = "0.10.22"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
+VERSION = "0.10.16"
+BLUEPRINT_VERSION = "0.10.23"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
 SPACE_VERSION = BLUEPRINT_VERSION  # 같은 값의 별칭
 PROTOCOL_VERSION = "1.0"  # APK-릴레이 규약. 메이저가 다르면 호환 불가
 UPDATE_MANIFEST_URL = os.environ.get(
@@ -110,6 +110,12 @@ PROXY_FILE = os.environ.get(
     "RELAY_PROXY_FILE",
     os.path.join(os.path.expanduser("~"), ".config", "nyangson",
                  "proxy.env"))
+# 감독자 상태 파일(관제 기록): health가 요약을 실어 Muse가 트러블을
+# 사용자 설명 없이 읽고 조치하게 한다(자동 자동 원칙).
+STATE_FILE = os.environ.get(
+    "RELAY_STATE_FILE",
+    os.path.join(os.path.expanduser("~"), ".config", "nyangson",
+                 "relay-state.json"))
 
 
 # ---- AES-256-GCM (stdlib에 없어 최소 구현; 암호화 전용 경로) ----------
@@ -416,6 +422,7 @@ CAPABILITIES = {
         "실패하면 실패 지점 관찰로 그 단계부터 이어가기, 전체 재실행 금지",
         "단계별 elapsed_ms로 느린 구간을 숫자로 확인",
         "연습→스크립트: 새 앱/새 작업은 처음 세 번 안전한 취소 지점까지 연습(실제 결제·삭제·발행 금지)해 순서·검증 신호를 익히고 헤맨 지점을 스크립트/분기문으로 굳힌다. 예상 밖이면 멈춰 사용자에게 넘기고, 구간 시간 기록·병목 개선으로 할수록 빨라진다",
+        "자동 자동 원칙: 아무것도 모르는 사람이 설치해도 트러블슈팅 없이 쓰게 전부 자동. 트러블(터널 죽음·주소 회전·비콘 실패·릴레이 재시작)은 감독자 내장 스레드가 자동 복구하고, 자동 복구가 안 되면 상태 파일 relay-state.json과 health.supervisor.trouble에 사유·hint_for_muse가 남으니 Muse가 사용자 설명 없이 읽고 조치·보고한다",
     ],
     "guards": {
         "danger_blocked": "구매·결제·삭제·송금·이체·비밀번호·인증번호 라벨 탭/입력은 릴레이+APK 양쪽 차단, 해제 스위치 없음",
@@ -487,22 +494,40 @@ class Store:
         self.lock = threading.RLock()
         self.cond = threading.Condition(self.lock)
         self.data = {"pairs": {}, "tasks": {}, "checkpoints": {}}
-        if os.path.exists(path):
+        self.recovered_from_backup = False
+        loaded = self._load_file(path)
+        if loaded is None and os.path.exists(path):
+            # 본 파일이 깨졌으면 증거로 남기고 백업에서 복원한다.
+            # (재접속 연습 2026-12-24: 깨진 파일로 빈 시작하면 페어링
+            #  소실 → 폰 토큰 무효 → 재페어링 없이는 영원히 못 붙는다)
             try:
-                with open(path, "r", encoding="utf-8") as f:
-                    loaded = json.load(f)
-                if isinstance(loaded, dict):
-                    self.data["pairs"] = loaded.get("pairs", {})
-                    self.data["tasks"] = loaded.get("tasks", {})
-                    self.data["checkpoints"] = loaded.get("checkpoints", {})
-                    for k in ("public_url", "public_url_updated_at"):
-                        if loaded.get(k):
-                            self.data[k] = loaded[k]
-            except (OSError, ValueError):
-                pass  # corrupt state file: start empty rather than crash
+                os.replace(path, path + ".corrupt")
+            except OSError:
+                pass
+            loaded = self._load_file(path + ".bak")
+            self.recovered_from_backup = loaded is not None
+        elif loaded is None:
+            loaded = self._load_file(path + ".bak")
+            self.recovered_from_backup = loaded is not None
+        if isinstance(loaded, dict):
+            self.data["pairs"] = loaded.get("pairs", {})
+            self.data["tasks"] = loaded.get("tasks", {})
+            self.data["checkpoints"] = loaded.get("checkpoints", {})
+            for k in ("public_url", "public_url_updated_at"):
+                if loaded.get(k):
+                    self.data[k] = loaded[k]
 
-    def save_locked(self):
-        tmp = self.path + ".tmp"
+    @staticmethod
+    def _load_file(path):
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                loaded = json.load(f)
+            return loaded if isinstance(loaded, dict) else None
+        except (OSError, ValueError):
+            return None
+
+    def _write_atomic(self, path):
+        tmp = path + ".tmp"
         # 비콘 refresh token 포함: 생성 시점부터 0600, fsync 후 교체.
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         try:
@@ -515,7 +540,15 @@ class Store:
             try: os.unlink(tmp)
             except OSError: pass
             raise
-        os.replace(tmp, self.path)
+        os.replace(tmp, path)
+
+    def save_locked(self):
+        self._write_atomic(self.path)
+        # 백업 사본: 본 파일이 깨져도 페어링을 되살린다(같은 0600).
+        try:
+            self._write_atomic(self.path + ".bak")
+        except OSError:
+            pass  # 백업 실패가 본 저장을 막지 않는다
         try:
             dfd = os.open(os.path.dirname(os.path.abspath(self.path)), os.O_RDONLY)
             try: os.fsync(dfd)
@@ -632,6 +665,16 @@ class Relay:
                    "ct": ct_b64, "sig": sig}
         return json.dumps(pointer, ensure_ascii=False, separators=(",", ":"))
 
+    @staticmethod
+    def _next_seq(pair):
+        """비콘 seq 발급. 하한을 현재 epoch 밀리초로 둔다: 릴레이 상태가
+        초기화돼 seq가 1부터 다시 시작하면 폰이 stale_seq로 영원히
+        거부하므로(재접속 연습 2026-12-24 실측), 시간 하한으로 리셋
+        뒤에도 옛 seq보다 크게 만든다. 연속 송출은 +1로 단조."""
+        seq = max(int(pair.get("rendezvous_seq", 0)) + 1, int(_now() * 1000))
+        pair["rendezvous_seq"] = seq
+        return seq
+
     def publish_board_pointer(self, pair_id, relay_url, seq=None,
                               issued_at=None):
         """랑데부 비콘 자기 칸에 v2 비콘 송출. 실패해도 예외 없이 결과만 반환.
@@ -648,8 +691,7 @@ class Relay:
             if not pair or not pair.get("device_token_hash"):
                 return {"published": False, "error": "pair_not_claimed"}
             if seq is None:
-                pair["rendezvous_seq"] = int(pair.get("rendezvous_seq", 0)) + 1
-                seq = pair["rendezvous_seq"]
+                seq = self._next_seq(pair)
                 issued_at = int(_now())
                 self.store.save_locked()
             value = self._board_pointer_value(pair, public, seq, issued_at)
@@ -863,8 +905,7 @@ class Relay:
                 return None, (404, "pair_not_found")
             if not pair.get("device_token_hash"):
                 return None, (409, "pair_not_claimed_yet")
-            pair["rendezvous_seq"] = int(pair.get("rendezvous_seq", 0)) + 1
-            seq = pair["rendezvous_seq"]
+            seq = self._next_seq(pair)
             issued_at = int(_now())
             message = "nyangson-rendezvous-v1\n%s\n%s\n%d\n%d" % (
                 pair["pair_id"], public, seq, issued_at)
@@ -1486,6 +1527,22 @@ class Relay:
             return not any(cp.get("status") == "pending"
                            for cp in self.store.data.get("checkpoints", {}).values())
 
+    @staticmethod
+    def _supervisor_summary():
+        """감독자 상태 파일 요약(자동 복구 실패 시 Muse 조치용).
+        비밀값 없음: 주소·ok·trouble 사유/힌트만."""
+        try:
+            with open(STATE_FILE, encoding="utf-8") as f:
+                record = json.load(f)
+        except (OSError, ValueError):
+            return None
+        if not isinstance(record, dict):
+            return None
+        return {"ok": record.get("ok"),
+                "public_url": record.get("public_url"),
+                "updated_at": record.get("updated_at"),
+                "trouble": record.get("trouble")}
+
     def health(self):
         with self.store.lock:
             counts = self._counts_locked()
@@ -1512,6 +1569,9 @@ class Relay:
                     "public_url_updated_at":
                         self.store.data.get("public_url_updated_at"),
                     "board": self.board_info_locked(),
+                    "store_recovered_from_backup":
+                        self.store.recovered_from_backup,
+                    "supervisor": self._supervisor_summary(),
                     "checked_at": _now(),
                     "autoupdate": dict(self.autoupdate_state),
                     "queued": sum(1 for t in tasks if t["status"] == "queued"),
@@ -1998,7 +2058,8 @@ def main():
     if board:
         # 감독자 본체는 릴레이 내장 스레드(99 검토 높음 2): Muse VM엔
         # OS crontab/user systemd가 없어 외부 cron 상주가 안 된다.
-        # 1분마다 터널 감독자 ensure를 돌려 죽음/회전 시 새 터널+비콘
+        # 15초마다 터널 감독자 ensure를 돌려 죽음/회전 시 새 터널+비콘
+        # (재접속 연습 병목: 복구 상한이 틱 주기라 60초→15초로 단축)
         # 송출+상태 파일 갱신까지 자동. 감독자 모듈이 없으면 비콘
         # 재송출만이라도 돈다. Muse 예약 작업은 되살리기 감시층.
         def supervisor_loop():
@@ -2018,7 +2079,7 @@ def main():
                         last_publish = time.time()
                 except Exception:
                     pass  # 다음 주기에 재시도, 릴레이 본체는 계속 산다
-                time.sleep(60)
+                time.sleep(15)
         threading.Thread(target=supervisor_loop, daemon=True,
                          name="tunnel-supervisor").start()
     if os.environ.get("RELAY_AUTOUPDATE", "1") != "0":

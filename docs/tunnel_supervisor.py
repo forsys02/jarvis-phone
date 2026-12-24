@@ -5,7 +5,7 @@
 랑데부 비콘을 재송출하지 않아, 폰은 hello 502로 폴링하고 관제판 기록은
 옛 주소로 남아 "확인 실패"로 보였다. 복구에 Muse 수동 개입이 필요했다.
 
-감독자 본체는 릴레이 내장 스레드가 1분마다 ensure를 돌린다(Muse VM엔 OS crontab 없음). 이 CLI는 수동 점검용:
+감독자 본체는 릴레이 내장 스레드가 15초마다 ensure를 돌린다(Muse VM엔 OS crontab 없음). 이 CLI는 수동 점검용:
 
   터널 생존·공개 URL health 점검
     → 죽었거나 주소가 바뀌면 새 퀵터널을 띄워 새 URL 확보
@@ -313,13 +313,21 @@ def ensure(cfg, wait_seconds=90, health_fn=health, spawn_fn=spawn_detached,
     public_url = current_url
     beacon = None
 
+    def beacon_failed(outcome):
+        # 송출 결과의 failed/error도 실패다. 예외만 실패로 보면 비콘
+        # 저장소가 죽어도 감독자가 ok로 보고한다(연습 2026-12-24).
+        return isinstance(outcome, dict) and bool(
+            outcome.get("failed") or outcome.get("error"))
+
     if action == "ok":
         # 정상: 비콘 신선도만 확인(릴레이가 낡은 것만 골라 재송출)
         try:
             beacon = publish_fn(cfg, public_url)
+            if beacon_failed(beacon):
+                result["beacon_error"] = "beacon_publish_failed"
         except Exception as e:
             result["beacon_error"] = type(e).__name__
-        failures = 0
+        failures = failures + 1 if result.get("beacon_error") else 0
         result["action"] = "none"
     elif action == "restart_tunnel":
         # 옛 터널은 새 URL 검증 후에만 종료(높음 7). 로그는 비우지 않고
@@ -361,7 +369,11 @@ def ensure(cfg, wait_seconds=90, health_fn=health, spawn_fn=spawn_detached,
                 public_ok = True
                 try:
                     beacon = publish_fn(cfg, public_url)
-                    failures = 0
+                    if beacon_failed(beacon):
+                        result["beacon_error"] = "beacon_publish_failed"
+                        failures += 1
+                    else:
+                        failures = 0
                 except Exception as e:
                     result["beacon_error"] = type(e).__name__
                     failures += 1
@@ -389,9 +401,42 @@ def ensure(cfg, wait_seconds=90, health_fn=health, spawn_fn=spawn_detached,
     result["next_retry_at"] = (now + backoff_seconds(failures)) if failures else None
     result["ok"] = bool(local_ok and result["public_ok"] and not result.get("beacon_error"))
 
+    # 자동 자동 원칙: 자동 복구가 안 되면 사용자가 설명할 필요 없이
+    # Muse가 상태 파일/health만 읽고 조치할 수 있게 사유와 다음 조치
+    # 힌트를 기록한다. 연속 실패가 쌓이면 Muse 예약 작업 감시층이
+    # 이 trouble을 읽어 되살리기/보고한다.
+    trouble = None
+    if not result["ok"]:
+        reason = (result.get("error") or result.get("beacon_error")
+                  or action)
+        hints = {
+            "local_relay_down":
+                "릴레이 프로세스가 죽음. Muse가 릴레이를 다시 띄우고 "
+                "health 버전·감독자 스레드 생존을 확인",
+            "beacon_publish_failed":
+                "비콘 저장소 송출 실패. 프록시 파일(proxy.env) 자격과 "
+                "네트워크를 확인하고 POST /rendezvous/publish 재시도",
+            "new_tunnel_url_not_found":
+                "새 터널 주소 확보 실패. 터널 로그(supervisor-state/"
+                "tunnel.log)와 제공자 상태를 확인",
+            "new_tunnel_health_pending":
+                "새 터널 health 대기 중. 다음 ensure에서 재확인, "
+                "계속되면 터널 제공자 교체 검토",
+            "wait_backoff":
+                "실패 백오프 대기 중. next_retry_at 이후 자동 재시도",
+        }
+        trouble = {"reason": reason, "failures": failures,
+                   "since": state.get("trouble_since") or now,
+                   "next_retry_at": result["next_retry_at"],
+                   "hint_for_muse": hints.get(
+                       reason, "health와 상태 파일을 읽고 조치")}
+        result["trouble"] = trouble
+
     new_state = {"public_url": public_url, "tunnel_pid": result.get("tunnel_pid") or tunnel_pid,
                  "failures": failures, "next_retry_at": result["next_retry_at"],
-                 "checked_at": now, "ok": result["ok"], "action": result["action"]}
+                 "checked_at": now, "ok": result["ok"], "action": result["action"],
+                 "trouble": trouble,
+                 "trouble_since": trouble["since"] if trouble else None}
     write_json_atomic(paths["status"], new_state)
     # 관제 공간이 읽는 기록: 주소가 바뀌면 여기서 자동 갱신된다.
     write_json_atomic(paths["record"], {
@@ -399,6 +444,7 @@ def ensure(cfg, wait_seconds=90, health_fn=health, spawn_fn=spawn_detached,
         "relay_url": public_url,
         "updated_at": now,
         "ok": result["ok"],
+        "trouble": trouble,
         "beacon": beacon,
         "supervisor": {"action": result["action"], "checked_at": now,
                        "failures": failures},
@@ -449,7 +495,7 @@ def cmd_init(args):
     path.write_text(json.dumps(cfg, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     os.chmod(path, 0o600)
     print("감독자 설정 저장: %s (provider=%s)" % (path, cfg["provider"]))
-    print("다음: 릴레이를 (재)시작하면 내장 감독자 스레드가 1분마다 ensure를 돌립니다. 수동 확인: python3 tunnel_supervisor.py ensure")
+    print("다음: 릴레이를 (재)시작하면 내장 감독자 스레드가 15초마다 ensure를 돌립니다. 수동 확인: python3 tunnel_supervisor.py ensure")
     return 0
 
 

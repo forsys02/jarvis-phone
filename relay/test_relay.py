@@ -73,12 +73,12 @@ class RelayTest(unittest.TestCase):
         status, body = call(self.base, "GET", "/health")
         self.assertEqual(status, 200)
         self.assertTrue(body["ok"])
-        self.assertEqual(body["version"], "0.10.15")
-        self.assertEqual(body["blueprint_version"], "0.10.22")
-        self.assertEqual(body["space_prompt_version"], "0.10.22")
+        self.assertEqual(body["version"], "0.10.16")
+        self.assertEqual(body["blueprint_version"], "0.10.23")
+        self.assertEqual(body["space_prompt_version"], "0.10.23")
         self.assertTrue(body["update_manifest_url"].endswith("/MANIFEST.json"))
         cap = body["capabilities"]
-        self.assertEqual(cap["catalog_version"], "0.10.22")
+        self.assertEqual(cap["catalog_version"], "0.10.23")
         for group in ("screen", "system", "routines"):
             self.assertIn(group, cap)
         self.assertIn("search", cap["screen"])
@@ -328,7 +328,8 @@ class RelayTest(unittest.TestCase):
                                 "pair_id": created["pair_id"]})
         self.assertEqual(status, 200)
         self.assertEqual(pointer["relay_url"], "https://new-tunnel.example.com")
-        self.assertEqual(pointer["seq"], 1)
+        # seq 하한은 epoch 초: 상태 리셋 뒤에도 옛 seq보다 크다
+        self.assertGreaterEqual(pointer["seq"], pointer["issued_at"])
         # 폰과 같은 방식으로 검증: 키 = SHA-256(device_token) 원본 바이트
         key = hashlib.sha256(claimed["device_token"].encode()).digest()
         message = "nyangson-rendezvous-v1\n%s\n%s\n%d\n%d" % (
@@ -340,7 +341,7 @@ class RelayTest(unittest.TestCase):
         status, pointer2 = call(self.base, "POST", "/rendezvous/pointer",
                                 {"relay_url": "https://newer.example.com"})
         self.assertEqual(status, 200)
-        self.assertEqual(pointer2["seq"], 2)
+        self.assertGreater(pointer2["seq"], pointer["seq"])
         self.assertEqual(pointer2["pair_id"], created["pair_id"])
 
     def test_speed_actions_and_guards(self):
@@ -834,8 +835,8 @@ class BoardTest(unittest.TestCase):
         self.assertEqual(changed["published"], 1)  # 주소 변경
         forced = relay.publish_all_board("https://b.example.com", force=True)
         self.assertEqual(forced["published"], 1)
-        seqs = [json.loads(board.cells["uid1"])["seq"]]
-        self.assertEqual(seqs, [3])  # 단조 증가
+        seq = json.loads(board.cells["uid1"])["seq"]
+        self.assertGreaterEqual(seq, int(time.time()) - 5)  # epoch 하한·단조
 
 
 if __name__ == "__main__":

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>냥손 — 폰+Muse 자비스 (단계1)</title>
+<title>냥손 자비스</title>
 <style>
   :root{--bg:#fbf8f3;--card:rgba(255,255,255,.9);--ink:#18202c;--muted:#526074;--dim:#7b889c;--line:rgba(15,23,42,.09);--accent:#ea580c;--accent-2:#f59e0b;--accent-glow:rgba(234,88,12,.14);--chip:rgba(30,41,59,.055);--code:#f3efe8;--shadow:0 14px 36px rgba(15,23,42,.08);--accent-ink:#fff}
   *{box-sizing:border-box}
@@ -55,7 +55,7 @@
 <body>
 <main>
   <div class="skin-row"><button class="skin-btn" id="skinBtn" type="button">🌙 어둡게</button></div>
-  <h1>🐾 냥손 — 폰+Muse 자비스</h1>
+  <h1>🐾 냥손 자비스</h1>
   <p class="sub"><b>이 주소 https://forsys02.github.io/jarvis-phone/ 를 내 Muse에게 주고 “설치해줘”라고 하세요.</b>
   APK를 따로 먼저 설치하는 게 아니에요. Muse가 이 페이지를 보고 릴레이 설치부터
   APK 설치 안내, 페어링, 첫 화면 읽기까지 한 단계씩 끌고 갑니다.
@@ -276,6 +276,8 @@ Muse가 재생 여부를 판단하는 체크포인트 포함). 구매·결제·�
 </body>
 </html>
 
+
+**자동 자동 원칙 (첫머리 원칙)**: 아무것도 모르는 사람이 설치해도 트러블슈팅 없이 쓰게 전부 자동이다. 트러블이 생기면 자동 복구가 먼저다 — 터널 죽음·주소 회전은 릴레이 내장 감독자 스레드가 새 터널+랑데부 비콘 송출+관제 기록 갱신까지, 비콘 만료는 하루 재송출이, 릴레이 옛 버전은 자동 업데이트가, 상태 파일 깨짐은 백업 복원이 맡는다. 자동 복구가 안 되면 Muse에게 자동 보고다 — 감독자가 상태 파일 `~/.config/nyangson/relay-state.json`과 health `supervisor.trouble`에 사유·`hint_for_muse`를 남기므로, 사용자는 설명할 필요 없이 Muse가 그걸 읽고 조치한다. Muse 예약 작업 감시층은 trouble이 오래가거나 릴레이 자체가 죽었을 때 되살리는 층이다. 자동 복구 범위는 위 열거한 것까지이고, 접근성 켜기·제한된 설정 허용·설치 확인·지문/PIN 같은 사람 게이트는 자동화하지 않는다.
 
 연습→스크립트 원칙: 새 앱/새 작업은 처음 세 번, 실제 결제·삭제·발행 없이 안전한 취소 지점까지 연습시켜 순서와 검증 신호를 익히고, 헤맨 지점을 기록해 스크립트/분기문으로 굳힌다. 실행 중에는 검증 신호로 판정하고 예상 밖이면 멈춰 사용자에게 넘긴다. 구간 시간을 기록하고 병목을 개선해 하면 할수록 빨라진다.
 
