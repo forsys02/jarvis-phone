@@ -72,6 +72,21 @@ class RelayTest(unittest.TestCase):
             r"%2Fphone-relay&code=" + created["code"] + r"&s=[A-Za-z0-9_-]+$")
         self.assertIn(created["pairing_link"], created["pairing_text"])
 
+    def test_pair_new_fills_current_public_url(self):
+        # 관제판이 relay_url 없이 발급해도 현재 공개 주소로 링크가 나와야 한다.
+        self.relay.store.data["public_url"] = "https://cur.lhr.life/phone-relay"
+        status, created = call(self.base, "POST", "/pair/new", {})
+        self.assertEqual(status, 201)
+        self.assertIn("pairing_link", created)
+        self.assertIn("cur.lhr.life", created["pairing_link"])
+        self.assertGreater(created["expires_in"], 0)
+        # http 주소로는 링크를 만들지 않는다.
+        status, created = call(self.base, "POST", "/pair/new",
+                               {"relay_url": "http://cur.lhr.life/phone-relay"})
+        self.assertNotIn("pairing_link", created)
+        self.assertEqual(created["pairing_link_error"],
+                         "public_url_unknown_or_not_https")
+
     def test_health(self):
         # 무인증 health는 최소 필드만: 상세는 관리자 토큰이 맞을 때만.
         status, public = call(self.base, "GET", "/health")
@@ -94,12 +109,12 @@ class RelayTest(unittest.TestCase):
             self.relay.admin_token = None
         self.assertEqual(status, 200)
         self.assertTrue(body["ok"])
-        self.assertEqual(body["version"], "0.10.31")
-        self.assertEqual(body["blueprint_version"], "0.10.38")
-        self.assertEqual(body["space_prompt_version"], "0.10.38")
+        self.assertEqual(body["version"], "0.10.32")
+        self.assertEqual(body["blueprint_version"], "0.10.39")
+        self.assertEqual(body["space_prompt_version"], "0.10.39")
         self.assertTrue(body["update_manifest_url"].endswith("/MANIFEST.json"))
         cap = body["capabilities"]
-        self.assertEqual(cap["catalog_version"], "0.10.38")
+        self.assertEqual(cap["catalog_version"], "0.10.39")
         for group in ("screen", "system", "routines"):
             self.assertIn(group, cap)
         self.assertIn("search", cap["screen"])

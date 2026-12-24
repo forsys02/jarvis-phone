@@ -111,8 +111,8 @@ class _NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
 
-VERSION = "0.10.31"
-BLUEPRINT_VERSION = "0.10.38"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
+VERSION = "0.10.32"
+BLUEPRINT_VERSION = "0.10.39"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
 SPACE_VERSION = BLUEPRINT_VERSION  # 같은 값의 별칭
 PROTOCOL_VERSION = "1.0"  # APK-릴레이 규약. 메이저가 다르면 호환 불가
 UPDATE_MANIFEST_URL = os.environ.get(
@@ -1477,13 +1477,18 @@ class Relay:
                     rendezvous = (self.store.data["pairs"][pair_id]
                                   .get("rendezvous_url") or "")
         result = {"pair_id": pair_id, "code": code, "muse_token": muse_token,
-                  "expires_at": expires_at}
+                  "expires_at": expires_at,
+                  "expires_in": max(0, expires_at - _now())}
         if rendezvous:
             result["rendezvous_url"] = rendezvous
         # 한 번에 페어링: 사용자는 URL과 코드를 따로 입력하지 않는다.
         # Muse/공간은 pairing_link 하나만 탭 가능한 링크/복사 버튼/QR로 보여준다.
-        public = (relay_url or os.environ.get("RELAY_PUBLIC_URL") or "").strip().rstrip("/")
-        if public.startswith(("https://", "http://")):
+        # 관제판이 relay_url을 안 넣어도 발급이 빈손이 되지 않게, 릴레이가
+        # 아는 현재 공개 주소(감독자가 기록한 public_url)를 스스로 채운다.
+        public = (relay_url or os.environ.get("RELAY_PUBLIC_URL")
+                  or self.store.data.get("public_url") or "").strip().rstrip("/")
+        public = _clean_public_url(public)
+        if self._valid_https_url(public):
             link = "nyangson://pair?relay=%s&code=%s" % (quote(public, safe=""), code)
             if rendezvous:
                 link += "&rendezvous=" + quote(rendezvous, safe="")
@@ -1492,6 +1497,10 @@ class Relay:
             result["relay_url"] = public
             result["pairing_link"] = link
             result["pairing_text"] = "냥손 한 번에 연결: " + link
+        else:
+            # 링크 없는 코드만 주면 관제가 URL·코드를 따로 보여주는
+            # 옛 흐름으로 떨어진다. 이유를 명시해 실패로 보이게 한다.
+            result["pairing_link_error"] = "public_url_unknown_or_not_https"
         return result
 
     def _claim_rate_limited(self, client_ip):
