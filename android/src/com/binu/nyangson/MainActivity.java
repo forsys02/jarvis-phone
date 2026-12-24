@@ -11,6 +11,8 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
+import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Looper;
 import android.os.PowerManager;
 import android.provider.Settings;
@@ -61,6 +63,8 @@ public class MainActivity extends Activity {
     private Button boosterConsentButton;
     private Button updateButton;
     private Button activateButton;
+    private ScrollView scrollView;
+    private LinearLayout pairCard;
     private Button fileGrantButton;
     private Button fileRevokeButton;
     private TextView fileStatus;
@@ -99,13 +103,15 @@ public class MainActivity extends Activity {
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        int pad = dp(20);
+        root.setBackgroundColor(Color.rgb(243, 239, 232));
+        int pad = dp(16);
         root.setPadding(pad, pad, pad, pad);
 
+        LinearLayout headerCard = card(root);
         TextView title = new TextView(this);
         title.setText("냥손 — 자비스 손");
         title.setTextSize(22);
-        root.addView(title);
+        headerCard.addView(title);
 
         // 실제 설치된 패키지 버전을 읽어 표시한다. 하드코딩이 아니라서
         // 업데이트 후에도 화면 숫자가 어긋나지 않는다.
@@ -113,13 +119,13 @@ public class MainActivity extends Activity {
         versionLabel.setText("버전 " + appVersion());
         versionLabel.setTextSize(15);
         versionLabel.setPadding(0, dp(2), 0, 0);
-        root.addView(versionLabel);
+        headerCard.addView(versionLabel);
 
         // 고정 주소 업데이트: 설치 주소의 MANIFEST에서 새 APK를 가져온다.
         // 열 때 조용히 확인해 새 버전이 있으면 버튼 문구가 바뀌고, 누르면
         // 내려받아 SHA-256 검증 후 설치 화면을 연다(설치 확인은 본인).
         updateButton = button("업데이트 확인 (고정 주소에서 가져오기)", v -> checkUpdate(true));
-        root.addView(updateButton);
+        headerCard.addView(updateButton);
         checkUpdate(false);
 
         // 활성화 버튼: 예전에는 이미 페어링된 폰에서 화면을 눌러도
@@ -127,33 +133,34 @@ public class MainActivity extends Activity {
         // 이 버튼 하나로 서비스 시작 + 관제 광고 패킷 전송까지 한다.
         activateButton = button("▶ 냥손 활성화 · 관제에 알리기", v -> activate());
         activateButton.setTextSize(17);
-        root.addView(activateButton);
+        headerCard.addView(activateButton);
 
         TextView intro = new TextView(this);
-        intro.setText("순서는 접근성 켜기 → 배터리 예외 → 페어링입니다. 어려운 접근성부터 끝내고 연결은 마지막에 해요.\n"
+        intro.setText("순서는 접근성 켜기(1~3단계) → 배터리 예외(4번) → 다른 앱 위에 표시(5번) → 페어링(6번)입니다. 어려운 접근성부터 끝내고 연결은 마지막에 해요.\n"
                 + "“제한된 설정” 팝업은 고장이 아니라 안드로이드 13+에서 스토어 밖 설치 앱에 뜨는 정상 절차예요.\n"
                 + "구매·결제·삭제·송금·비밀번호는 냥손이 누르지 않습니다.");
         intro.setPadding(0, dp(8), 0, dp(16));
-        root.addView(intro);
+        headerCard.addView(intro);
 
         checklist = new TextView(this);
         checklist.setTextSize(16);
-        root.addView(checklist);
+        headerCard.addView(checklist);
 
+        LinearLayout wizardCard = card(root);
         TextView wizardLabel = new TextView(this);
         wizardLabel.setText("접근성 켜기 마법사 (제한된 설정 풀기)");
         wizardLabel.setTextSize(16);
         wizardLabel.setPadding(0, dp(12), 0, dp(4));
-        root.addView(wizardLabel);
+        wizardCard.addView(wizardLabel);
 
         wizardGuide = new TextView(this);
-        root.addView(wizardGuide);
+        wizardCard.addView(wizardGuide);
 
-        root.addView(button("1단계: 접근성에서 냥손 켜보기", v ->
+        wizardCard.addView(button("1단계: 접근성에서 냥손 켜보기", v ->
                 openSettings(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS), "접근성 설정")));
-        root.addView(button("2단계: 냥손 앱 정보 바로 열기 (⋮ 제한된 설정 허용)", v ->
+        wizardCard.addView(button("2단계: 냥손 앱 정보 바로 열기 (⋮ 제한된 설정 허용)", v ->
                 openAppInfo()));
-        root.addView(button("3단계: 접근성 다시 열기 (냥손 켜기)", v ->
+        wizardCard.addView(button("3단계: 접근성 다시 열기 (냥손 켜기)", v ->
                 openSettings(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS), "접근성 설정")));
 
         TextView wizardHint = new TextView(this);
@@ -163,73 +170,82 @@ public class MainActivity extends Activity {
                 + "기기별 수동 경로: 레드미/MIUI·HyperOS는 설정 → 앱 → 앱 관리 → 냥손 → ⋮, "
                 + "삼성은 설정 → 애플리케이션 → 냥손 → ⋮ 입니다.");
         wizardHint.setPadding(0, dp(8), 0, 0);
-        root.addView(wizardHint);
+        wizardCard.addView(wizardHint);
 
-        root.addView(button("4. 배터리 최적화 예외 요청", v -> requestBatteryExemption()));
-        root.addView(button("5. 다른 앱 위에 표시 허용 (앱 앞으로 끌어오기)", v -> {
+        wizardCard.addView(button("4. 배터리 최적화 예외 요청", v -> requestBatteryExemption()));
+        wizardCard.addView(button("5. 다른 앱 위에 표시 허용 (앱 앞으로 끌어오기)", v -> {
+            if (android.provider.Settings.canDrawOverlays(this)) {
+                showMessage("이미 다른 앱 위에 표시가 허용돼 있어요.");
+                return;
+            }
             try {
                 startActivity(new android.content.Intent(
                         android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
                         android.net.Uri.parse("package:" + getPackageName())));
-            } catch (Exception ignored) {}
+                showMessage("다른 앱 위에 표시 허용 화면을 열었어요. 냥손을 허용해주세요.");
+            } catch (Exception e) {
+                showMessage("허용 화면을 열 수 없어요: " + e.getMessage());
+            }
         }));
 
+        LinearLayout installCard = card(root);
         TextView installLabel = new TextView(this);
         installLabel.setText("설치 도움 (설치 모드 허가증)");
         installLabel.setTextSize(16);
         installLabel.setPadding(0, dp(16), 0, dp(4));
-        root.addView(installLabel);
+        installCard.addView(installLabel);
         TextView installHelp = new TextView(this);
         installHelp.setText("설치 중 설정·앱 정보를 오갈 때만, 10분 동안 창 가드를 좁게 풀고 화면은 요약·마스킹으로만 읽어요. "
                 + "구매·결제·삭제·송금·비밀번호 차단은 그대로예요. 제한된 설정 허용·설치 확인·지문은 직접 눌러주세요.");
-        root.addView(installHelp);
-        root.addView(button("설치 도움 시작 (10분)", v -> {
+        installCard.addView(installHelp);
+        installCard.addView(button("설치 도움 시작 (10분)", v -> {
             InstallMode.start(this);
             showMessage("설치 도움 시작 — 10분 동안 창 가드가 좁게 풀려요.");
             refresh();
         }));
-        root.addView(button("설치 도움 중지", v -> {
+        installCard.addView(button("설치 도움 중지", v -> {
             boolean was = InstallMode.active(this);
             InstallMode.stop(this);
             showMessage(was ? "설치 도움을 중지했어요." : "설치 도움 중이 아니에요.");
             refresh();
         }));
 
+        pairCard = card(root);
         TextView relayLabel = new TextView(this);
-        relayLabel.setText("5. 한 번에 연결 (접근성 켠 뒤, URL·코드 따로 입력 안 함)");
+        relayLabel.setText("6. 한 번에 연결 (접근성 켠 뒤, URL·코드 따로 입력 안 함)");
         relayLabel.setTextSize(16);
         relayLabel.setPadding(0, dp(16), 0, dp(4));
-        root.addView(relayLabel);
+        pairCard.addView(relayLabel);
 
         TextView pairHelp = new TextView(this);
         pairHelp.setText("Muse/공간이 준 페어링 링크를 탭하거나, 복사한 뒤 아래 버튼만 누르세요.");
-        root.addView(pairHelp);
+        pairCard.addView(pairHelp);
 
-        root.addView(button("복사한 페어링 링크로 한 번에 연결", v -> connectFromClipboard()));
+        pairCard.addView(button("복사한 페어링 링크로 한 번에 연결", v -> connectFromClipboard()));
 
         pairInput = new EditText(this);
         pairInput.setHint("페어링 링크를 여기에 통째로 붙여넣기");
         pairInput.setSingleLine(false);
         pairInput.setMaxLines(3);
-        root.addView(pairInput);
-        root.addView(button("붙여넣은 링크로 연결", v -> connectFromText(pairInput.getText().toString())));
+        pairCard.addView(pairInput);
+        pairCard.addView(button("붙여넣은 링크로 연결", v -> connectFromText(pairInput.getText().toString())));
 
         TextView rendezvousHelp = new TextView(this);
         rendezvousHelp.setText("VM이 리셋되거나 터널 주소가 바뀌어도, 랑데부 자동 재연결이 켜져 있으면 "
                 + "냥손이 비콘 저장소에서 서명·암호화된 새 릴레이 주소를 읽어 스스로 갈아탑니다. 재페어링·탭이 필요 없어요. "
                 + "페어링하면 비콘 칸이 자동으로 만들어져 켜집니다.");
         rendezvousHelp.setPadding(0, dp(12), 0, 0);
-        root.addView(rendezvousHelp);
-        root.addView(button("복사한 랑데부 주소로 자동 재연결 켜기", v -> enableRendezvousFromClipboard()));
+        pairCard.addView(rendezvousHelp);
+        pairCard.addView(button("복사한 랑데부 주소로 자동 재연결 켜기", v -> enableRendezvousFromClipboard()));
 
-        root.addView(button("직접 입력 (링크가 안 될 때만)", v ->
+        pairCard.addView(button("직접 입력 (링크가 안 될 때만)", v ->
                 manualBox.setVisibility(manualBox.getVisibility() == android.view.View.VISIBLE
                         ? android.view.View.GONE : android.view.View.VISIBLE)));
 
         manualBox = new LinearLayout(this);
         manualBox.setOrientation(LinearLayout.VERTICAL);
         manualBox.setVisibility(android.view.View.GONE);
-        root.addView(manualBox);
+        pairCard.addView(manualBox);
 
         urlInput = new EditText(this);
         urlInput.setHint("릴레이 URL (예: https://relay.example.com)");
@@ -247,7 +263,7 @@ public class MainActivity extends Activity {
         manualBox.addView(codeInput);
 
         manualBox.addView(button("직접 입력으로 연결 시작", v -> connect()));
-        root.addView(button("중지", v -> {
+        pairCard.addView(button("중지", v -> {
             boolean was = RelayService.running;
             RelayService.stop(this);
             showMessage(was ? "릴레이 연결을 중지했어요." : "연결 중이 아니에요.");
@@ -255,15 +271,16 @@ public class MainActivity extends Activity {
         }));
 
 
+        LinearLayout fileCard = card(root);
         // 파일 탐색기: 사용자가 직접 고른 폴더 하나만 Muse가 탐색·읽기·쓰기.
         // 자동 권한 부여 없음. 삭제는 휴지통 이동만이라 영구 삭제가 아니다.
         TextView fileLabel = new TextView(this);
         fileLabel.setText("파일 읽기·쓰기 폴더 (선택)");
         fileLabel.setTextSize(16);
         fileLabel.setPadding(0, dp(16), 0, dp(4));
-        root.addView(fileLabel);
+        fileCard.addView(fileLabel);
         fileStatus = new TextView(this);
-        root.addView(fileStatus);
+        fileCard.addView(fileStatus);
         fileGrantButton = button("파일 폴더 허용 (다운로드 등 직접 고르기)", v -> {
             Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
             i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
@@ -280,21 +297,22 @@ public class MainActivity extends Activity {
                 showMessage("폴더 선택 화면을 열 수 없어요: " + e.getMessage());
             }
         });
-        root.addView(fileGrantButton);
+        fileCard.addView(fileGrantButton);
         fileRevokeButton = button("파일 폴더 허용 거두기", v -> {
             FileAccess.revoke(this);
             Security.setFileFeature(this, false);
             showMessage("파일 폴더 허용을 거뒀어요.");
             refresh();
         });
-        root.addView(fileRevokeButton);
+        fileCard.addView(fileRevokeButton);
 
+        LinearLayout securityCard = card(root);
         // 보안·기능 설정: 민감 확인/기능 토글/차단 앱/감사 로그/폐기·회전·킬 스위치.
         TextView securityLabel = new TextView(this);
         securityLabel.setText("보안 · 기능 설정");
         securityLabel.setTextSize(16);
         securityLabel.setPadding(0, dp(20), 0, dp(4));
-        root.addView(securityLabel);
+        securityCard.addView(securityLabel);
 
         confirmToggleButton = button("", v -> {
             Security.setConfirmSensitive(this,
@@ -304,7 +322,7 @@ public class MainActivity extends Activity {
                     : "민감 작업 확인을 껐어요. 감사 로그에 기록돼요.");
             refresh();
         });
-        root.addView(confirmToggleButton);
+        securityCard.addView(confirmToggleButton);
         fileToggleButton = button("", v -> {
             Security.setFileFeature(this, !Security.fileFeatureEnabled(this));
             showMessage(Security.fileFeatureEnabled(this)
@@ -312,31 +330,35 @@ public class MainActivity extends Activity {
                     : "파일 접근을 껐어요.");
             refresh();
         });
-        root.addView(fileToggleButton);
+        securityCard.addView(fileToggleButton);
         settingsToggleButton = button("", v -> {
             Security.setSettingsFeature(this,
                     !Security.settingsFeatureEnabled(this));
+            showMessage(Security.settingsFeatureEnabled(this)
+                    ? "설정 변경을 켰어요." : "설정 변경을 껐어요.");
             refresh();
         });
-        root.addView(settingsToggleButton);
+        securityCard.addView(settingsToggleButton);
         routineToggleButton = button("", v -> {
             Security.setRoutineFeature(this,
                     !Security.routineFeatureEnabled(this));
+            showMessage(Security.routineFeatureEnabled(this)
+                    ? "루틴을 켰어요." : "루틴을 껐어요.");
             refresh();
         });
-        root.addView(routineToggleButton);
+        securityCard.addView(routineToggleButton);
 
         TextView blockedLabel = new TextView(this);
         blockedLabel.setText("차단 앱 (은행·인증·결제 앱은 기본 차단, 패키지를 더 막을 수 있어요)");
         blockedLabel.setPadding(0, dp(12), 0, dp(4));
-        root.addView(blockedLabel);
+        securityCard.addView(blockedLabel);
         blockedList = new TextView(this);
-        root.addView(blockedList);
+        securityCard.addView(blockedList);
         blockedInput = new EditText(this);
         blockedInput.setHint("차단할 패키지 이름 (예: com.example.bank)");
         blockedInput.setSingleLine(true);
-        root.addView(blockedInput);
-        root.addView(button("차단 목록에 추가", v -> {
+        securityCard.addView(blockedInput);
+        securityCard.addView(button("차단 목록에 추가", v -> {
             String pkg = blockedInput.getText().toString().trim();
             if (!pkg.matches("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+")) {
                 showMessage("패키지 이름 형식이 아니에요: " + pkg);
@@ -349,7 +371,7 @@ public class MainActivity extends Activity {
             showMessage("차단 목록에 추가했어요: " + pkg);
             refresh();
         }));
-        root.addView(button("차단 목록에서 제거 (위 칸 패키지)", v -> {
+        securityCard.addView(button("차단 목록에서 제거 (위 칸 패키지)", v -> {
             String pkg = blockedInput.getText().toString().trim();
             java.util.Set<String> pkgs = Security.blockedPackages(this);
             if (pkgs.remove(pkg)) {
@@ -362,30 +384,31 @@ public class MainActivity extends Activity {
             refresh();
         }));
 
-        root.addView(button("토큰 회전 (새 토큰·비밀 받기)", v -> rotateToken()));
-        root.addView(button("연결 폐기 (릴레이에서 지우고 로컬 정보 삭제)",
+        securityCard.addView(button("토큰 회전 (새 토큰·비밀 받기)", v -> rotateToken()));
+        securityCard.addView(button("연결 폐기 (릴레이에서 지우고 로컬 정보 삭제)",
                 v -> confirmRevoke()));
-        root.addView(button("지금 전체 중지 (킬 스위치)", v -> confirmKillSwitch()));
+        securityCard.addView(button("지금 전체 중지 (킬 스위치)", v -> confirmKillSwitch()));
 
         TextView auditLabel = new TextView(this);
         auditLabel.setText("감사 로그 (최근 100건, 내용 없이 종류·결과만)");
         auditLabel.setTextSize(16);
         auditLabel.setPadding(0, dp(16), 0, dp(4));
-        root.addView(auditLabel);
+        securityCard.addView(auditLabel);
         auditList = new TextView(this);
         auditList.setTextSize(13);
-        root.addView(auditList);
+        securityCard.addView(auditList);
 
         // page2 고급 부스터: 부스터 빌드에만 있는 접힌 섹션.
         // 기본 빌드에서는 공간을 전혀 차지하지 않는다.
         if (BoosterBridge.INCLUDED) {
-        root.addView(button("고급 부스터 page2 (필요한 사람만)", v ->
+        LinearLayout boosterCard = card(root);
+        boosterCard.addView(button("고급 부스터 page2 (필요한 사람만)", v ->
                 boosterBox.setVisibility(boosterBox.getVisibility() == android.view.View.VISIBLE
                         ? android.view.View.GONE : android.view.View.VISIBLE)));
         boosterBox = new LinearLayout(this);
         boosterBox.setOrientation(LinearLayout.VERTICAL);
         boosterBox.setVisibility(android.view.View.GONE);
-        root.addView(boosterBox);
+        boosterCard.addView(boosterBox);
 
         TextView boosterHelp = new TextView(this);
         boosterHelp.setText("A. 무선디버깅+내장 ADB: 좌표 탭·권한 자동 부여·접근성 복구·재부팅 후 자동 재연결. "
@@ -475,18 +498,19 @@ public class MainActivity extends Activity {
 
         } // BoosterBridge.INCLUDED
 
+        LinearLayout routineCard = card(root);
         TextView routineLabel = new TextView(this);
         routineLabel.setText("루틴 (똑똑한 Tasker)");
         routineLabel.setTextSize(16);
         routineLabel.setPadding(0, dp(20), 0, dp(4));
-        root.addView(routineLabel);
+        routineCard.addView(routineLabel);
 
         routineList = new TextView(this);
-        root.addView(routineList);
+        routineCard.addView(routineList);
 
-        root.addView(button("예시 루틴: 아침 8시 와이파이 끄기", v -> addExample(true)));
-        root.addView(button("예시 루틴: 아침 9시 오늘자 뉴스공장 틀기", v -> addExample(false)));
-        root.addView(button("정확 알람 권한 설정 열기", v -> {
+        routineCard.addView(button("예시 루틴: 아침 8시 와이파이 끄기", v -> addExample(true)));
+        routineCard.addView(button("예시 루틴: 아침 9시 오늘자 뉴스공장 틀기", v -> addExample(false)));
+        routineCard.addView(button("정확 알람 권한 설정 열기", v -> {
             if (Build.VERSION.SDK_INT >= 31) {
                 openSettings(new Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
                         Uri.parse("package:" + getPackageName())), "정확 알람 설정");
@@ -495,25 +519,27 @@ public class MainActivity extends Activity {
             }
         }));
 
+        LinearLayout statusCard = card(root);
         status = new TextView(this);
         status.setPadding(0, dp(16), 0, 0);
-        root.addView(status);
+        statusCard.addView(status);
 
+        LinearLayout addrCard = card(root);
         // 초대코드 바로 위 설치 주소 광고 카드.
         // 친구에게 주소를 주고 자기 Muse에게 "설치해줘"라고 하면 그대로 설치된다.
         TextView addrLabel = new TextView(this);
         addrLabel.setText("🐾 냥손 설치 주소");
         addrLabel.setTextSize(16);
         addrLabel.setPadding(0, dp(28), 0, dp(4));
-        root.addView(addrLabel);
+        addrCard.addView(addrLabel);
 
         TextView addrHelp = new TextView(this);
         addrHelp.setText("친구에게 이 주소를 주고 자기 Muse에게 \"설치해줘\"라고 하면 돼요 💕\n"
                 + INSTALL_URL + "\n" + REPO_URL
                 + "\n스크립트/스킬 카탈로그(링크 받아 쓰기): " + SCRIPTS_URL);
-        root.addView(addrHelp);
+        addrCard.addView(addrHelp);
 
-        root.addView(button("설치 주소 복사하기", v -> {
+        addrCard.addView(button("설치 주소 복사하기", v -> {
             ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
             if (cm != null) {
                 cm.setPrimaryClip(ClipData.newPlainText("냥손 설치 주소", INSTALL_URL));
@@ -523,7 +549,7 @@ public class MainActivity extends Activity {
             }
         }));
 
-        root.addView(button("스크립트 카탈로그 주소 복사하기", v -> {
+        addrCard.addView(button("스크립트 카탈로그 주소 복사하기", v -> {
             ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
             if (cm != null) {
                 cm.setPrimaryClip(ClipData.newPlainText("냥손 스크립트 카탈로그", SCRIPTS_URL));
@@ -533,20 +559,21 @@ public class MainActivity extends Activity {
             }
         }));
 
+        LinearLayout inviteCard = card(root);
         // 설정 최하단 제작자 초대코드 카드 (라디오와 같은 방식).
         // 기능 흐름과 섞이지 않게 맨 아래에만 두고, 코드는 탭 한 번으로 복사된다.
         TextView inviteLabel = new TextView(this);
         inviteLabel.setText("🎁 제작자 초대코드");
         inviteLabel.setTextSize(16);
         inviteLabel.setPadding(0, dp(20), 0, dp(4));
-        root.addView(inviteLabel);
+        inviteCard.addView(inviteLabel);
 
         TextView inviteHelp = new TextView(this);
         inviteHelp.setText("잘 쓰고 계신가요? 제작자 초대코드를 등록해 주시면 제작에 큰 힘이 돼요 💕\n"
                 + "초대코드 등록하면 10억 토큰을 받을 수 있어요.");
-        root.addView(inviteHelp);
+        inviteCard.addView(inviteHelp);
 
-        root.addView(button("초대코드 " + CREATOR_INVITE_CODE + " 복사하기", v -> {
+        inviteCard.addView(button("초대코드 " + CREATOR_INVITE_CODE + " 복사하기", v -> {
             ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
             if (cm != null) {
                 cm.setPrimaryClip(ClipData.newPlainText("초대코드", CREATOR_INVITE_CODE));
@@ -559,6 +586,7 @@ public class MainActivity extends Activity {
         ScrollView scroll = new ScrollView(this);
         scroll.addView(root, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        scrollView = scroll;
         setContentView(scroll);
     }
 
@@ -847,7 +875,10 @@ public class MainActivity extends Activity {
      */
     private void activate() {
         if (!Config.configured(this)) {
-            showMessage("먼저 페어링 링크로 연결해주세요. 아래 5번에서 링크를 탭하거나 복사 버튼을 누르면 돼요.");
+            showMessage("먼저 페어링 링크로 연결해주세요. 아래 6번 한 번에 연결 카드에서 링크를 탭하거나 복사 버튼을 누르면 돼요.");
+            if (scrollView != null && pairCard != null) {
+                scrollView.post(() -> scrollView.smoothScrollTo(0, pairCard.getTop()));
+            }
             if (pairInput != null) pairInput.requestFocus();
             return;
         }
@@ -1365,6 +1396,29 @@ public class MainActivity extends Activity {
         Toast.makeText(this, message, Toast.LENGTH_LONG).show();
     }
 
+    /**
+     * 섹션 카드: 기능 묶음을 흰 카드로 나눠 어디가 어딘지 한눈에 보이게 한다.
+     * 제목은 각 섹션 안 기존 라벨이 맡고, 카드는 구분만 한다.
+     */
+    private LinearLayout card(LinearLayout parent) {
+        LinearLayout c = new LinearLayout(this);
+        c.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Color.WHITE);
+        bg.setCornerRadius(dp(16));
+        bg.setStroke(dp(1), Color.rgb(226, 217, 204));
+        c.setBackground(bg);
+        int p = dp(16);
+        c.setPadding(p, p, p, p);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(14);
+        c.setLayoutParams(lp);
+        parent.addView(c);
+        return c;
+    }
+
     private Button button(String text, android.view.View.OnClickListener listener) {
         Button b = new Button(this);
         b.setText(text);
@@ -1385,7 +1439,10 @@ public class MainActivity extends Activity {
     // MANIFEST 주소는 설치 주소(INSTALL_URL) 아래 고정이다. 복제 배포 시
     // INSTALL_URL만 바꾸면 업데이트 주소도 따라간다.
     private void checkUpdate(boolean userTapped) {
-        if (updateBusy) return;
+        if (updateBusy) {
+            if (userTapped) showMessage("업데이트 확인·가져오기가 진행 중이에요.");
+            return;
+        }
         if (pendingApkUrl != null && userTapped) {
             downloadAndInstall();
             return;
