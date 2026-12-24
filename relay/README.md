@@ -2,7 +2,7 @@
 
 기능 카탈로그: `GET /health`의 `capabilities`에 화면/시스템/루틴/page2 부스터 액션·payload·제한·속도 규칙·가드·미지원이 전부 들어 있다. 관제 Muse는 작업 전 이걸 읽는다.
 
-현재 릴레이 버전 — 릴레이 **0.10.17** · 관제 공간 안내 **0.10.24** · 프로토콜 **1.0** (`versions.json` 원본, `tools/sync_versions.py` 전파. health로 공간 업데이트 버튼에 제공)
+현재 릴레이 버전 — 릴레이 **0.10.18** · 관제 공간 안내 **0.10.25** · 프로토콜 **1.0** (`versions.json` 원본, `tools/sync_versions.py` 전파. health로 공간 업데이트 버튼에 제공)
 
 Muse ↔ 폰(APK) 사이 작업 큐. 폰이 밖으로 폴링하는 아웃바운드 방식이라
 폰에 인바운드 포트를 열지 않는다. Python 표준 라이브러리만 쓴다.
@@ -44,6 +44,7 @@ RELAY_PORT=8787 RELAY_DATA=./relay_data.json python3 relay.py
 | 메서드/경로 | 주체 | 설명 |
 |---|---|---|
 | `GET /health` | - | 버전 구성요소·`online_devices`(연결된 폰 수, 최근 90초)·`paired_devices`·`offline_devices`·`pending_pairs`·`device_summary`(가장 최근 폰의 apk_version/accessibility_enabled/last_seen_at/hello_at, 기기명 없음)·`autoupdate`·`update_manifest_url`·`pairs`·`queued`·capabilities. 관제가 열 때+30초마다 다시 읽어 실시간 표시 |
+| `GET /health?lite=1` | - | 상태 카드용 가벼운 health: capabilities 제외, 버전·온라인·device_summary(앱 버전·접근성)·public_url·board·supervisor trouble만. 관제는 이걸 쓰고 타임아웃 최소 15초+실패 시 1회 재시도 후에만 확인 실패 표시 |
 | 폰 수 규칙 | - | '연결된 폰'은 `online_devices`만. `pairs`/`paired_devices`는 누적 기록이라 연결 수로 표시 금지. 만료된 미claim 코드는 집계 때 정리 |
 | `POST /hello` | 폰 | 광고 패킷 `{apk_version, version_code, accessibility_enabled, desired_on, service_running}`. 업데이트 후 실행·앱 열기·활성화 버튼 터치·접근성 변경·서비스 시작 때 폰이 스스로 보낸다. 공개 프록시 허용목록에 기기 토큰 엔드포인트로 열 것(pair/new·status는 금지) |
 | `GET /status` | 관리자 | 폰별 마지막 접속·온라인·보고된 앱 버전(`X-Nyangson-Version` 실제 설치 버전)·자동 업데이트 상태. 루프백 또는 RELAY_ADMIN_TOKEN 전용, 공개 금지 |

@@ -36,6 +36,9 @@ Env:
 
 API (JSON, Authorization: Bearer <token>):
   GET  /health                     -> {ok, version, capabilities, ...counts}
+  GET  /health?lite=1              -> 상태 카드용 가벼운 health(capabilities
+                                      제외: 버전·온라인·앱·접근성·public_url·
+                                      board·supervisor trouble만)
   GET  /identity?pair_id=&nonce=   -> {ok, pair_id, proof} 릴레이 신원 증명
                                       (폰이 새 주소에 토큰 보내기 전 검증)
   GET  /status                     -> device last-seen/online + autoupdate
@@ -94,8 +97,8 @@ class _NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
 
-VERSION = "0.10.17"
-BLUEPRINT_VERSION = "0.10.24"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
+VERSION = "0.10.18"
+BLUEPRINT_VERSION = "0.10.25"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
 SPACE_VERSION = BLUEPRINT_VERSION  # 같은 값의 별칭
 PROTOCOL_VERSION = "1.0"  # APK-릴레이 규약. 메이저가 다르면 호환 불가
 UPDATE_MANIFEST_URL = os.environ.get(
@@ -1734,9 +1737,33 @@ class Relay:
                 "updated_at": record.get("updated_at"),
                 "trouble": trouble}
 
-    def health(self):
+    def health(self, lite=False):
         with self.store.lock:
             counts = self._counts_locked()
+            if lite:
+                # 관제 상태 카드 전용: capabilities(약 13KB)를 빼서 퀵터널
+                # 지연과 겹쳐도 타임아웃에 안 걸리게 한다. 결과 정리 같은
+                # 쓰기 작업도 하지 않는다(읽기 전용·빠르게).
+                return {"ok": True, "lite": True, "version": VERSION,
+                        "relay_version": VERSION,
+                        "blueprint_version": BLUEPRINT_VERSION,
+                        "space_prompt_version": BLUEPRINT_VERSION,
+                        "space_version": BLUEPRINT_VERSION,
+                        "protocol_version": PROTOCOL_VERSION,
+                        "components": {"relay": VERSION,
+                                       "space": BLUEPRINT_VERSION,
+                                       "protocol": PROTOCOL_VERSION},
+                        **counts,
+                        "online": counts["online_devices"],
+                        "device_summary": self._device_summary_locked(),
+                        "public_url": self.store.data.get("public_url"),
+                        "public_url_updated_at":
+                            self.store.data.get("public_url_updated_at"),
+                        "board": self.board_info_locked(),
+                        "store_recovered_from_backup":
+                            self.store.recovered_from_backup,
+                        "supervisor": self._supervisor_summary(),
+                        "checked_at": _now()}
             if self._purge_old_results_locked():
                 self.store.save_locked()
             tasks = self.store.data["tasks"].values()
@@ -2045,7 +2072,9 @@ def make_handler(relay: Relay):
             parsed = urlparse(self.path)
             path = parsed.path.rstrip("/") or "/"
             if path == "/health":
-                return self._send(200, relay.health())
+                qs = parse_qs(parsed.query)
+                lite = qs.get("lite", ["0"])[0] in ("1", "true", "yes")
+                return self._send(200, relay.health(lite=lite))
             if path == "/identity":
                 # 토큰 없이 호출한다(신원 확인이 토큰 전송보다 먼저다).
                 # proof는 nonce HMAC이라 재사용할 수 없다.

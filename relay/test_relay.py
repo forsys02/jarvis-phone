@@ -73,12 +73,12 @@ class RelayTest(unittest.TestCase):
         status, body = call(self.base, "GET", "/health")
         self.assertEqual(status, 200)
         self.assertTrue(body["ok"])
-        self.assertEqual(body["version"], "0.10.17")
-        self.assertEqual(body["blueprint_version"], "0.10.24")
-        self.assertEqual(body["space_prompt_version"], "0.10.24")
+        self.assertEqual(body["version"], "0.10.18")
+        self.assertEqual(body["blueprint_version"], "0.10.25")
+        self.assertEqual(body["space_prompt_version"], "0.10.25")
         self.assertTrue(body["update_manifest_url"].endswith("/MANIFEST.json"))
         cap = body["capabilities"]
-        self.assertEqual(cap["catalog_version"], "0.10.24")
+        self.assertEqual(cap["catalog_version"], "0.10.25")
         for group in ("screen", "system", "routines"):
             self.assertIn(group, cap)
         self.assertIn("search", cap["screen"])
@@ -87,6 +87,27 @@ class RelayTest(unittest.TestCase):
         self.assertIn("routine_create", cap["routines"])
         self.assertTrue(cap["speed_rules_for_muse"])
         self.assertIn("임의 셸 명령(화이트리스트 외)", cap["not_supported"])
+
+    def test_health_lite(self):
+        # 관제 상태 카드용: capabilities 없이 버전·온라인·앱·접근성·
+        # public_url·board·supervisor만, 전체 health보다 훨씬 작아야 한다.
+        status, lite = call(self.base, "GET", "/health?lite=1")
+        self.assertEqual(status, 200)
+        self.assertTrue(lite["ok"])
+        self.assertTrue(lite["lite"])
+        self.assertNotIn("capabilities", lite)
+        self.assertNotIn("safeguards", lite)
+        for key in ("relay_version", "space_version", "protocol_version",
+                    "online", "online_devices", "device_summary",
+                    "public_url", "board", "supervisor", "checked_at"):
+            self.assertIn(key, lite)
+        self.assertIn("apk_version", lite["device_summary"])
+        self.assertIn("accessibility_enabled", lite["device_summary"])
+        _, full = call(self.base, "GET", "/health")
+        self.assertLess(len(json.dumps(lite)), len(json.dumps(full)) // 4)
+        # lite=0은 전체 health 호환 유지
+        _, full2 = call(self.base, "GET", "/health?lite=0")
+        self.assertIn("capabilities", full2)
 
     def test_pair_task_result_round_trip(self):
         created, claimed = self.pair()

@@ -3,6 +3,7 @@
   "min_android": "8",
   "name": "냥손 자비스",
   "notes": [
+    "릴레이 0.10.18·안내 0.10.25: 관제판 확인 실패 수정 — 상태 카드는 GET /health?lite=1(capabilities 제외, 버전·온라인·앱·접근성·public_url·board·supervisor trouble만)을 쓰고 타임아웃 최소 15초, 실패 시 상태 파일 public_url 재확인 후 1회 재시도한 뒤에만 확인 실패 표시. 전체 health는 기능 카탈로그용으로 유지.",
     "APK 0.10.12·릴레이 0.10.17·안내 0.10.24: 랑데부 탈취 점검 — 폰이 토큰 전송 전 GET /identity HMAC 신원 증명 확인(터널 주소 재활용 가짜 릴레이에 토큰 미전송), 비콘 v3 페어링별 비밀 분리(relay_data와 별도 0600 비밀 파일, refresh token 이동), secret 있으면 v1/v2 다운그레이드 거부, 리다이렉트 금지, 페어링 코드 8자리, hello 응답으로 기존 랑데부 주소 교체 금지.",
     "냥손 자비스로 이름 확정. 릴레이 0.10.16·안내 0.10.23: 자동 자동 원칙+재접속 연습 루프(tools/reconnect_practice.py 12시나리오) — 감독자 틱 15초로 복구 단축, 비콘 seq epoch-ms 하한으로 상태 리셋 뒤에도 폰이 거부하지 않음, relay_data.json 백업 복원, 비콘 송출 실패를 감독자가 실패로 기록하고 health supervisor.trouble에 Muse 조치 힌트. 아무것도 모르는 사람이 설치해도 트러블슈팅 없이, 트러블은 자동 복구, 안 되면 Muse에게 자동 보고.",
     "0.10.14/안내 0.10.21: 퀵터널 감독자(tunnel_supervisor.py) 필수 게이트 — 1분 cron이 터널 죽음/주소 회전 시 새 터널→비콘 송출→relay-state.json 갱신을 무개입으로 돌리고, health public_url+상태 파일이 관제 주소 원본",
@@ -12,11 +13,11 @@
   "version": "0.10.12",
   "apk_version": "0.10.12",
   "apk_version_code": 25,
-  "relay_version": "0.10.17",
-  "space_version": "0.10.24",
+  "relay_version": "0.10.18",
+  "space_version": "0.10.25",
   "protocol_version": "1.0",
   "relay_url": "relay.py",
-  "relay_sha256": "6403379271e77a87668d3708f05308734448a36c0d8f6354d77b20b4aa96f2f2",
+  "relay_sha256": "563aeff58428a010405592a6d95bbb02ae93e6004615be9d4e536ac354e3eab0",
   "bootstrap_url": "bootstrap_relay.py",
   "supervisor_url": "tunnel_supervisor.py"
 }
