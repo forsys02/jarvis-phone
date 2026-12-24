@@ -1,17 +1,223 @@
 #!/usr/bin/env python3
-"""컬리 원큐 (얇은 앱 로직). 담기까지만, 결제 금지.
-케이스: 수량0/최소구매수량 팝업 확인 후 수량 조정 복귀,
-함께 구매 시트, 검색어 삭제 버튼, 옵션 시트 검증."""
-import os, sys
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from one_cue_core import *
+"""컬리 일반 장바구니 담기 스킬 (원큐).
+
+사용:
+  python3 kurly.py "검색어" ["검색어2" ...] [--qty 1]
+  python3 kurly.py --query "검색어" [--dry-run]
+
+특정 구매·재료를 기준으로 만들지 않는다. 검색어를 인자로 받아
+검색 → 결과 확인 → 첫 상품 담기 → 옵션 시트 수량 → 담김 문구 검증까지만 한다.
+결제·주문 버튼은 넣지 않는다. 개인 값(릴레이 주소·페어링 파일)은
+인자/환경변수로만 받는다.
+
+출처: 척척이가 레드미에서 연습해 굳힌 흐름
+(폰 Download/Nyangson/kurly_one_shot.py (1).txt, 3,351바이트)을
+구름이가 ADB로 가져와 일반 스킬로 정리했다.
+
+굳힌 분기:
+- 자동완성 항목을 탭하지 않는다. 입력 후 검색 아이콘을 눌러 결과 화면에서 확인한다.
+- type_verify_failed여도 입력됐을 수 있으니 snapshot으로 실제 화면을 확인한다.
+- 옵션 시트 수량이 0이면 +를 눌러 목표 수량을 맞춘다.
+- "담았어요" 문구가 보일 때만 성공으로 센다. 안 보이면 실패로 보고하고 멈춘다.
+- 좌표는 1080x2400 기준 실측값이며, snapshot bounds로 화면 크기를 읽어 비례 조정한다.
+  담기 버튼처럼 노드가 보이는 곳은 좌표가 아니라 노드 bounds 중심을 누른다.
+"""
+import argparse
+import datetime
+import fcntl
+import json
+import os
+import sys
+import time
+import urllib.error
+import urllib.request
+import uuid
+
+PKG = "com.dbs.kurly.m2"
+REF_W, REF_H = 1080, 2400  # 좌표 실측 기준 해상도
+DANGER_LABELS = ("결제하기", "주문하기", "구매하기", "바로구매")
+
+
+def now():
+    return datetime.datetime.now().strftime("%H:%M:%S")
+
+
+class Relay:
+    """자기 VM 릴레이에 batch 작업을 넣고 결과를 기다린다."""
+
+    def __init__(self, relay_url, pair_file):
+        self.base = relay_url.rstrip("/")
+        with open(pair_file, encoding="utf-8") as f:
+            pair = json.load(f)
+        self.token = pair["muse_token"]
+
+    def _req(self, method, path, body=None, timeout=15):
+        req = urllib.request.Request(
+            self.base + path,
+            data=json.dumps(body).encode() if body is not None else None,
+            method=method,
+            headers={"Authorization": "Bearer " + self.token,
+                     "Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return json.load(r)
+
+    def run(self, steps, deadline_sec=120):
+        body = {"action": "batch", "target_package": PKG,
+                "payload": {"steps": steps, "observe": "diff"},
+                "idempotency_key": uuid.uuid4().hex,
+                "ttl_seconds": deadline_sec}
+        tid = self._req("POST", "/tasks", body)["id"]
+        end = time.time() + deadline_sec
+        while time.time() < end:
+            d = self._req("GET", f"/tasks/{tid}?timeout=10")
+            if d.get("status") in ("done", "completed", "failed", "expired"):
+                return d
+        raise TimeoutError(f"릴레이 작업 시간 초과: {tid}")
+
+
+def single_flight():
+    fh = open("/tmp/one_cue_kurly.lock", "w")
+    try:
+        fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        sys.exit("single-flight: kurly 이미 실행 중")
+    return fh
+
+
+class Kurly:
+    def __init__(self, relay):
+        self.relay = relay
+        self.w, self.h = REF_W, REF_H
+
+    def xy(self, x, y):
+        return {"x": round(x * self.w / REF_W), "y": round(y * self.h / REF_H)}
+
+    def batch(self, name, steps):
+        t = time.time()
+        d = self.relay.run(steps)
+        r = d.get("result") or {}
+        obs = (r.get("steps") or [{}])[-1]
+        print(name, now(), d.get("status"), round(time.time() - t, 1), "s",
+              r.get("error"), flush=True)
+        self._learn_size(obs)
+        return obs
+
+    def _learn_size(self, obs):
+        for n in obs.get("nodes", []) or []:
+            b = n.get("bounds") or []
+            if len(b) == 4:
+                self.w = max(self.w, b[2]) if b[2] > REF_W // 2 else self.w
+                self.h = max(self.h, b[3]) if b[3] > REF_H // 2 else self.h
+
+    @staticmethod
+    def tap_xy(xy):
+        return {"action": "tap", "payload": xy}
+
+    @staticmethod
+    def tap_node(node):
+        b = node["bounds"]
+        return {"action": "tap",
+                "payload": {"x": (b[0] + b[2]) // 2, "y": (b[1] + b[3]) // 2}}
+
+    @staticmethod
+    def wait(ms):
+        return {"action": "wait", "payload": {"ms": ms}}
+
+    @staticmethod
+    def snap():
+        return {"action": "snapshot", "payload": {"mode": "compact"}}
+
+    @staticmethod
+    def texts(obs):
+        return [n.get("text") for n in obs.get("nodes", []) or []
+                if n.get("text")]
+
+    def add(self, term, qty=1):
+        # 검색창 탭 → 입력 → snapshot 확인 (자동완성 탭 금지)
+        obs = self.batch("search " + term, [
+            self.tap_xy(self.xy(630, 182)), self.wait(800),
+            {"action": "type", "payload": {"value": term, "clear": True}},
+            self.wait(1200), self.snap()])
+        if not obs.get("nodes"):
+            obs = self.batch("snap", [self.snap()])
+        # 검색 아이콘으로 결과 화면 확인
+        obs = self.batch("result", [
+            self.tap_xy(self.xy(214, 182)), self.wait(2500), self.snap()])
+        dam = next((n for n in obs.get("nodes", []) or []
+                    if n.get("text") == "담기"), None)
+        if not dam:
+            print("no damgi", term, self.texts(obs)[:6], flush=True)
+            return False
+        obs = self.batch("option", [self.tap_node(dam), self.wait(2000),
+                                    self.snap()])
+        texts = self.texts(obs)
+        print(texts[:6], flush=True)
+        if any(d in t for t in texts for d in DANGER_LABELS):
+            print("danger label in option sheet, stop", term, flush=True)
+            return False
+        # 수량: 0이면 qty번, 이미 1 이상이면 (qty-1)번 + 탭
+        cur = 0 if "0" in texts else 1
+        z = next((n for n in obs.get("nodes", []) or []
+                  if n.get("text") == str(cur)), None)
+        plus_y = (z["bounds"][1] + z["bounds"][3]) // 2 if z else self.xy(0, 1900)["y"]
+        for _ in range(max(0, qty - cur)):
+            self.batch("qty+", [
+                self.tap_xy({"x": self.xy(990, 0)["x"], "y": plus_y}),
+                self.wait(800), self.snap()])
+        obs = self.batch("confirm", [
+            self.tap_xy(self.xy(540, 2171)), self.wait(2000), self.snap()])
+        ok = any("담았어요" in (n.get("text") or "")
+                 for n in obs.get("nodes", []) or [])
+        print("added", term, ok, flush=True)
+        # 다음 검색을 위해 검색 탭으로 복귀
+        self.batch("backsearch", [
+            {"action": "back", "payload": {}}, self.wait(1000),
+            self.tap_xy(self.xy(747, 2192)), self.wait(1200), self.snap()])
+        return ok
+
+
 def main():
-    p=base_parser("kurly"); p.add_argument("--query", required=True)
-    p.add_argument("--qty", type=int, default=1); a=p.parse_args()
-    single_flight("kurly")
-    batch=open_app("com.dbs.kurly.m2")+search_enter(a.query)
-    batch+=[step("tap_text", text="담기"), step("wait", ms=1000)]+popup_branch()
-    for _ in range(max(0,a.qty-1)): batch.append(step("tap_text", text="수량 더하기"))
-    batch+=[step("tap_text", text="장바구니 담기")]+verify_snapshot()+finish(a.home_at_end)
-    emit("kurly", batch, "담김 문구 검증, 결제 금지")
-if __name__=="__main__": main()
+    p = argparse.ArgumentParser(description="컬리 일반 장바구니 담기 (담기까지만)")
+    p.add_argument("terms", nargs="*", help="검색어 (여러 개 가능)")
+    p.add_argument("--query", help="검색어 1개 (기존 인터페이스 호환)")
+    p.add_argument("--qty", type=int, default=1)
+    p.add_argument("--relay-url",
+                   default=os.environ.get("NYANGSON_RELAY_URL",
+                                          "http://127.0.0.1:8787"))
+    p.add_argument("--pair-file",
+                   default=os.environ.get("NYANGSON_PAIR_FILE"),
+                   help="페어링 파일 경로 (환경변수 NYANGSON_PAIR_FILE)")
+    p.add_argument("--dry-run", action="store_true",
+                   help="실행 없이 계획만 출력")
+    a = p.parse_args()
+    terms = ([a.query] if a.query else []) + a.terms
+    if not terms:
+        p.error("검색어를 인자로 넣어주세요")
+    if a.qty < 1:
+        p.error("--qty는 1 이상")
+    if a.dry_run:
+        print(json.dumps({"app": "kurly", "terms": terms, "qty": a.qty,
+                          "flow": "검색 입력→검색 아이콘 결과 확인→담기→"
+                                  "옵션 수량→담았어요 검증",
+                          "note": "담기까지만, 결제 금지"},
+                         ensure_ascii=False, indent=2))
+        return 0
+    if not a.pair_file:
+        p.error("--pair-file 또는 NYANGSON_PAIR_FILE이 필요합니다")
+    single_flight()
+    print("start", now(), flush=True)
+    kurly = Kurly(Relay(a.relay_url, a.pair_file))
+    results = {}
+    for term in terms:
+        try:
+            results[term] = kurly.add(term, a.qty)
+        except (TimeoutError, urllib.error.URLError, KeyError) as e:
+            print("failed", term, repr(e), flush=True)
+            results[term] = False
+            break
+    print("end", now(), json.dumps(results, ensure_ascii=False), flush=True)
+    return 0 if all(results.values()) and len(results) == len(terms) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

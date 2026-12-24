@@ -1,8 +1,8 @@
 {
   "id": "kurly",
-  "name": "컬리 원큐",
+  "name": "컬리 일반 장바구니 담기",
   "path": "scripts/kurly.py",
-  "usage": "python3 kurly.py --query '<검색어>' --qty 1",
-  "safety": "담기까지만, 결제 금지",
-  "author": "구름이"
+  "usage": "python3 kurly.py '<검색어>' ['<검색어2>' ...] [--qty 1] (릴레이 주소·페어링 파일은 --relay-url/--pair-file 인자 또는 NYANGSON_RELAY_URL/NYANGSON_PAIR_FILE 환경변수)",
+  "safety": "담기까지만, 결제·주문 금지. 자동완성 탭 금지(검색 아이콘으로 결과 확인), 담았어요 문구 검증, 개인 값 하드코딩 없음",
+  "author": "척척이 (구름이 정리)"
 }

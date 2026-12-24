@@ -73,14 +73,14 @@
     },
     {
       "id": "kurly",
-      "name": "컬리 원큐",
-      "author": "구름이",
+      "name": "컬리 일반 장바구니 담기",
+      "author": "척척이 (구름이 정리)",
       "path": "scripts/kurly.py",
       "raw_url": "https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/kurly.py",
       "page_url": "https://github.com/forsys02/jarvis-phone/blob/main/scripts/kurly.py",
-      "usage": "python3 kurly.py --query '<검색어>' --qty 1",
-      "safety": "담기까지만, 결제 금지",
-      "sha256": "b83531341c2e3619de57b4193d67c1330a74b811828ebf3a01f86578486917f5"
+      "usage": "python3 kurly.py '<검색어>' ['<검색어2>' ...] [--qty 1] (릴레이 주소·페어링 파일은 --relay-url/--pair-file 인자 또는 NYANGSON_RELAY_URL/NYANGSON_PAIR_FILE 환경변수)",
+      "safety": "담기까지만, 결제·주문 금지. 자동완성 탭 금지(검색 아이콘으로 결과 확인), 담았어요 문구 검증, 개인 값 하드코딩 없음",
+      "sha256": "c994a2f9a360ff37b04592837917d31a6a51f6ca2a935f4ccfa173f5de69fc5c"
     },
     {
       "id": "one_cue_core",
