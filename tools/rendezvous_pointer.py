@@ -24,7 +24,19 @@ import json
 import os
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
+
+# 플레이스홀더(example.com 등) 주소는 실제 주소가 아니다. 예시 주소로
+# 포인터를 발급·게시하거나 관리자 토큰을 보내지 않게 거부한다.
+_PLACEHOLDER_SUFFIXES = (".example.com", ".example.net", ".example.org",
+                         ".example", ".invalid", ".test")
+
+
+def is_placeholder_url(url):
+    host = (urllib.parse.urlparse(url or "").hostname or "").lower().rstrip(".")
+    return (host in ("example.com", "example.net", "example.org")
+            or host.endswith(_PLACEHOLDER_SUFFIXES))
 
 
 def main():
@@ -36,6 +48,11 @@ def main():
     ap.add_argument("--out", default="rendezvous.json")
     ap.add_argument("--admin-token-env", default="RELAY_ADMIN_TOKEN")
     args = ap.parse_args()
+
+    if is_placeholder_url(args.relay_url) or is_placeholder_url(args.relay):
+        print("예시 주소(example.com 등)는 쓸 수 없어요. "
+              "실제 공개 릴레이 주소를 넣어주세요", file=sys.stderr)
+        return 2
 
     body = {"relay_url": args.relay_url}
     if args.pair_id:

@@ -80,7 +80,7 @@
       "page_url": "https://github.com/forsys02/jarvis-phone/blob/main/scripts/kurly.py",
       "usage": "python3 kurly.py '<검색어>' ['<검색어2>' ...] [--qty 1] (릴레이 주소·페어링 파일은 --relay-url/--pair-file 인자 또는 NYANGSON_RELAY_URL/NYANGSON_PAIR_FILE 환경변수)",
       "safety": "담기까지만, 결제·주문 금지. 자동완성 탭 금지(검색 아이콘으로 결과 확인), 담았어요 문구 검증, 개인 값 하드코딩 없음",
-      "sha256": "c994a2f9a360ff37b04592837917d31a6a51f6ca2a935f4ccfa173f5de69fc5c"
+      "sha256": "6221c067bc23f6090748661b1637e11e10473ff479e7858851050deefbe85322"
     },
     {
       "id": "one_cue_core",

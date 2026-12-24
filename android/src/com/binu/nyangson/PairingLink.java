@@ -62,8 +62,26 @@ final class PairingLink {
     private PairingLink() {}
 
     /**
-     * https + 호스트 있음 + userinfo 없음일 때만 true.
+     * 플레이스홀더(example.com 등) 호스트인가. 릴레이·감독자 쪽
+     * _PLACEHOLDER_SUFFIXES와 같은 목록이다. 예시 주소를 실제 주소로
+     * 취급해 페어링 코드·기기 토큰을 보내거나 연결을 시도하지 않는다.
+     */
+    static boolean isPlaceholderHost(String host) {
+        if (host == null) return false;
+        String h = host.trim().toLowerCase(Locale.ROOT);
+        while (h.endsWith(".")) h = h.substring(0, h.length() - 1);
+        return h.equals("example.com") || h.equals("example.net")
+                || h.equals("example.org")
+                || h.endsWith(".example.com") || h.endsWith(".example.net")
+                || h.endsWith(".example.org") || h.endsWith(".example")
+                || h.endsWith(".invalid") || h.endsWith(".test");
+    }
+
+    /**
+     * https + 호스트 있음 + userinfo 없음 + 플레이스홀더 아님일 때만 true.
      * userinfo(https://user@host)는 호스트를 눈속임할 수 있어 거부한다.
+     * 이 함수가 릴레이·랑데부 주소의 중앙 검증이라, 여기서 막으면
+     * 페어링·저장·폴링·비콘 갈아타기가 전부 예시 주소를 거부한다.
      */
     static boolean isHttpsUrl(String url) {
         if (url == null) return false;
@@ -71,7 +89,8 @@ final class PairingLink {
             URI uri = new URI(url.trim());
             return "https".equalsIgnoreCase(uri.getScheme())
                     && uri.getHost() != null && !uri.getHost().isEmpty()
-                    && uri.getUserInfo() == null;
+                    && uri.getUserInfo() == null
+                    && !isPlaceholderHost(uri.getHost());
         } catch (Exception e) {
             return false;
         }

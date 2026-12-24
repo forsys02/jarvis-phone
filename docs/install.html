@@ -73,7 +73,7 @@
   </div>
 
   <div class="card">
-    <a id="installBtn" class="big-btn" href="nyangson-0.10.23.apk">냥손 설치하기 (APK 다운로드)</a>
+    <a id="installBtn" class="big-btn" href="nyangson-0.10.24.apk">냥손 설치하기 (APK 다운로드)</a>
     <p class="meta" id="manifestMeta">버전 정보를 불러오는 중…</p>
   </div>
 
@@ -113,7 +113,7 @@
     <ul>
       <li>저장소: <a href="https://github.com/forsys02/jarvis-phone">github.com/forsys02/jarvis-phone</a></li>
       <li>앱 소스: 저장소의 <code>android/</code> · 릴레이 소스: <code>relay/relay.py</code></li>
-      <li>APK 파일: <code>docs/nyangson-0.10.23.apk</code> · 버전·SHA-256 해시: <code>docs/MANIFEST.json</code></li>
+      <li>APK 파일: <code>docs/nyangson-0.10.24.apk</code> · 버전·SHA-256 해시: <code>docs/MANIFEST.json</code></li>
       <li>설치 페이지 소스: <code>docs/index.html</code>, <code>docs/install.html</code></li>
     </ul>
     <h3>APK 안전검사는 처음 1회, 그다음 설치</h3>
@@ -222,7 +222,7 @@ E2E 한계도 처음에 말해줘: 현재 단계1은 E2E 암호화가 아니어�
     if (m.sha256) meta += ' · SHA-256 ' + m.sha256;
     document.getElementById('manifestMeta').textContent = meta;
   }).catch(() => {
-    document.getElementById('manifestMeta').textContent = 'APK 버전 0.10.23';
+    document.getElementById('manifestMeta').textContent = 'APK 버전 0.10.24';
   });
   document.getElementById('copyBtn').addEventListener('click', function () {
     var text = document.getElementById('promptText').textContent.trim();

@@ -30,6 +30,7 @@ import os
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 
@@ -42,10 +43,26 @@ def now():
     return datetime.datetime.now().strftime("%H:%M:%S")
 
 
+# 플레이스홀더(example.com 등) 주소는 실제 릴레이가 아니다. 예시 주소로
+# Bearer 토큰을 보내지 않게 연결 전에 거부한다(릴레이 쪽 가드와 같은 목록).
+_PLACEHOLDER_SUFFIXES = (".example.com", ".example.net", ".example.org",
+                         ".example", ".invalid", ".test")
+
+
+def is_placeholder_url(url):
+    host = (urllib.parse.urlparse(url or "").hostname or "").lower().rstrip(".")
+    return (host in ("example.com", "example.net", "example.org")
+            or host.endswith(_PLACEHOLDER_SUFFIXES))
+
+
 class Relay:
     """자기 VM 릴레이에 batch 작업을 넣고 결과를 기다린다."""
 
     def __init__(self, relay_url, pair_file):
+        if is_placeholder_url(relay_url):
+            raise ValueError(
+                "릴레이 주소가 예시 주소(example.com 등)예요. "
+                "실제 공개 주소나 로컬 릴레이 주소를 넣어주세요")
         self.base = relay_url.rstrip("/")
         with open(pair_file, encoding="utf-8") as f:
             pair = json.load(f)
