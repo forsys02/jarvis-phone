@@ -1,22 +1,25 @@
 {
-  "catalog_version": 1,
-  "principle": "스크립트/스킬은 파일로 주고받지 않고 GitHub에 올려 링크로 받아 쓴다. 작업 전에 이 카탈로그를 먼저 체크하고, 있는 스크립트는 raw 링크로 내려받아 sha256을 검증한 뒤 쓴다. 새 스크립트는 개인정보·비밀 하드코딩 없이 여기에 등록한다.",
+  "catalog_version": 2,
+  "principle": "스크립트/스킬은 파일로 주고받지 않고 GitHub에 올려 raw 링크로 받아 쓴다. 작업 전에 이 카탈로그를 먼저 체크하고, 있는 스크립트는 raw 링크로 내려받아 sha256을 검증한 뒤 쓴다. 새 스크립트는 scripts/<id>.py + scripts/catalog.d/<id>.json 조각만 추가하고 tools/build_scripts_catalog.py로 합친다. 개인정보·비밀 하드코딩 금지.",
   "catalog_url": "https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/catalog.json",
   "catalog_page": "https://github.com/forsys02/jarvis-phone/tree/main/scripts",
+  "merge_howto": "scripts/<id>.py + scripts/catalog.d/<id>.json 추가 후 python3 tools/build_scripts_catalog.py",
   "scripts": [
     {
-      "id": "kakao_notify",
-      "name": "카카오톡 자기계정 알림/요약/끝말잇기",
-      "path": "scripts/kakao_notify.py",
-      "raw_url": "https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/kakao_notify.py",
-      "page_url": "https://github.com/forsys02/jarvis-phone/blob/main/scripts/kakao_notify.py",
-      "usage": "python3 kakao_notify.py --dry-run --friend-name '<방 제목>' --message '<문구>'",
-      "safety": "방 제목 정확 일치 게이트 후에만 전송, 전송 말풍선 검증, IME 무변경. 친구·방·기기 값은 인자로만 넣고 하드코딩 금지",
-      "sha256": "ca5eae30c9a607101372f8bceee20b589e4471986aeba156955da88d01e2dd03"
+      "id": "coupang-cart-template",
+      "name": "쿠팡 장바구니 연습 템플릿",
+      "author": "구름이",
+      "path": "examples/coupang-cart-template.py",
+      "raw_url": "https://raw.githubusercontent.com/forsys02/jarvis-phone/main/examples/coupang-cart-template.py",
+      "page_url": "https://github.com/forsys02/jarvis-phone/blob/main/examples/coupang-cart-template.py",
+      "usage": "템플릿을 읽고 자기 값은 인자/환경변수로만 넣어 실행",
+      "safety": "담기/확인까지만, 실제 결제 금지",
+      "sha256": "636d23faccca6490a13f1d50e6022d30d531c39a108ada25eee6bc185dd02c3a"
     },
     {
       "id": "hometax-tax-invoice-template",
       "name": "홈택스 전자세금계산서 연습 템플릿",
+      "author": "구름이",
       "path": "examples/hometax-tax-invoice-template.py",
       "raw_url": "https://raw.githubusercontent.com/forsys02/jarvis-phone/main/examples/hometax-tax-invoice-template.py",
       "page_url": "https://github.com/forsys02/jarvis-phone/blob/main/examples/hometax-tax-invoice-template.py",
@@ -25,14 +28,15 @@
       "sha256": "071a8f34db9ee456845bf9c862f056e5f52c30ab4849998d8e680c998d6ed180"
     },
     {
-      "id": "coupang-cart-template",
-      "name": "쿠팡 장바구니 연습 템플릿",
-      "path": "examples/coupang-cart-template.py",
-      "raw_url": "https://raw.githubusercontent.com/forsys02/jarvis-phone/main/examples/coupang-cart-template.py",
-      "page_url": "https://github.com/forsys02/jarvis-phone/blob/main/examples/coupang-cart-template.py",
-      "usage": "템플릿을 읽고 자기 값은 인자/환경변수로만 넣어 실행",
-      "safety": "담기/확인까지만, 실제 결제 금지",
-      "sha256": "636d23faccca6490a13f1d50e6022d30d531c39a108ada25eee6bc185dd02c3a"
+      "id": "kakao_notify",
+      "name": "카카오톡 자기계정 알림/요약/끝말잇기",
+      "author": "구름이",
+      "path": "scripts/kakao_notify.py",
+      "raw_url": "https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/kakao_notify.py",
+      "page_url": "https://github.com/forsys02/jarvis-phone/blob/main/scripts/kakao_notify.py",
+      "usage": "python3 kakao_notify.py --dry-run --friend-name '<방 제목>' --message '<문구>'",
+      "safety": "방 제목 정확 일치 게이트 후에만 전송, 전송 말풍선 검증, IME 무변경. 친구·방·기기 값은 인자로만 넣고 하드코딩 금지",
+      "sha256": "ca5eae30c9a607101372f8bceee20b589e4471986aeba156955da88d01e2dd03"
     }
   ]
 }

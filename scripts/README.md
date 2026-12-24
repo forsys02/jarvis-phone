@@ -1,24 +1,38 @@
-# 냥손 스크립트/스킬 카탈로그 — 링크로 받아 쓰세요
+# 냥손 스크립트/스킬 카탈로그 — raw 링크로 받아 쓰세요
 
-**원칙: 스크립트는 파일로 주고받지 않고 GitHub에 올려 링크로 받아 쓴다.**
+**원칙: 스크립트는 파일로 주고받지 않고 GitHub에 올려 raw 링크로 받아 쓴다.**
 관제 Muse는 폰 작업 전에 이 카탈로그를 먼저 체크하고, 이미 있는 스크립트/스킬은
 raw 링크로 내려받아 `catalog.json`의 sha256과 대조한 뒤 쓴다. 없는 작업만 새로 만들고,
 새로 만든 스크립트는 개인정보·비밀 하드코딩 없이 여기에 등록해 다음 사람이 링크로 쓰게 한다.
 
 - 기계용 카탈로그: https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/catalog.json
 - 사람용 목록: https://github.com/forsys02/jarvis-phone/tree/main/scripts
+- 한 번에 받아 검증: `python3 tools/fetch_script.py <id>`
 
-| id | 용도 | 링크 | sha256 앞자리 |
-|---|---|---|---|
-| `kakao_notify` | 카카오톡 자기계정 알림/요약/끝말잇기 | [raw](https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/kakao_notify.py) · [보기](https://github.com/forsys02/jarvis-phone/blob/main/scripts/kakao_notify.py) | `ca5eae30c9a60710…` |
-| `hometax-tax-invoice-template` | 홈택스 전자세금계산서 연습 템플릿 | [raw](https://raw.githubusercontent.com/forsys02/jarvis-phone/main/examples/hometax-tax-invoice-template.py) · [보기](https://github.com/forsys02/jarvis-phone/blob/main/examples/hometax-tax-invoice-template.py) | `071a8f34db9ee456…` |
-| `coupang-cart-template` | 쿠팡 장바구니 연습 템플릿 | [raw](https://raw.githubusercontent.com/forsys02/jarvis-phone/main/examples/coupang-cart-template.py) · [보기](https://github.com/forsys02/jarvis-phone/blob/main/examples/coupang-cart-template.py) | `636d23faccca6490…` |
+| id | 용도 | 만든 쪽 | 링크 | sha256 앞자리 |
+|---|---|---|---|---|
+| `coupang-cart-template` | 쿠팡 장바구니 연습 템플릿 | 구름이 | [raw](https://raw.githubusercontent.com/forsys02/jarvis-phone/main/examples/coupang-cart-template.py) · [보기](https://github.com/forsys02/jarvis-phone/blob/main/examples/coupang-cart-template.py) | `636d23faccca6490…` |
+| `hometax-tax-invoice-template` | 홈택스 전자세금계산서 연습 템플릿 | 구름이 | [raw](https://raw.githubusercontent.com/forsys02/jarvis-phone/main/examples/hometax-tax-invoice-template.py) · [보기](https://github.com/forsys02/jarvis-phone/blob/main/examples/hometax-tax-invoice-template.py) | `071a8f34db9ee456…` |
+| `kakao_notify` | 카카오톡 자기계정 알림/요약/끝말잇기 | 구름이 | [raw](https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/kakao_notify.py) · [보기](https://github.com/forsys02/jarvis-phone/blob/main/scripts/kakao_notify.py) | `ca5eae30c9a60710…` |
 
 ## 사용법·안전 가드
 
-- `kakao_notify`: python3 kakao_notify.py --dry-run --friend-name '<방 제목>' --message '<문구>' — 방 제목 정확 일치 게이트 후에만 전송, 전송 말풍선 검증, IME 무변경. 친구·방·기기 값은 인자로만 넣고 하드코딩 금지
-- `hometax-tax-invoice-template`: 템플릿을 읽고 자기 값은 인자/환경변수로만 넣어 실행 — 최종 비밀번호 화면까지만 준비, 발행·비밀번호는 사람 직접
 - `coupang-cart-template`: 템플릿을 읽고 자기 값은 인자/환경변수로만 넣어 실행 — 담기/확인까지만, 실제 결제 금지
+- `hometax-tax-invoice-template`: 템플릿을 읽고 자기 값은 인자/환경변수로만 넣어 실행 — 최종 비밀번호 화면까지만 준비, 발행·비밀번호는 사람 직접
+- `kakao_notify`: python3 kakao_notify.py --dry-run --friend-name '<방 제목>' --message '<문구>' — 방 제목 정확 일치 게이트 후에만 전송, 전송 말풍선 검증, IME 무변경. 친구·방·기기 값은 인자로만 넣고 하드코딩 금지
+
+## 둘이 합치는 법 (구름이·척척이)
+
+척척이는 PC 접근이 없으므로 **GitHub `scripts/`가 공용 폴더**다. PC `C:\srt` 쪽 사본은
+구름이가 pull해서 맞추는 거울일 뿐, 원본은 여기다.
+
+1. 새 스크립트는 `scripts/<id>.py` 파일 1개와 `scripts/catalog.d/<id>.json` 조각 1개만 추가한다.
+   조각 필드: `id, name, path, usage, safety, author`. 공용 파일은 손으로 고치지 않는다.
+2. `python3 tools/build_scripts_catalog.py`를 돌리면 `catalog.json`과 이 README가 재생성된다.
+3. 커밋·푸시 전에 `git pull --rebase`. 각자 자기 파일만 건드리므로 동시 작업해도 충돌이 없다.
+   생성 파일(`catalog.json`·README)에서 충돌이 나면 아무 쪽이나 받고 빌더를 다시 돌리면 끝이다.
+4. 같은 스크립트를 고칠 때는 만든 쪽이 먼저 고치고, 다른 쪽은 raw로 받아 sha256 확인 후 쓴다.
+   고친 뒤에는 빌더를 다시 돌려 해시를 갱신한다.
 
 구매·결제·삭제·송금·비밀번호·인증번호는 어떤 스크립트도 자동 실행하지 않는다.
 자기 값(방 이름·기기·금액·계정)은 실행 시 인자/환경변수로만 넣고 저장소에 커밋하지 않는다.

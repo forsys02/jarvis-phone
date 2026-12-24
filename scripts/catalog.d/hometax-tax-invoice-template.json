@@ -1,0 +1,8 @@
+{
+  "id": "hometax-tax-invoice-template",
+  "name": "홈택스 전자세금계산서 연습 템플릿",
+  "path": "examples/hometax-tax-invoice-template.py",
+  "usage": "템플릿을 읽고 자기 값은 인자/환경변수로만 넣어 실행",
+  "safety": "최종 비밀번호 화면까지만 준비, 발행·비밀번호는 사람 직접",
+  "author": "구름이"
+}

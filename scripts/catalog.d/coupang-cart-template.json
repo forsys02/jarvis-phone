@@ -1,0 +1,8 @@
+{
+  "id": "coupang-cart-template",
+  "name": "쿠팡 장바구니 연습 템플릿",
+  "path": "examples/coupang-cart-template.py",
+  "usage": "템플릿을 읽고 자기 값은 인자/환경변수로만 넣어 실행",
+  "safety": "담기/확인까지만, 실제 결제 금지",
+  "author": "구름이"
+}

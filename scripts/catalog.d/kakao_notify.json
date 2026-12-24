@@ -1,0 +1,8 @@
+{
+  "id": "kakao_notify",
+  "name": "카카오톡 자기계정 알림/요약/끝말잇기",
+  "path": "scripts/kakao_notify.py",
+  "usage": "python3 kakao_notify.py --dry-run --friend-name '<방 제목>' --message '<문구>'",
+  "safety": "방 제목 정확 일치 게이트 후에만 전송, 전송 말풍선 검증, IME 무변경. 친구·방·기기 값은 인자로만 넣고 하드코딩 금지",
+  "author": "구름이"
+}
