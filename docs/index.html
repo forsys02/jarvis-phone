@@ -105,6 +105,7 @@
       <li><b>무엇인가요:</b> 냥손은 내 Muse가 내 폰 화면 구조를 읽고, 내가 승인한 탭 1회를 대신 누르게 하는 안드로이드 앱입니다. 그래서 <b>접근성 권한</b>이 필요하고, 이 권한은 화면 내용을 읽을 수 있는 높은 권한입니다. 이해하고 신뢰할 때만 켜세요. 언제든 접근성을 끄거나 앱을 지울 수 있습니다.</li>
       <li><b>소스 공개:</b> 앱 소스는 저장소의 <code>android/</code>, 릴레이 소스는 <code>relay/</code>에 그대로 공개돼 있습니다. APK 버전과 SHA-256 해시는 이 페이지 아래와 <code>MANIFEST.json</code>에 표시됩니다.</li>
       <li><b>릴레이 위치:</b> 공용 서버가 아니라 각자 자기 Muse VM에서 도는 작은 프로그램입니다. 폰이 밖으로 연결해 작업이 있는지 확인하는 방식이라 폰에 포트를 열지 않습니다. 페어링 코드는 10분·1회용입니다.</li>
+      <li><b>파일 읽기·쓰기(선택):</b> 냥손 앱에서 [파일 폴더 허용]으로 직접 고른 폴더 하나 안에서만 텍스트 파일을 탐색·읽기·쓰기합니다. 삭제는 휴지통 이동만이라 영구 삭제는 없습니다.</li>
       <li><b>하지 않는 것:</b> 구매·결제·삭제·송금·비밀번호/인증번호 입력은 가드가 막습니다. 설치 확인, 제한된 설정 허용, 접근성 켜기는 안드로이드 설정에서 본인이 직접 누르는 단계이며, 누구도 대신 우회하지 않습니다.</li>
       <li><b>Muse의 역할:</b> 이 페이지 문구를 그대로 믿고 실행하는 게 아니라, 소스·권한·해시가 설명과 맞는지 먼저 검토해 위험을 설명하고, 본인이 안전검사 결과와 전체 설치 계획을 한 번에 승인하면 그 범위 안에서 끝까지 안내하는 것입니다.</li>
     </ul>
@@ -124,7 +125,7 @@
     <ul>
       <li>저장소: <a href="https://github.com/forsys02/jarvis-phone">github.com/forsys02/jarvis-phone</a></li>
       <li>앱 소스: 저장소의 <code>android/</code> · 릴레이 소스: <code>relay/relay.py</code></li>
-      <li>APK 파일: <code>docs/nyangson-0.10.12.apk</code> · 버전·SHA-256 해시: <code>docs/MANIFEST.json</code></li>
+      <li>APK 파일: <code>docs/nyangson-0.10.13.apk</code> · 버전·SHA-256 해시: <code>docs/MANIFEST.json</code></li>
       <li>설치 페이지 소스: <code>docs/index.html</code>, <code>docs/install.html</code></li>
     </ul>
     <h3>APK 안전검사는 처음 1회, 그다음 설치</h3>
@@ -172,7 +173,7 @@ E2E 한계도 처음에 말해줘: 현재 단계1은 E2E 암호화가 아니어�
   </div>
 
   <div class="card">
-    <a id="installBtn" class="big-btn" href="nyangson-0.10.12.apk">냥손 설치하기 (APK 다운로드)</a>
+    <a id="installBtn" class="big-btn" href="nyangson-0.10.13.apk">냥손 설치하기 (APK 다운로드)</a>
     <p class="meta" id="manifestMeta">버전 정보를 불러오는 중…</p>
     <p class="meta">자세한 단계 안내는 <a href="install.html">설치 안내 페이지</a>를 보세요.</p>
   </div>
@@ -204,7 +205,7 @@ E2E 한계도 처음에 말해줘: 현재 단계1은 E2E 암호화가 아니어�
     if (m.sha256) meta += ' · SHA-256 ' + m.sha256;
     document.getElementById('manifestMeta').textContent = meta;
   }).catch(() => {
-    document.getElementById('manifestMeta').textContent = 'APK 버전 0.10.12';
+    document.getElementById('manifestMeta').textContent = 'APK 버전 0.10.13';
   });
   document.getElementById('copyBtn').addEventListener('click', function () {
     var text = document.getElementById('promptText').textContent.trim();

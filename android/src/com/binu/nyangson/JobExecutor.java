@@ -348,6 +348,73 @@ final class JobExecutor {
                 step.put("command", command);
                 break;
             }
+            case "file_list": {
+                step.put("action", action);
+                step.put("path", FileAccess.validateRelPath(
+                        payload.optString("path", ""), true));
+                break;
+            }
+            case "file_read": {
+                String path = FileAccess.validateRelPath(
+                        payload.optString("path", ""), false);
+                FileAccess.validateReadableName(
+                        path.substring(path.lastIndexOf('/') + 1));
+                step.put("action", action);
+                step.put("path", path);
+                step.put("offset", Math.max(0, payload.optLong("offset", 0)));
+                step.put("max_bytes", Math.min(Math.max(
+                        payload.optLong("max_bytes", FileAccess.DEFAULT_READ_BYTES), 1),
+                        FileAccess.MAX_READ_BYTES));
+                break;
+            }
+            case "file_write": {
+                String path = FileAccess.validateRelPath(
+                        payload.optString("path", ""), false);
+                FileAccess.validateReadableName(
+                        path.substring(path.lastIndexOf('/') + 1));
+                String text = payload.optString("text", "");
+                if (text.getBytes(java.nio.charset.StandardCharsets.UTF_8).length
+                        > FileAccess.MAX_READ_BYTES) {
+                    throw new IllegalArgumentException("file_write_too_large");
+                }
+                step.put("action", action);
+                step.put("path", path);
+                step.put("text", text);
+                step.put("overwrite", payload.optBoolean("overwrite", false));
+                step.put("append", payload.optBoolean("append", false));
+                break;
+            }
+            case "file_mkdir": case "file_delete": {
+                String path = FileAccess.validateRelPath(
+                        payload.optString("path", ""), false);
+                if ("file_delete".equals(action)) {
+                    FileAccess.validateReadableName(
+                            path.substring(path.lastIndexOf('/') + 1));
+                }
+                step.put("action", action);
+                step.put("path", path);
+                break;
+            }
+            case "file_rename": {
+                String path = FileAccess.validateRelPath(
+                        payload.optString("path", ""), false);
+                String newName = payload.optString("new_name", "").trim();
+                if (newName.isEmpty() || newName.contains("/")
+                        || newName.contains("\\")) {
+                    throw new IllegalArgumentException("bad_file_new_name");
+                }
+                step.put("action", action);
+                step.put("path", path);
+                step.put("new_name", newName);
+                break;
+            }
+            case "file_stat": {
+                step.put("action", action);
+                step.put("path", FileAccess.validateRelPath(
+                        payload.optString("path", ""), false));
+                step.put("sha256", payload.optBoolean("sha256", false));
+                break;
+            }
             case "checkpoint": {
                 step.put("action", action);
                 step.put("question", payload.optString("question", ""));
@@ -579,6 +646,9 @@ final class JobExecutor {
             case "adb_connect": case "adb_shell": case "adb_grant_self":
             case "wireless_debug_on": case "wireless_debug_off":
             case "tailscale_on": case "tailscale_off":
+            case "file_list": case "file_read": case "file_write":
+            case "file_mkdir": case "file_rename": case "file_delete":
+            case "file_stat":
                 return true;
             default:
                 return false;
@@ -588,7 +658,8 @@ final class JobExecutor {
     private static void guard(Context ctx, HandService hand, String targetPkg, String action, JSONObject step) {
         if (hand != null && InstallMode.active(ctx)) {
             // 설치 모드: 입력/좌표 탭 금지, 탭은 정확한 허용 라벨만.
-            if ("type_text".equals(action) || "tap_xy".equals(action)
+            if (action.startsWith("file_")
+                    || "type_text".equals(action) || "tap_xy".equals(action)
                     || "search_text".equals(action) || "tap_best".equals(action)
                     || "scroll_find_tap".equals(action)) {
                 throw new SecurityException("install_mode_action_blocked: " + action);

@@ -59,6 +59,10 @@ public class MainActivity extends Activity {
     private Button boosterConsentButton;
     private Button updateButton;
     private Button activateButton;
+    private Button fileGrantButton;
+    private Button fileRevokeButton;
+    private TextView fileStatus;
+    private static final int REQ_FILE_TREE = 42;
     private String helloStatus = "";
     private String pendingApkUrl;
     private String pendingApkSha;
@@ -232,6 +236,39 @@ public class MainActivity extends Activity {
             refresh();
         }));
 
+
+        // 파일 탐색기: 사용자가 직접 고른 폴더 하나만 Muse가 탐색·읽기·쓰기.
+        // 자동 권한 부여 없음. 삭제는 휴지통 이동만이라 영구 삭제가 아니다.
+        TextView fileLabel = new TextView(this);
+        fileLabel.setText("파일 읽기·쓰기 폴더 (선택)");
+        fileLabel.setTextSize(16);
+        fileLabel.setPadding(0, dp(16), 0, dp(4));
+        root.addView(fileLabel);
+        fileStatus = new TextView(this);
+        root.addView(fileStatus);
+        fileGrantButton = button("파일 폴더 허용 (다운로드 등 직접 고르기)", v -> {
+            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                    | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+            if (Build.VERSION.SDK_INT >= 26) {
+                i.putExtra("android.provider.extra.INITIAL_URI",
+                        Uri.parse("content://com.android.externalstorage.documents"
+                                + "/document/primary%3ADownload"));
+            }
+            try {
+                startActivityForResult(i, REQ_FILE_TREE);
+            } catch (Exception e) {
+                showMessage("폴더 선택 화면을 열 수 없어요: " + e.getMessage());
+            }
+        });
+        root.addView(fileGrantButton);
+        fileRevokeButton = button("파일 폴더 허용 거두기", v -> {
+            FileAccess.revoke(this);
+            showMessage("파일 폴더 허용을 거뒀어요.");
+            refresh();
+        });
+        root.addView(fileRevokeButton);
 
         // page2 고급 부스터: 필요한 사람만 여는 접힌 섹션. 기본 온보딩과 분리한다.
         root.addView(button("고급 부스터 page2 (필요한 사람만)", v ->
@@ -882,6 +919,28 @@ public class MainActivity extends Activity {
         }
     }
 
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != REQ_FILE_TREE) return;
+        if (resultCode != RESULT_OK || data == null || data.getData() == null) {
+            showMessage("폴더 허용을 취소했어요.");
+            return;
+        }
+        Uri uri = data.getData();
+        String label = uri.getLastPathSegment();
+        if (label != null && label.contains(":")) {
+            label = label.substring(label.lastIndexOf(':') + 1);
+        }
+        try {
+            FileAccess.saveGrant(this, uri, label == null ? "" : label);
+            showMessage("파일 폴더 허용 완료: " + FileAccess.grantedLabel(this));
+        } catch (Exception e) {
+            showMessage("폴더 허용 저장 실패: " + e.getMessage());
+        }
+        refresh();
+    }
+
     private void refresh() {
         refreshRoutines();
         refreshBooster();
@@ -914,6 +973,18 @@ public class MainActivity extends Activity {
                             : !a11y
                                     ? "▶ 냥손 활성화 · 관제에 알리기 (접근성 꺼짐)"
                                     : "▶ 냥손 활성화 · 관제에 알리기");
+        }
+        if (fileStatus != null) {
+            boolean granted = FileAccess.granted(this);
+            fileStatus.setText(granted
+                    ? "✅ 허용 폴더: " + FileAccess.grantedLabel(this)
+                            + (FileAccess.writeGranted(this)
+                                    ? " (읽기·쓰기)" : " (읽기만 — 쓰려면 다시 허용)")
+                            + "\n이 폴더 안 텍스트 파일만 Muse가 탐색·읽기·쓰기해요. 삭제는 휴지통 이동만이에요."
+                    : "아직 허용한 폴더가 없어요. 허용하면 그 폴더 안 텍스트 파일만 Muse가 탐색·읽기·쓰기해요.");
+            // 짝 요소는 한 단위로: 거두기 버튼은 허용됐을 때만 공간을 차지한다.
+            fileRevokeButton.setVisibility(granted
+                    ? android.view.View.VISIBLE : android.view.View.GONE);
         }
         status.setText("상태: " + (connected ? RelayService.statusText : Config.lastStatus(this))
                 + helloStatus + install);

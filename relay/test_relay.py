@@ -73,12 +73,12 @@ class RelayTest(unittest.TestCase):
         status, body = call(self.base, "GET", "/health")
         self.assertEqual(status, 200)
         self.assertTrue(body["ok"])
-        self.assertEqual(body["version"], "0.10.22")
-        self.assertEqual(body["blueprint_version"], "0.10.27")
-        self.assertEqual(body["space_prompt_version"], "0.10.27")
+        self.assertEqual(body["version"], "0.10.23")
+        self.assertEqual(body["blueprint_version"], "0.10.28")
+        self.assertEqual(body["space_prompt_version"], "0.10.28")
         self.assertTrue(body["update_manifest_url"].endswith("/MANIFEST.json"))
         cap = body["capabilities"]
-        self.assertEqual(cap["catalog_version"], "0.10.27")
+        self.assertEqual(cap["catalog_version"], "0.10.28")
         for group in ("screen", "system", "routines"):
             self.assertIn(group, cap)
         self.assertIn("search", cap["screen"])
@@ -1362,6 +1362,67 @@ class SecurityTest(unittest.TestCase):
         # 리다이렉트 대상은 한 번도 맞지 않았다(auth 쿼리 유출 없음)
         self.assertTrue(hits)
         self.assertTrue(all(h.startswith("/redir") for h in hits), hits)
+
+
+class FileActionTest(unittest.TestCase):
+    """파일 탐색기 액션 검증: 경로 탈출/확장자/크기/민감명 (APK와 같은 규칙)."""
+
+    def check(self, action, payload):
+        return relay_mod.Relay._danger_check(action, payload)
+
+    def test_allowed(self):
+        self.assertIsNone(self.check("file_list", {}))
+        self.assertIsNone(self.check("file_list", {"path": "sub/dir"}))
+        self.assertIsNone(self.check("file_read", {"path": "kakao_notify.py"}))
+        self.assertIsNone(self.check("file_write",
+                                     {"path": "a/b.txt", "text": "안녕"}))
+        self.assertIsNone(self.check("file_mkdir", {"path": "새폴더"}))
+        self.assertIsNone(self.check("file_rename",
+                                     {"path": "a.txt", "new_name": "b.md"}))
+        self.assertIsNone(self.check("file_delete", {"path": "a.txt"}))
+        self.assertIsNone(self.check("file_stat", {"path": "a.txt", "sha256": True}))
+
+    def test_escape_blocked(self):
+        for path in ("../secret.txt", "a/../../b.txt", "/etc/passwd",
+                     "C:/windows/a.txt", "a\\b.txt", "https://x/a.txt"):
+            self.assertEqual(self.check("file_read", {"path": path}),
+                             "file_path_escape_blocked", path)
+            self.assertEqual(self.check("file_write",
+                                        {"path": path, "text": "x"}),
+                             "file_path_escape_blocked", path)
+
+    def test_extension_and_sensitive(self):
+        self.assertEqual(self.check("file_read", {"path": "photo.jpg"}),
+                         "file_extension_not_allowed")
+        self.assertEqual(self.check("file_write",
+                                    {"path": "run.apk", "text": "x"}),
+                         "file_extension_not_allowed")
+        for name in ("my_password.txt", "api_token.py", ".env",
+                     "공인인증서.txt", "wallet_seed.md"):
+            self.assertEqual(self.check("file_read", {"path": name}),
+                             "file_sensitive_name_blocked", name)
+        self.assertEqual(self.check("file_rename",
+                                    {"path": "a.txt", "new_name": "b.exe"}),
+                         "file_extension_not_allowed")
+        self.assertEqual(self.check("file_rename",
+                                    {"path": "a.txt", "new_name": "../b.txt"}),
+                         "bad_file_new_name")
+
+    def test_size_and_range(self):
+        self.assertEqual(self.check("file_write",
+                                    {"path": "a.txt", "text": "x" * 200000}),
+                         "file_write_too_large")
+        self.assertEqual(self.check("file_read",
+                                    {"path": "a.txt", "max_bytes": 999999}),
+                         "bad_file_range")
+        self.assertEqual(self.check("file_read", {"path": "a/b/c/d/e/f.txt"}),
+                         "file_path_too_deep")
+
+    def test_not_in_routines(self):
+        for a in ("file_list", "file_read", "file_write", "file_mkdir",
+                  "file_rename", "file_delete"):
+            self.assertIn(a, relay_mod.ALLOWED_ACTIONS)
+            self.assertNotIn(a, relay_mod.ROUTINE_STEP_ACTIONS)
 
 
 if __name__ == "__main__":

@@ -1,6 +1,6 @@
-# 냥손 자비스 — 설계도 (단계1, 관제 안내 0.10.27)
+# 냥손 자비스 — 설계도 (단계1, 관제 안내 0.10.28)
 
-구성요소 버전 — APK **0.10.12** · 릴레이 **0.10.22** · 관제 공간 안내 **0.10.27** · 프로토콜 **1.0**. 숫자는 서로 같을 필요가 없고 바뀐 것만 올린다. 관제 메뉴 안내는 안내 버전이 바뀔 때만 공간을 갱신한다.
+구성요소 버전 — APK **0.10.13** · 릴레이 **0.10.23** · 관제 공간 안내 **0.10.28** · 프로토콜 **1.0**. 숫자는 서로 같을 필요가 없고 바뀐 것만 올린다. 관제 메뉴 안내는 안내 버전이 바뀔 때만 공간을 갱신한다.
 버전 원본은 루트 `versions.json`, 전파는 `tools/sync_versions.py`다. 최신 대조는 `docs/MANIFEST.json`의 구성요소별 필드와 릴레이 `GET /health`로 한다. 표시가 뒤처져 보여도 APK 해시가 일치하면 그 APK로 진행하고, 멈추는 경우는 MANIFEST와 APK 해시가 서로 다를 때만이다.
 
 폰+Muse만으로 폰을 맡기는 하이브리드 구조의 단계1 설계도.
@@ -30,7 +30,7 @@
 - snapshot: 현재 화면 구조(노드·라벨·클릭 가능 영역)를 읽어 Muse에 반환.
 - 승인 후 탭 1회: Muse가 계획 카드를 공간에 띄우고, 사용자가 승인한 뒤에만
   `tap` 작업을 릴레이에 넣는다.
-- 위험 가드(해제 불가): 허용 액션은 health capabilities 카탈로그의 화면+시스템+루틴 액션뿐. `type`은 비밀번호 칸·위험 라벨 칸 차단, batch는 단계마다 검증. 구매/결제/삭제/송금/
+- 위험 가드(해제 불가): 허용 액션은 health capabilities 카탈로그의 화면+시스템+루틴+파일 액션뿐. `type`은 비밀번호 칸·위험 라벨 칸 차단, batch는 단계마다 검증. 구매/결제/삭제/송금/
   비밀번호/인증번호 라벨 탭과 비밀번호 칸 탭은 릴레이가 `403`으로 거부한다.
 - 작업 허가증: 대상 앱 패키지, 허용 액션, 만료 시간(기본 10분), 멱등 키.
   만료된 작업은 실행하지 않고 보고한다(늦은 실행 방지).
@@ -184,7 +184,7 @@
 13) 스킨 토글 — 관제 맨 위 제목 줄 오른쪽에 [🌙 어둡게] 토글 버튼 하나를 둬. 처음 열면 밝은 종이 스킨이 기본이고, 누르면 어두운 스킨으로 바뀌며 버튼은 [☀️ 밝게]가 돼. 다시 누르면 밝게 돌아오고, 고른 스킨은 공간 상태에 저장해 다시 열어도 유지해줘. 양쪽 모두 카드·버튼·글자 대비가 읽히게 해줘.
 
 작업 규칙:
-- 작업 전 릴레이 GET /health의 capabilities 기능 카탈로그를 먼저 읽어 실제 제공 기능·payload·제한·속도 규칙을 확인해. 카탈로그에 없는 액션은 없다고 판단해. 허용 액션은 화면(snapshot/tap/type/search/tap_best/scroll_find_tap/scroll/wait/wait_text/wait_package/back/home/open_app/deep_link/batch), 시스템(wifi_on/off, bluetooth_on/off, dnd_on/off, volume_set, brightness_set, flashlight_on/off, youtube_play, notify), 루틴(routine_create/list/delete/set_enabled/run, 단계 안 checkpoint), page2 부스터(booster_status/booster_open/adb_pair/adb_connect/adb_shell 화이트리스트/adb_grant_self/wireless_debug_on/off/tailscale_on/off, 앱 허용 게이트)야. type은 payload.value를 입력칸에 써줘(비밀번호 칸 차단). batch로 앱열기→대기→입력→snapshot을 한큐로 묶어줘. 구매·결제·삭제·송금·비밀번호·인증번호 입력은
+- 작업 전 릴레이 GET /health의 capabilities 기능 카탈로그를 먼저 읽어 실제 제공 기능·payload·제한·속도 규칙을 확인해. 카탈로그에 없는 액션은 없다고 판단해. 허용 액션은 화면(snapshot/tap/type/search/tap_best/scroll_find_tap/scroll/wait/wait_text/wait_package/back/home/open_app/deep_link/batch), 시스템(wifi_on/off, bluetooth_on/off, dnd_on/off, volume_set, brightness_set, flashlight_on/off, youtube_play, notify), 파일(file_list/file_read/file_write/file_mkdir/file_rename/file_delete — 사용자가 앱에서 직접 고른 폴더 하나 안에서만, 삭제는 휴지통 이동만), 루틴(routine_create/list/delete/set_enabled/run, 단계 안 checkpoint), page2 부스터(booster_status/booster_open/adb_pair/adb_connect/adb_shell 화이트리스트/adb_grant_self/wireless_debug_on/off/tailscale_on/off, 앱 허용 게이트)야. type은 payload.value를 입력칸에 써줘(비밀번호 칸 차단). batch로 앱열기→대기→입력→snapshot을 한큐로 묶어줘. 구매·결제·삭제·송금·비밀번호·인증번호 입력은
   절대 자동으로 하지 말고, 그런 요청은 승인 카드를 만들지 말고 직접 누르라고 안내해.
 - 속도 규칙(0.9.0+): 검색은 search 한큐(잔제 교체+IME 엔터, 재클릭 없음), 후보 선택은 tap_best/scroll_find_tap으로 폰 안에서 점수 매겨 바로 눌러줘. batch는 최대 50단계, observe=diff 기본(compact/touchable/full/summary/none 선택), 단계마다 expect_text/expect_absent_text/expect_package 신호를 이벤트로 기다리고 if_package로 창이 다르면 건너뛰어줘. snapshot은 full을 기본으로 쓰지 말고 diff/compact/touchable을 먼저 써줘.
 - 결과 대기는 짧게 폴링하지 말고 GET /tasks/{id}?timeout=10 롱폴링으로 기다려줘. 체크포인트도 GET /checkpoints?timeout=10, 판단 대기는 GET /checkpoints/{id}?timeout=5 롱폴링이야.
@@ -259,7 +259,7 @@
 - 단계1 릴레이는 E2E 암호화 전 단계다. 민감 정보를 작업 payload에 넣지 않는다.
 
 
-## 기능 카탈로그 — 관제 Muse는 여기서 확인 (0.10.27)
+## 기능 카탈로그 — 관제 Muse는 여기서 확인 (0.10.28)
 
 관제 공간/Muse는 기억이나 옛 프롬프트로 기능을 추측하지 않는다. 작업 전
 릴레이 `GET /health`를 읽으면 `capabilities`에 실제 제공 기능이 전부 들어 있다:
@@ -344,6 +344,12 @@ elapsed_ms로 구간 확인. 공간 상태 카드에는 [기능 확인]으로 he
   문제로 보장할 수 없습니다. 스피커로 틀어 마이크로줍는 우회는 품질·하울링
   문제로 권장하지 않습니다.
 - 그래서 이 예시의 안전 경계는 "9시에 전화 걸 준비 화면+녹음 재생 대기 알림"까지입니다.
+
+### 파일 탐색기 — 허용 폴더 안에서만 (file_list/read/write/mkdir/rename/delete)
+
+- Android Scoped Storage 현실: 다른 앱이 만든 다운로드 파일(.py/.txt 등)은 권한 선언만으로 못 읽는다(READ_MEDIA_*는 미디어만). 과잉 권한(MANAGE_EXTERNAL_STORAGE)은 쓰지 않고, 사용자가 냥손 앱에서 [파일 폴더 허용]을 눌러 직접 고른 폴더 하나(SAF, 다운로드 권장)만 탐색·읽기·쓰기한다. 자동 권한 부여 없음, 허용 거두기 버튼으로 언제든 회수.
+- 액션: `file_list{path?}` 이름·크기·수정시각만(민감명/비허용 확장자는 목록에서도 숨김), `file_read{path,offset?,max_bytes?}` 텍스트만 기본 64KB·최대 128KB 페이징(truncated/next_offset), `file_write{path,text,overwrite?}` 새 파일은 바로·기존 파일은 overwrite 명시일 때만+덮어쓰기 전 `<이름>.bak` 백업, `file_stat{path,sha256?}` 존재·크기·해시 확인, `file_write`는 `append:true` 이어쓰기 지원, `file_mkdir{path}`, `file_rename{path,new_name}` 같은 폴더 안·덮어쓰기 없음, `file_delete{path}` 영구 삭제 없음 — 허용 폴더 안 `.nyangson-trash/`로 옮기는 휴지통 방식(파일만, 폴더 삭제 불가)이라 되돌릴 수 있고 삭제 위험 가드와 충돌하지 않는다.
+- 가드(릴레이+APK 양쪽, 쓰기에도 동일): 허용 폴더 밖/절대 경로/`..` 탈출 차단, 텍스트·코드 확장자만(txt/md/py/js/json 등), 민감 파일명(password/secret/token/.env/인증서 등) 거부, 바이너리 거부, 쓰기 128KB 상한. 루틴 예약 실행에서는 파일 액션을 받지 않는다. 폴더 미허용이면 `file_folder_not_granted`, 읽기만 허용된 옛 허용이면 `file_folder_write_not_granted`로 멈추고 사용자에게 앱에서 폴더 허용을 (다시) 눌러달라고 한다.
 
 ### 설치 모드 허가증 (0.6.0)
 

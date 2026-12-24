@@ -67,6 +67,13 @@ final class SystemActions {
             case "tailscale_off":
                 Booster.requireConsent(ctx, action);
                 return Booster.tailscale(ctx, false);
+            case "file_list": return FileAccess.list(ctx, step);
+            case "file_read": return FileAccess.read(ctx, step);
+            case "file_write": return FileAccess.write(ctx, step);
+            case "file_mkdir": return FileAccess.mkdir(ctx, step);
+            case "file_rename": return FileAccess.rename(ctx, step);
+            case "file_delete": return FileAccess.deleteToTrash(ctx, step);
+            case "file_stat": return FileAccess.stat(ctx, step);
             default: throw new IllegalArgumentException("unknown_system_action: " + action);
         }
     }

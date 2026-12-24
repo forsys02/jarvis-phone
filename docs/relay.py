@@ -97,8 +97,8 @@ class _NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
 
-VERSION = "0.10.22"
-BLUEPRINT_VERSION = "0.10.27"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
+VERSION = "0.10.23"
+BLUEPRINT_VERSION = "0.10.28"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
 SPACE_VERSION = BLUEPRINT_VERSION  # 같은 값의 별칭
 PROTOCOL_VERSION = "1.0"  # APK-릴레이 규약. 메이저가 다르면 호환 불가
 UPDATE_MANIFEST_URL = os.environ.get(
@@ -385,7 +385,8 @@ class BoardClient:
 ALLOWED_ACTIONS = {"snapshot", "tap", "type", "search", "tap_best",
                    "scroll_find_tap", "scroll", "wait",
                    "wait_text", "wait_package", "back", "home", "open_app",
-                   "deep_link", "batch",
+                   "deep_link", "batch", "file_list", "file_read", "file_write",
+                   "file_mkdir", "file_rename", "file_delete", "file_stat",
                    "wifi_on", "wifi_off", "bluetooth_on", "bluetooth_off",
                    "dnd_on", "dnd_off", "volume_set", "brightness_set",
                    "flashlight_on", "flashlight_off", "youtube_play", "notify",
@@ -431,6 +432,21 @@ CAPABILITIES = {
         "flashlight_on/flashlight_off": "손전등",
         "youtube_play": {"payload": {"query": "검색어(최대 200자)|url|video_id"}, "note": "검색 결과 카드 뜨는 즉시 탭, 광고/로그인 판단은 checkpoint"},
         "notify": {"payload": {"text": "알림 문구"}},
+    },
+    "files": {
+        "file_list": {"payload": {"path": "허용 폴더 안 상대 경로(선택, 비우면 최상위)"},
+                      "returns": "이름·경로·크기·수정시각만. 민감명/비허용 확장자는 목록에서도 숨김(hidden_count)"},
+        "file_read": {"payload": {"path": "허용 폴더 안 상대 경로(필수)", "offset": "이어 읽기 바이트 위치", "max_bytes": "기본 65536, 최대 131072"},
+                      "returns": "text(UTF-8 우선, 깨지면 EUC-KR)·size·bytes_read·truncated·next_offset"},
+        "file_write": {"payload": {"path": "상대 경로(필수)", "text": "쓸 텍스트(최대 128KB)", "overwrite": "기존 파일 덮어쓰기 명시 플래그", "append": "true면 기존 내용 뒤에 이어쓰기(백업 없음)"},
+                       "returns": "bytes_written·created·backup(덮어쓰기 전 <이름>.bak 백업 경로). 플래그 없이 기존 파일이면 file_exists_needs_overwrite_flag로 거부"},
+        "file_stat": {"payload": {"path": "상대 경로", "sha256": "true면 SHA-256 해시 포함"},
+                      "returns": "exists·is_dir·size·modified_at·sha256(선택). 내용 없이 확인만"},
+        "file_mkdir": {"payload": {"path": "만들 폴더 상대 경로"}},
+        "file_rename": {"payload": {"path": "상대 경로", "new_name": "같은 폴더 안 새 이름만, 덮어쓰기 없음"}},
+        "file_delete": {"payload": {"path": "상대 경로(파일만)"},
+                        "returns": "trashed_to·permanent=false. 영구 삭제 없음: 허용 폴더 안 .nyangson-trash로 옮기는 휴지통 방식이라 되돌릴 수 있다. 폴더 삭제는 받지 않는다"},
+        "note": "사용자가 냥손 앱에서 직접 고른 폴더 하나(SAF) 안에서만 탐색·읽기·쓰기. 자동 권한 부여 없음. 허용 폴더 밖/절대 경로/.. 탈출 차단, 텍스트·코드 확장자만(txt/md/py/js/json 등), 민감 파일명(password/secret/token/.env/인증서 등) 거부, 바이너리 거부, 쓰기에도 같은 가드. 폴더 미허용이면 file_folder_not_granted, 읽기만 허용된 옛 허용이면 file_folder_write_not_granted로 멈추니 사용자에게 앱에서 폴더 허용을 (다시) 눌러달라고 한다",
     },
     "routines": {
         "routine_create": {"payload": {"routine": {"id": "영숫자_- 1~64", "name": "최대 100자",
@@ -488,14 +504,18 @@ CAPABILITIES = {
         "warnings": ["개발자 옵션을 켜면 일부 은행·결제 앱이 막을 수 있음", "Wi-Fi 없으면 무선디버깅 시작 불가", "Android 11~12는 허용 네트워크를 재부팅 후 잊을 수 있음", "VPN은 1개만이라 다른 VPN·광고차단과 충돌 가능", "\"VPN 없이 연결 차단\"은 기본 끔 유지"],
     },
     "not_supported": ["임의 셸 명령(화이트리스트 외)", "스크린샷·이미지 분석", "구매·결제·삭제·송금·비밀번호/인증번호 자동 입력",
-                      "자동 전화 걸기·통화 중 음성 재생", "음성 인식/TTS(냥손 자체)", "외부 주소 adbd 연결", "iOS"],
+                      "자동 전화 걸기·통화 중 음성 재생", "음성 인식/TTS(냥손 자체)", "외부 주소 adbd 연결", "iOS",
+                      "파일 영구 삭제, 허용 폴더 밖 파일 읽기·쓰기"],
 }
 
 ROUTINE_STEP_ACTIONS = (ALLOWED_ACTIONS - {"batch", "routine_create", "routine_list",
                         "routine_delete", "routine_set_enabled", "routine_run",
                         # page2 페어링/셸/화면 이동은 예약 실행하지 않는다.
                         "adb_pair", "adb_shell", "adb_grant_self",
-                        "booster_open"}) | {"checkpoint"}
+                        "booster_open",
+                        # 파일 액션은 예약 실행하지 않는다(반복 유출/변경 방지).
+                        "file_list", "file_read", "file_write", "file_mkdir",
+                        "file_rename", "file_delete", "file_stat"}) | {"checkpoint"}
 BLOCKED_SCHEMES = {"file", "content", "intent", "javascript", "data", "blob", "about"}
 # deep_link 허용 목록(99 검토 높음 4): 자기 스킴(nyangson)·전화/문자 자동 실행 차단.
 ALLOWED_LINK_SCHEMES = {"https", "http", "market", "geo", "maps", "youtube",
@@ -1390,6 +1410,9 @@ class Relay:
         elif action == "adb_shell":
             if not cls._adb_shell_allowed(str(payload.get("command", ""))):
                 return "adb_shell_not_allowed"
+        elif action in ("file_list", "file_read", "file_write", "file_mkdir",
+                        "file_rename", "file_delete", "file_stat"):
+            return cls._file_check(action, payload)
         elif action.startswith("routine_"):
             return cls._routine_check(action, payload)
         return None
@@ -1416,6 +1439,76 @@ class Relay:
         if re.search(r"[;|&$`\\<>\n\r\"\'(){}!#*?~]", cmd):
             return False
         return any(p.match(cmd) for p in cls._ADB_SHELL_PATTERNS)
+
+    FILE_ALLOWED_EXT = frozenset(
+        "txt md py js ts java kt c h cpp hpp json xml html htm css sh log "
+        "csv tsv yaml yml toml ini cfg conf properties gradle sql r go rs "
+        "php rb pl lua srt vtt".split())
+    FILE_SENSITIVE = ("password", "passwd", "secret", "token", "credential",
+                      "private", "id_rsa", "id_ed25519", "keystore", ".env",
+                      "auth", "cookie", "session", "wallet", "seed",
+                      "mnemonic", "recovery", "비밀번호", "인증서",
+                      "공인인증", "복구키", "시드")
+    FILE_MAX_READ = 128 * 1024
+
+    @classmethod
+    def _file_check(cls, action, payload):
+        """파일 읽기 검증. APK FileAccess와 같은 규칙을 릴레이에서도 건다."""
+        path = str(payload.get("path", "") or "").strip()
+        if action != "file_list" and not path:
+            return "file_path_required"
+        if len(path) > 512:
+            return "file_path_too_long"
+        if path.startswith(("/", "\\")) or "\\" in path or "\0" in path \
+                or re.match(r"^[A-Za-z]:", path) or "://" in path:
+            return "file_path_escape_blocked"
+        parts = [x for x in path.split("/") if x not in ("", ".")]
+        if ".." in parts:
+            return "file_path_escape_blocked"
+        if len(parts) > 5:
+            return "file_path_too_deep"
+        if action in ("file_read", "file_write", "file_delete"):
+            name = parts[-1] if parts else ""
+            lower = name.lower()
+            if any(w in lower for w in cls.FILE_SENSITIVE):
+                return "file_sensitive_name_blocked"
+            ext = name.rsplit(".", 1)[-1].lower() if "." in name[1:] else ""
+            if ext not in cls.FILE_ALLOWED_EXT:
+                return "file_extension_not_allowed"
+            if action == "file_write":
+                text = payload.get("text", "")
+                if not isinstance(text, str) or "\0" in text:
+                    return "file_binary_blocked"
+                if len(text.encode("utf-8")) > cls.FILE_MAX_READ:
+                    return "file_write_too_large"
+                return None
+            if action == "file_delete":
+                return None
+            try:
+                offset = int(payload.get("offset", 0))
+                max_bytes = int(payload.get("max_bytes", 65536))
+            except (TypeError, ValueError):
+                return "bad_file_range"
+            if offset < 0 or not 1 <= max_bytes <= cls.FILE_MAX_READ:
+                return "bad_file_range"
+        if action == "file_mkdir":
+            name = parts[-1].lower() if parts else ""
+            if any(w in name for w in cls.FILE_SENSITIVE):
+                return "file_sensitive_name_blocked"
+        if action == "file_rename":
+            new_name = str(payload.get("new_name", "") or "").strip()
+            if not new_name or "/" in new_name or "\\" in new_name \
+                    or new_name in (".", ".."):
+                return "bad_file_new_name"
+            lower = new_name.lower()
+            if any(w in lower for w in cls.FILE_SENSITIVE):
+                return "file_sensitive_name_blocked"
+            ext = new_name.rsplit(".", 1)[-1].lower() \
+                if "." in new_name[1:] else ""
+            # 폴더 이름 바꾸기(확장자 없음)는 허용, 파일은 허용 확장자만.
+            if ext and ext not in cls.FILE_ALLOWED_EXT:
+                return "file_extension_not_allowed"
+        return None
 
     @classmethod
     def _routine_check(cls, action, payload):

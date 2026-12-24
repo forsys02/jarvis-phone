@@ -73,7 +73,7 @@
   </div>
 
   <div class="card">
-    <a id="installBtn" class="big-btn" href="nyangson-0.10.12.apk">냥손 설치하기 (APK 다운로드)</a>
+    <a id="installBtn" class="big-btn" href="nyangson-0.10.13.apk">냥손 설치하기 (APK 다운로드)</a>
     <p class="meta" id="manifestMeta">버전 정보를 불러오는 중…</p>
   </div>
 
@@ -113,7 +113,7 @@
     <ul>
       <li>저장소: <a href="https://github.com/forsys02/jarvis-phone">github.com/forsys02/jarvis-phone</a></li>
       <li>앱 소스: 저장소의 <code>android/</code> · 릴레이 소스: <code>relay/relay.py</code></li>
-      <li>APK 파일: <code>docs/nyangson-0.10.12.apk</code> · 버전·SHA-256 해시: <code>docs/MANIFEST.json</code></li>
+      <li>APK 파일: <code>docs/nyangson-0.10.13.apk</code> · 버전·SHA-256 해시: <code>docs/MANIFEST.json</code></li>
       <li>설치 페이지 소스: <code>docs/index.html</code>, <code>docs/install.html</code></li>
     </ul>
     <h3>APK 안전검사는 처음 1회, 그다음 설치</h3>
@@ -163,6 +163,7 @@
     <h2><span class="step-num">3</span>접근성 켜기</h2>
     <p>냥손으로 돌아와 <b>3단계: 접근성 다시 열기</b>를 누르고 <b>설정 → 접근성 → 설치된 앱 → 냥손</b>을 켜세요. 냥손 첫 화면의 체크리스트가 접근성 상태를 스스로 판정해 ✅로 바꿔 보여줍니다. 접근성이 켜진 것을 확인한 뒤 배터리 예외를 보고, 페어링은 마지막에 합니다(페어링 코드 만료 방지).</p>
     <p>접근성을 끄면 냥손은 즉시 아무것도 못 하게 됩니다. 언제든 끌 수 있어요.</p>
+    <p><b>파일 읽기·쓰기(선택):</b> Muse가 폰 파일을 보려면 냥손 앱에서 [파일 폴더 허용]을 눌러 다운로드 같은 폴더 하나를 직접 고르세요. 그 폴더 안 텍스트 파일만 탐색·읽기·쓰기하고, 삭제는 휴지통 이동만이라 영구 삭제는 없습니다. 허용 거두기도 앱에서 바로 됩니다.</p>
   </div>
 
   <div class="card">
@@ -221,7 +222,7 @@ E2E 한계도 처음에 말해줘: 현재 단계1은 E2E 암호화가 아니어�
     if (m.sha256) meta += ' · SHA-256 ' + m.sha256;
     document.getElementById('manifestMeta').textContent = meta;
   }).catch(() => {
-    document.getElementById('manifestMeta').textContent = 'APK 버전 0.10.12';
+    document.getElementById('manifestMeta').textContent = 'APK 버전 0.10.13';
   });
   document.getElementById('copyBtn').addEventListener('click', function () {
     var text = document.getElementById('promptText').textContent.trim();
