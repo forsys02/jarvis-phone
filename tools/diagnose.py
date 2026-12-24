@@ -379,8 +379,91 @@ def log_tail(paths, lines=5):
     return tails
 
 
+def _epoch(value):
+    if isinstance(value, (int, float)):
+        return float(value)
+    if isinstance(value, str):
+        try:
+            return datetime.fromisoformat(
+                value.replace("Z", "+00:00")).timestamp()
+        except ValueError:
+            return None
+    return None
+
+
+def public_probe(public_url, proxy_file, timeout=5.0):
+    """공개 주소 라이브 프로브: 무인증 lite health만(토큰 전송 금지)."""
+    if not public_url or not str(public_url).startswith("https://"):
+        return {"ok": False, "skipped": True,
+                "reason": "no_https_public_url"}
+    url = str(public_url).rstrip("/") + "/health?lite=1"
+    attempts = [None]
+    proxy = {}
+    try:
+        for line in Path(proxy_file).read_text("utf-8").splitlines():
+            if "=" in line:
+                key, value = line.split("=", 1)
+                if key.strip().lower() in ("http_proxy", "https_proxy"):
+                    proxy[key.strip().lower().replace("_proxy", "")] = \
+                        value.strip()
+    except OSError:
+        pass
+    if proxy:
+        attempts.append(proxy)
+    last_error = None
+    for proxies in attempts:
+        try:
+            opener = urllib.request.build_opener(
+                urllib.request.ProxyHandler(proxies)) if proxies \
+                else urllib.request.build_opener()
+            req = urllib.request.Request(
+                url, headers={"User-Agent": "nyangson-diagnose"})
+            with opener.open(req, timeout=timeout) as resp:
+                body = json.loads(resp.read().decode("utf-8"))
+            return {"ok": bool(body.get("ok")),
+                    "relay_version": body.get("relay_version")
+                    or body.get("version")}
+        except Exception as exc:
+            last_error = type(exc).__name__
+    return {"ok": False, "error": last_error}
+
+
+def control_mirror_info(config_dir, home, state_url, now=None):
+    """관제 미러 파일 신선도. 미러 자체가 프레시 라이브 위반이다."""
+    now = time.time() if now is None else now
+    files = []
+    seen = set()
+    for pattern_dir in (config_dir, home / "workspace"):
+        try:
+            paths = sorted(pattern_dir.glob("*mirror*.json"))
+        except OSError:
+            paths = []
+        for path in paths:
+            if str(path) in seen or not path.is_file():
+                continue
+            seen.add(str(path))
+            entry = file_info(path)
+            mtime = _epoch(entry.get("mtime"))
+            entry["age_seconds"] = int(now - mtime) \
+                if mtime is not None else None
+            entry["stale"] = entry["age_seconds"] is None \
+                or entry["age_seconds"] > 300
+            try:
+                data = json.loads(path.read_text("utf-8"))
+                if isinstance(data, dict):
+                    entry["public_url"] = data.get("public_url")
+            except Exception:
+                entry["public_url"] = None
+            entry["url_matches_state"] = bool(
+                state_url and entry.get("public_url") == state_url)
+            files.append(entry)
+    return {"present": bool(files), "files": files,
+            "fresh": bool(files) and all(not f["stale"] for f in files)}
+
+
 def diagnose(home=None, env=None, port=None, manifest_url=DEFAULT_MANIFEST,
-             manifest_file=None, no_network=False, timeout=10.0):
+             manifest_file=None, no_network=False, timeout=10.0,
+             public_probe_fn=None):
     env = os.environ if env is None else env
     home = Path(home).expanduser() if home else Path.home()
     config_dir = Path(env.get("NYANGSON_CONFIG_DIR")
@@ -472,6 +555,34 @@ def diagnose(home=None, env=None, port=None, manifest_url=DEFAULT_MANIFEST,
         key: (manifest or {}).get(key)
         for key in ("relay_version", "space_version", "apk_version",
                     "protocol_version")} if manifest else None
+    # 프레시 라이브: 상태 파일 나이·공개 주소 라이브 프로브·미러 신선도.
+    state_at = _epoch(state.get("updated_at"))
+    state_age = int(time.time() - state_at) if state_at else None
+    state_stale = bool(state.get("public_url")) and (
+        state_age is None or state_age > 300)
+    if state_stale:
+        warnings.append("상태 파일 public_url 기록이 낡음(%s) — "
+                        "현재주소로 믿지 말 것"
+                        % ("%d초 전" % state_age
+                           if state_age is not None else "시각 없음"))
+    if no_network:
+        probe = {"ok": False, "skipped": True, "reason": "no_network"}
+    elif public_probe_fn is not None:
+        probe = public_probe_fn(state.get("public_url"))
+    else:
+        probe = public_probe(state.get("public_url"),
+                             config_dir / "proxy.env",
+                             timeout=min(timeout, 5.0))
+    if state.get("public_url") and not probe.get("skipped") \
+            and not probe.get("ok"):
+        warnings.append("공개 주소 라이브 프로브 실패(%s) — 기록 주소가 "
+                        "현재 터널과 다를 수 있음"
+                        % (probe.get("error") or "not_ok"))
+    mirror = control_mirror_info(config_dir, home,
+                                 state.get("public_url"))
+    if mirror["present"]:
+        warnings.append("관제 미러 파일 존재 — 프레시 라이브 위반"
+                        "(미러 제거, 로컬 라이브 조회로 교체)")
 
     report = {
         "diagnose_version": DIAGNOSE_VERSION,
@@ -518,11 +629,23 @@ def diagnose(home=None, env=None, port=None, manifest_url=DEFAULT_MANIFEST,
             "install": hash_check(
                 config_dir / "install.py", "install_sha256",
                 label="install"),
+            "control_shell": hash_check(
+                config_dir / "control-shell"
+                / "control-shell-reference.tsx",
+                "control_shell_sha256", label="control_shell"),
+            "control_backend": hash_check(
+                config_dir / "control-shell"
+                / "control-shell-backend-reference.ts",
+                "control_backend_sha256", label="control_backend"),
         },
         "public": {
             "public_url": state.get("public_url"),
             "state_ok": state.get("ok"),
             "state_updated_at": state.get("updated_at"),
+            "state_age_seconds": state_age,
+            "state_stale": state_stale,
+            "live_probe": probe,
+            "control_mirror": mirror,
             "trouble": {k: trouble.get(k) for k in
                         ("reason", "failures", "since", "next_retry_at")},
             "beacon": {

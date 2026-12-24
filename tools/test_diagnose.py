@@ -6,6 +6,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -42,7 +43,7 @@ def make_home(td):
     os.chmod(proxy, 0o600)
     (config / "relay-state.json").write_text(json.dumps({
         "public_url": "https://example.invalid/relay",
-        "ok": False, "updated_at": 123,
+        "ok": True, "updated_at": time.time(),
         "trouble": {"reason": "wait_backoff", "failures": 2},
         # 상태 파일 beacon은 감독자 송출 결과 구조다(광고 상태 아님).
         "beacon": {"published": 1, "skipped": 0, "failed": 0},
@@ -50,6 +51,11 @@ def make_home(td):
     for name in ("bootstrap_relay.py", "keepalive.py",
                  "tunnel_supervisor.py", "diagnose.py", "install.py"):
         (config / name).write_text("# %s\n" % name)
+    shell = config / "control-shell"
+    shell.mkdir()
+    (shell / "control-shell-reference.tsx").write_text("// shell\n")
+    (shell / "control-shell-backend-reference.ts").write_text(
+        "// backend\n")
     # 실제 런타임 사본은 주기별 하위 폴더 아래에 놓인다.
     cron = home / "workspace" / "cron.d" / "minutely"
     cron.mkdir(parents=True)
@@ -79,7 +85,8 @@ class DiagnoseTest(unittest.TestCase):
             mfile = home / "MANIFEST.json"
             mfile.write_text(json.dumps(manifest))
             report = _diag.diagnose(home=home, env={}, port=9,
-                                    manifest_file=str(mfile))
+                                    manifest_file=str(mfile),
+                                    public_probe_fn=lambda url: {"ok": True})
             dumped = json.dumps(report, ensure_ascii=False)
             self.assertNotIn(SECRET, dumped)
             self.assertEqual(report["relay"]["relay_path_source"],
@@ -139,7 +146,8 @@ class DiagnoseTest(unittest.TestCase):
             mfile = home / "MANIFEST.json"
             mfile.write_text(json.dumps(manifest))
             report = _diag.diagnose(home=home, env={}, port=9,
-                                    manifest_file=str(mfile))
+                                    manifest_file=str(mfile),
+                                    public_probe_fn=lambda url: {"ok": True})
             body = report["relay"]["body"]
             self.assertFalse(body["manifest_sha256_match"])
             self.assertEqual(body["file_blueprint_version"], "0.10.47")
@@ -185,6 +193,24 @@ class DiagnoseTest(unittest.TestCase):
                 "schedule:\n  every: 1m\n---\n")
             copies = _diag.cron_copies(home)
             self.assertEqual(len(copies), 2)
+
+    def test_control_mirror_stale_warned(self):
+        with tempfile.TemporaryDirectory() as td:
+            home = make_home(td)
+            mirror = (home / ".config" / "nyangson"
+                      / "control-mirror.json")
+            mirror.write_text(json.dumps(
+                {"public_url": "https://old.invalid"}))
+            old = time.time() - 3600
+            os.utime(mirror, (old, old))
+            report = _diag.diagnose(
+                home=home, env={}, port=9, no_network=True)
+            info = report["public"]["control_mirror"]
+            self.assertTrue(info["present"])
+            self.assertTrue(info["files"][0]["stale"])
+            self.assertFalse(info["files"][0]["url_matches_state"])
+            self.assertTrue(any("미러" in w
+                                for w in report["warnings"]))
 
     def test_mask_line(self):
         self.assertNotIn(SECRET, _diag.mask_line("token=%s" % SECRET))

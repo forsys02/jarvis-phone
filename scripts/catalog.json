@@ -36,7 +36,7 @@
       "page_url": "https://github.com/forsys02/jarvis-phone/blob/main/tools/diagnose.py",
       "usage": "python3 diagnose.py (JSON 한 덩어리 출력, 문제·완료 보고에 첨부)",
       "safety": "읽기 전용, 비밀 값 출력 금지(존재·권한만), 릴레이가 죽어도 동작",
-      "sha256": "d84b50c0380f8cfdec30422c35f399f128de81d3c2ea9002fca752c4a6c39c7e"
+      "sha256": "524b8a499c4618270fbed7db7fe61667b94b2b7001407770ca169aec2237b0c8"
     },
     {
       "id": "hometax",
@@ -69,7 +69,7 @@
       "page_url": "https://github.com/forsys02/jarvis-phone/blob/main/tools/install.py",
       "usage": "python3 install.py (설치 지도 규격 파일 트리 배치+릴레이 기동+health 확인, 크론 본문·다음 단계 JSON 출력)",
       "safety": "서명 MANIFEST 검증+파일별 sha256 대조 후에만 배치, 데이터·페어링·토큰 보존, 비밀 값 출력 금지, 멱등",
-      "sha256": "53da0b9de4f628b9c5325d83e0ada9eb9285659babe55e79b2993ae413b43c83"
+      "sha256": "79c973602340cde57a87982c9a44528a88ec61e447e6fd3a382eb6b59609775b"
     },
     {
       "id": "kakao_notify",

@@ -121,8 +121,8 @@ class _NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
 
-VERSION = "0.10.40"
-BLUEPRINT_VERSION = "0.10.51"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
+VERSION = "0.10.41"
+BLUEPRINT_VERSION = "0.10.52"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
 SPACE_VERSION = BLUEPRINT_VERSION  # 같은 값의 별칭
 PROTOCOL_VERSION = "1.0"  # APK-릴레이 규약. 메이저가 다르면 호환 불가
 UPDATE_MANIFEST_URL = os.environ.get(
@@ -795,7 +795,7 @@ CAPABILITIES = {
     "connection": {
         "pairing": "pairing_link 한 번 탭/복사로 자동 연결, URL·코드 따로 입력 없음. 코드는 expires_at/expires_in 기준 10분·1회용: 관제판은 발급 즉시 유효기간 10분·남은 m:ss·만료 시각을 1초마다 갱신해 보여주고, 활성화(claim)되지 않은 채 만료되면 링크·코드·연결/복사 버튼·QR을 화면과 공간 상태에서 아예 제거해(공간 0, 복사·탭 불가) 다시 발급받게 한다. 새로고침·재방문 때도 만료 코드는 복원 금지. 활성화 완료된 페어링은 만료 표시 대상이 아니고 연결 상태 유지",
         "rendezvous": "기본 운용은 퀵터널+랑데부 비콘: VM 리셋·터널 주소 변경 시 폰이 제작자 운영 랑데부 비콘 공개 저장소(Firebase RTDB nyangson-board)에서 자기 칸의 서명+AES-GCM 암호화 비콘을 읽어 검증 후 재페어링·탭 없이 주소만 교체한다. 비콘 저장소는 비콘만 중계하고 작업·결과 데이터는 폰↔릴레이 직접 가며, 비콘은 암호문이라 비콘 저장소 운영자도 릴레이 주소를 못 본다. 페어링마다 익명 계정으로 자기 칸에만 쓰고 가입·도메인은 필요 없다. health.board와 status devices[].rendezvous_url/board_published_at로 송출 상태를 확인하고, 미아 찾기 게시판 원칙: 감독자와 분리된 광고 루프가 10분마다 비콘을 확실히 재송출하고 게시판을 다시 읽어 확인하며, 감독자가 pending에 멈춰도 상태 파일의 새 주소가 닿으면 그 주소를 광고한다. 읽는 쪽(폰/관제)은 내부 기록보다 게시판 광고를 진실 원본으로 삼고, 관제는 기록 주소 실패 시 광고에서 서명 검증 후 새 주소를 찾아 조회한다. 주소가 바뀌면 POST /rendezvous/pointer(관리자)로 즉시 재송출, POST /rendezvous/publish(관리자)는 전체 재송출(keepalive용)다",
-        "control_ui": "얇은 껍데기 방식: 관제 UI 본체는 릴레이 내장(GET /control/ui, UI 버전=릴레이 버전)이고 Space는 껍데기만 남긴다. iframe 금지(Space 웹뷰에서 blob iframe 본문이 빈 화면이 되는 실측): 껍데기는 참조 구현(docs/control-shell-reference.tsx) 절차 그대로 백엔드가 관리자 토큰으로 로컬 릴레이에서 UI를 받아 정적 카드를 같은 문서에 직접 넣고, window.__nyangsonControlBridge로 POST /control/action(state/pair_new/pairs_cleanup/autoupdate_check/rendezvous_publish 허용목록, pair_new 응답 muse_token 제거)을 중계하며, 스크립트는 blob URL script로 실행하고 준비 신호(__nyangsonControlReady)가 없으면 확인 실패 카드로 닫는다. 상태는 GET /control/state. 셋 다 관리자 토큰 Bearer 필수(루프백만으로는 안 열림), 공개 프록시 허용목록 금지. 릴레이 자동 업데이트 한 번이면 관제 UI도 같이 새것이 되므로 UI만 바뀌면 공간을 다시 만들지 않는다. 껍데기는 space_version이 바뀔 때만 갱신하고, 릴레이가 죽으면 껍데기는 확인 실패로만 끝내지 않고 'keepalive 크론(nyangson-keepalive, 1분) 설치했나요?'라고 묻고, 백엔드가 크론 정의 사본으로 확인한 설치 상태와 Muse에게 그대로 보낼 설치 복사 문구·복사 버튼(문구 자체도 바로 복사 가능하게 표시)을 함께 띄운다. 릴레이가 살아 있어도 크론이 없거나 꺼져 있으면 같은 설치 안내를 펼치고, 정상이면 keepalive 크론 ✓ 칩만 표시한다",
+        "control_ui": "얇은 껍데기 방식: 관제 UI 본체는 릴레이 내장(GET /control/ui, UI 버전=릴레이 버전)이고 Space는 껍데기만 남긴다. iframe 금지(Space 웹뷰에서 blob iframe 본문이 빈 화면이 되는 실측): 껍데기는 소스 번들(docs/control-shell-reference.tsx+docs/control-shell-backend-reference.ts, MANIFEST control_shell_sha256/control_backend_sha256 해시 검증 후 그대로 복사, 백엔드 손구현·상태 미러·캐시 금지) 절차 그대로 백엔드가 토큰 파일을 매번 새로 읽어 관리자 토큰으로 127.0.0.1 로컬 릴레이에서 라이브로 UI를 받아 정적 카드를 같은 문서에 직접 넣고, window.__nyangsonControlBridge로 POST /control/action(state/pair_new/pairs_cleanup/autoupdate_check/rendezvous_publish 허용목록, pair_new 응답 muse_token 제거)을 중계하며, 스크립트는 blob URL script로 실행하고 준비 신호(__nyangsonControlReady)가 없으면 확인 실패 카드로 닫는다. 상태는 GET /control/state. 셋 다 관리자 토큰 Bearer 필수(루프백만으로는 안 열림), 공개 프록시 허용목록 금지. 릴레이 자동 업데이트 한 번이면 관제 UI도 같이 새것이 되므로 UI만 바뀌면 공간을 다시 만들지 않는다. 껍데기는 space_version이 바뀔 때만 갱신하고, 릴레이가 죽으면 껍데기는 확인 실패로만 끝내지 않고 'keepalive 크론(nyangson-keepalive, 1분) 설치했나요?'라고 묻고, 백엔드가 크론 정의 사본으로 확인한 설치 상태와 Muse에게 그대로 보낼 설치 복사 문구·복사 버튼(문구 자체도 바로 복사 가능하게 표시)을 함께 띄운다. 릴레이가 살아 있어도 크론이 없거나 꺼져 있으면 같은 설치 안내를 펼치고, 정상이면 keepalive 크론 ✓ 칩만 표시한다",
         "update_check": "구성요소별 대조: 앱 표시 버전 vs MANIFEST apk_version, health relay_version vs MANIFEST relay_version, 껍데기 안내 버전 vs MANIFEST space_version. 관제 UI 버전은 릴레이 버전과 같아 따로 대조하지 않는다. 숫자 동일 여부는 보지 않는다. 관제는 열 때와 보이는 동안 30초마다 /control/state+MANIFEST를 다시 읽어 저장 기록이 아니라 지금 값을 보여주고, 조회 실패 시 기록 시각을 붙여 흐리게 표시한다",
         "autoupdate": "릴레이가 스스로 업데이트한다(Muse 신경 불필요): 부팅 20초 뒤와 30분마다 MANIFEST 확인, relay_version이 더 새것이고 프로토콜 메이저가 같을 때만, relay_sha256 검증+구문/--check 통과+작업 큐·체크포인트가 비었을 때만 백업 후 원자 교체하고 재시작한다. 실패하면 옛 파일 그대로. RELAY_AUTOUPDATE=0으로 끌 수 있다. 자동 업데이트가 없는 옛 릴레이(0.10.3 이하)는 bootstrap_relay.py 한 줄 실행으로 끌어올린다(curl -fsSL https://forsys02.github.io/jarvis-phone/bootstrap_relay.py -o /tmp/bootstrap_relay.py && python3 /tmp/bootstrap_relay.py). 설치·업데이트 완료는 health relay_version이 MANIFEST와 일치하고 랑데부 비콘이 현재 공개 주소로 송출됐을 때(health.board)만 선언한다",
         "hello": "냥손은 업데이트 후 실행·앱 열기·활성화 버튼 터치·접근성 켜짐/꺼짐·릴레이 서비스 시작 때 POST /hello 광고 패킷을 스스로 보낸다(apk_version/version_code/accessibility_enabled/desired_on/service_running). 폴링 헤더만 기다리지 않는다. 공개 프록시 허용목록에는 POST /hello(기기 토큰)와 GET /identity(신원 증명, 토큰 없음)를 health/pair claim/tasks와 함께 열고, pair/new·status는 열지 않는다. 폰은 토큰 전송 전 identity HMAC proof를 확인해 주소 재활용 가짜 릴레이에 토큰을 주지 않는다. 랑데부 비콘 v3는 페어링별 비밀(relay_data와 별도 0600 비밀 파일)로 서명·암호화한다",
@@ -2580,6 +2580,59 @@ class Relay:
                 "updated_at": record.get("updated_at"),
                 "trouble": trouble}
 
+    def _address_info_locked(self, supervisor):
+        """공개 주소 후보(스토어/상태 파일/비콘 광고)를 대조한다.
+
+        프레시 라이브 체크: 기록 주소 하나를 현재값으로 믿지 않는다.
+        감독자 상태 파일이 신선하고 ok면 그 주소를, 아니면 더 최근에
+        기록된 후보를 고르고, 후보 불일치·낡음(5분 초과)을 값으로
+        분리해 관제가 옛 주소를 현재주소로 표시하지 않게 한다."""
+        now = _now()
+        store_url = _clean_public_url(self.store.data.get("public_url"))
+        store_at = self.store.data.get("public_url_updated_at")
+        state_url = _clean_public_url((supervisor or {}).get("public_url"))
+        state_at = (supervisor or {}).get("updated_at")
+        advertise = self.board_advertise_state or {}
+        board_url = _clean_public_url(advertise.get("address"))
+        candidates = {"store": store_url, "state_file": state_url,
+                      "board_advertise": board_url}
+        present = {v for v in candidates.values() if v}
+        mismatch = len(present) > 1
+
+        def age(at):
+            return (now - at) if isinstance(at, (int, float)) else None
+
+        state_age, store_age = age(state_at), age(store_at)
+        chosen, chosen_at, source = None, None, None
+        if state_url and (supervisor or {}).get("ok") \
+                and state_age is not None and state_age <= 300:
+            chosen, chosen_at, source = state_url, state_at, "state_file"
+        elif store_url and (store_age is not None
+                            and (state_age is None
+                                 or store_age <= state_age)):
+            chosen, chosen_at, source = store_url, store_at, "store"
+        elif state_url:
+            chosen, chosen_at, source = state_url, state_at, "state_file"
+        elif store_url:
+            chosen, chosen_at, source = store_url, store_at, "store"
+        elif board_url:
+            chosen, source = board_url, "board_advertise"
+            chosen_at = advertise.get("last_advertised_at")
+        chosen_age = age(chosen_at)
+        stale = chosen is not None and (chosen_age is None
+                                        or chosen_age > 300)
+        return {"public_url": chosen,
+                "public_url_updated_at": chosen_at,
+                "public_url_source": source,
+                "public_url_candidates": candidates,
+                "public_url_mismatch": mismatch,
+                "public_url_stale": stale,
+                "public_url_age_seconds":
+                    int(chosen_age) if chosen_age is not None else None,
+                "tunnel_live": bool(
+                    chosen and source == "state_file"
+                    and (supervisor or {}).get("ok") and not stale)}
+
     def control_state(self):
         """관제 상태 카드용 lite 상태 + UI 정보(관리자 전용 경로에서만)."""
         state = self.health(lite=True, admin=True)
@@ -2629,6 +2682,8 @@ class Relay:
                     "lite": bool(lite)}
         with self.store.lock:
             counts = self._counts_locked()
+            supervisor = self._supervisor_summary()
+            address = self._address_info_locked(supervisor)
             if lite:
                 # 관제 상태 카드 전용: capabilities(약 13KB)를 빼서 퀵터널
                 # 지연과 겹쳐도 타임아웃에 안 걸리게 한다. 결과 정리 같은
@@ -2645,19 +2700,17 @@ class Relay:
                         **counts,
                         "online": counts["online_devices"],
                         "device_summary": self._device_summary_locked(counts),
-                        "public_url": _clean_public_url(self.store.data.get("public_url")),
-                        "public_url_updated_at":
-                            self.store.data.get("public_url_updated_at"),
+                        **address,
                         "board": self.board_info_locked(),
                         "store_recovered_from_backup":
                             self.store.recovered_from_backup,
-                        "supervisor": self._supervisor_summary(),
+                        "supervisor": supervisor,
                         "autoupdate": dict(self.autoupdate_state),
                         "last_pair_created_at":
                             self.store.data.get("last_pair_created_at"),
                         "last_pair_claimed_at":
                             self.store.data.get("last_pair_claimed_at"),
-        "control_ui": "얇은 껍데기 방식: 관제 UI 본체는 릴레이 내장(GET /control/ui, UI 버전=릴레이 버전)이고 Space는 껍데기만 남긴다. iframe 금지(Space 웹뷰에서 blob iframe 본문이 빈 화면이 되는 실측): 껍데기는 참조 구현(docs/control-shell-reference.tsx) 절차 그대로 백엔드가 관리자 토큰으로 로컬 릴레이에서 UI를 받아 정적 카드를 같은 문서에 직접 넣고, window.__nyangsonControlBridge로 POST /control/action(state/pair_new/pairs_cleanup/autoupdate_check/rendezvous_publish 허용목록, pair_new 응답 muse_token 제거)을 중계하며, 스크립트는 blob URL script로 실행하고 준비 신호(__nyangsonControlReady)가 없으면 확인 실패 카드로 닫는다. 상태는 GET /control/state. 셋 다 관리자 토큰 Bearer 필수(루프백만으로는 안 열림), 공개 프록시 허용목록 금지. 릴레이 자동 업데이트 한 번이면 관제 UI도 같이 새것이 되므로 UI만 바뀌면 공간을 다시 만들지 않는다. 껍데기는 space_version이 바뀔 때만 갱신하고, 릴레이가 죽으면 껍데기는 확인 실패로만 끝내지 않고 'keepalive 크론(nyangson-keepalive, 1분) 설치했나요?'라고 묻고, 백엔드가 크론 정의 사본으로 확인한 설치 상태와 Muse에게 그대로 보낼 설치 복사 문구·복사 버튼(문구 자체도 바로 복사 가능하게 표시)을 함께 띄운다. 릴레이가 살아 있어도 크론이 없거나 꺼져 있으면 같은 설치 안내를 펼치고, 정상이면 keepalive 크론 ✓ 칩만 표시한다",
+        "control_ui": "얇은 껍데기 방식: 관제 UI 본체는 릴레이 내장(GET /control/ui, UI 버전=릴레이 버전)이고 Space는 껍데기만 남긴다. iframe 금지(Space 웹뷰에서 blob iframe 본문이 빈 화면이 되는 실측): 껍데기는 소스 번들(docs/control-shell-reference.tsx+docs/control-shell-backend-reference.ts, MANIFEST control_shell_sha256/control_backend_sha256 해시 검증 후 그대로 복사, 백엔드 손구현·상태 미러·캐시 금지) 절차 그대로 백엔드가 토큰 파일을 매번 새로 읽어 관리자 토큰으로 127.0.0.1 로컬 릴레이에서 라이브로 UI를 받아 정적 카드를 같은 문서에 직접 넣고, window.__nyangsonControlBridge로 POST /control/action(state/pair_new/pairs_cleanup/autoupdate_check/rendezvous_publish 허용목록, pair_new 응답 muse_token 제거)을 중계하며, 스크립트는 blob URL script로 실행하고 준비 신호(__nyangsonControlReady)가 없으면 확인 실패 카드로 닫는다. 상태는 GET /control/state. 셋 다 관리자 토큰 Bearer 필수(루프백만으로는 안 열림), 공개 프록시 허용목록 금지. 릴레이 자동 업데이트 한 번이면 관제 UI도 같이 새것이 되므로 UI만 바뀌면 공간을 다시 만들지 않는다. 껍데기는 space_version이 바뀔 때만 갱신하고, 릴레이가 죽으면 껍데기는 확인 실패로만 끝내지 않고 'keepalive 크론(nyangson-keepalive, 1분) 설치했나요?'라고 묻고, 백엔드가 크론 정의 사본으로 확인한 설치 상태와 Muse에게 그대로 보낼 설치 복사 문구·복사 버튼(문구 자체도 바로 복사 가능하게 표시)을 함께 띄운다. 릴레이가 살아 있어도 크론이 없거나 꺼져 있으면 같은 설치 안내를 펼치고, 정상이면 keepalive 크론 ✓ 칩만 표시한다",
                         "checked_at": _now()}
             self._cleanup_locked()
             tasks = self.store.data["tasks"].values()
@@ -2677,20 +2730,18 @@ class Relay:
                     # 관제가 관리자 토큰 없이도 광고 패킷 결과를 바로 읽는
                     # 공개 요약. 기기명·pair_id·토큰은 넣지 않는다.
                     "device_summary": self._device_summary_locked(counts),
-                    "public_url": _clean_public_url(self.store.data.get("public_url")),
-                    "public_url_updated_at":
-                        self.store.data.get("public_url_updated_at"),
+                    **address,
                     "board": self.board_info_locked(),
                     "store_recovered_from_backup":
                         self.store.recovered_from_backup,
-                    "supervisor": self._supervisor_summary(),
+                    "supervisor": supervisor,
                     "checked_at": _now(),
                     "autoupdate": dict(self.autoupdate_state),
                     "last_pair_created_at":
                         self.store.data.get("last_pair_created_at"),
                     "last_pair_claimed_at":
                         self.store.data.get("last_pair_claimed_at"),
-        "control_ui": "얇은 껍데기 방식: 관제 UI 본체는 릴레이 내장(GET /control/ui, UI 버전=릴레이 버전)이고 Space는 껍데기만 남긴다. iframe 금지(Space 웹뷰에서 blob iframe 본문이 빈 화면이 되는 실측): 껍데기는 참조 구현(docs/control-shell-reference.tsx) 절차 그대로 백엔드가 관리자 토큰으로 로컬 릴레이에서 UI를 받아 정적 카드를 같은 문서에 직접 넣고, window.__nyangsonControlBridge로 POST /control/action(state/pair_new/pairs_cleanup/autoupdate_check/rendezvous_publish 허용목록, pair_new 응답 muse_token 제거)을 중계하며, 스크립트는 blob URL script로 실행하고 준비 신호(__nyangsonControlReady)가 없으면 확인 실패 카드로 닫는다. 상태는 GET /control/state. 셋 다 관리자 토큰 Bearer 필수(루프백만으로는 안 열림), 공개 프록시 허용목록 금지. 릴레이 자동 업데이트 한 번이면 관제 UI도 같이 새것이 되므로 UI만 바뀌면 공간을 다시 만들지 않는다. 껍데기는 space_version이 바뀔 때만 갱신하고, 릴레이가 죽으면 껍데기는 확인 실패로만 끝내지 않고 'keepalive 크론(nyangson-keepalive, 1분) 설치했나요?'라고 묻고, 백엔드가 크론 정의 사본으로 확인한 설치 상태와 Muse에게 그대로 보낼 설치 복사 문구·복사 버튼(문구 자체도 바로 복사 가능하게 표시)을 함께 띄운다. 릴레이가 살아 있어도 크론이 없거나 꺼져 있으면 같은 설치 안내를 펼치고, 정상이면 keepalive 크론 ✓ 칩만 표시한다",
+        "control_ui": "얇은 껍데기 방식: 관제 UI 본체는 릴레이 내장(GET /control/ui, UI 버전=릴레이 버전)이고 Space는 껍데기만 남긴다. iframe 금지(Space 웹뷰에서 blob iframe 본문이 빈 화면이 되는 실측): 껍데기는 소스 번들(docs/control-shell-reference.tsx+docs/control-shell-backend-reference.ts, MANIFEST control_shell_sha256/control_backend_sha256 해시 검증 후 그대로 복사, 백엔드 손구현·상태 미러·캐시 금지) 절차 그대로 백엔드가 토큰 파일을 매번 새로 읽어 관리자 토큰으로 127.0.0.1 로컬 릴레이에서 라이브로 UI를 받아 정적 카드를 같은 문서에 직접 넣고, window.__nyangsonControlBridge로 POST /control/action(state/pair_new/pairs_cleanup/autoupdate_check/rendezvous_publish 허용목록, pair_new 응답 muse_token 제거)을 중계하며, 스크립트는 blob URL script로 실행하고 준비 신호(__nyangsonControlReady)가 없으면 확인 실패 카드로 닫는다. 상태는 GET /control/state. 셋 다 관리자 토큰 Bearer 필수(루프백만으로는 안 열림), 공개 프록시 허용목록 금지. 릴레이 자동 업데이트 한 번이면 관제 UI도 같이 새것이 되므로 UI만 바뀌면 공간을 다시 만들지 않는다. 껍데기는 space_version이 바뀔 때만 갱신하고, 릴레이가 죽으면 껍데기는 확인 실패로만 끝내지 않고 'keepalive 크론(nyangson-keepalive, 1분) 설치했나요?'라고 묻고, 백엔드가 크론 정의 사본으로 확인한 설치 상태와 Muse에게 그대로 보낼 설치 복사 문구·복사 버튼(문구 자체도 바로 복사 가능하게 표시)을 함께 띄운다. 릴레이가 살아 있어도 크론이 없거나 꺼져 있으면 같은 설치 안내를 펼치고, 정상이면 keepalive 크론 ✓ 칩만 표시한다",
                     "queued": sum(1 for t in tasks if t["status"] == "queued"),
                     "safeguards": {
                         "pair_new_admin_only": True,
@@ -2722,7 +2773,7 @@ class Relay:
 # 정적 카드 먼저, 버튼은 window.__nyangsonControlBridge -> 껍데기
 # 백엔드 -> POST /control/action, 스크립트는 blob URL script로 실행하고
 # __nyangsonControlReady 준비 신호가 없으면 확인 실패 카드로 닫는다.
-# 참조 구현: docs/control-shell-reference.tsx. 릴레이 자동 업데이트 한 번이면 관제 UI도 같이 새것이
+# 소스 번들: docs/control-shell-reference.tsx+docs/control-shell-backend-reference.ts(MANIFEST 해시 검증 후 그대로 복사, 미러·캐시 금지, 프레시 라이브 조회). 릴레이 자동 업데이트 한 번이면 관제 UI도 같이 새것이
 # 되므로, 옛 관제가 새 릴레이 응답을 못 읽어 오프라인으로 떨어지는
 # 일이 없다. 껍데기 자체는 거의 안 바뀌고, 릴레이가 죽으면 껍데기의
 # 확인 실패+복구 문구 카드만 보인다. /control/* 는 관리자 토큰
@@ -2841,16 +2892,23 @@ function render(st){
   document.getElementById("versions").textContent=
     "앱 "+(ds.apk_version||"?")+" · 릴레이 "+(st.relay_version||"?")+
     " · 관제 UI "+((st.control_ui||{}).ui_version||st.relay_version||"?")+
-    " · 프로토콜 "+(st.protocol_version||"?");
+    " · 프로토콜 "+(st.protocol_version||"?")+
+    (st.checked_at?(" · "+new Date(st.checked_at*1000)
+      .toLocaleTimeString()+" 확인"):"");
   var alerts=[];
   if(online&&ds.accessibility_enabled===false)
     alerts.push("접근성 꺼짐 — 냥손 앱 맨 위 [▶ 냥손 활성화]를 눌러주세요");
   if(st.supervisor&&st.supervisor.trouble)
     alerts.push("감독자 문제: "+(st.supervisor.trouble.reason||"확인 필요"));
+  if(st.public_url_mismatch)
+    alerts.push("주소 기록 불일치 — 아래 주소는 확인이 필요해요");
+  else if(st.public_url_stale)
+    alerts.push("주소 기록이 낡았어요 — 현재주소로 믿지 마세요");
   document.getElementById("alert").innerHTML=alerts.map(function(a){
     return '<div class="warn">'+esc(a)+"</div>";}).join("");
   document.getElementById("addr").textContent=
-    (st.public_url?("현재주소 "+st.public_url+" · "):"")+
+    (st.public_url?(((st.public_url_mismatch||st.public_url_stale)?
+      "기록주소(확인 필요) ":"현재주소 ")+st.public_url+" · "):"")+
     "온라인 "+online+"/페어링 "+(st.paired_devices||0)+
     (st.pending_pairs?(" · 대기 "+st.pending_pairs):"");
   if(pair&&st.last_pair_claimed_at&&
@@ -2867,8 +2925,12 @@ var KEEPALIVE_INSTALL_TEXT="냥손 릴레이가 죽어 있어. 먼저 keepalive 
   "OS crontab이나 tunnel_supervisor.py install-cron으로 대신하지 마. "+
   "복구 후 health 값과 크론 id·주기·enabled를 값으로 보고해줘.";
 function renderFail(){
+  lastState=null;
   document.getElementById("dot").className="dot";
   document.getElementById("title").textContent="○ 확인 실패 — 릴레이가 멈춰 있어요";
+  // 옛 성공 값(버전·주소)을 현재값처럼 남기지 않는다.
+  document.getElementById("versions").textContent="";
+  document.getElementById("addr").textContent="";
   document.getElementById("alert").innerHTML=
     '<div class="warn">릴레이 상태를 확인하지 못했어요.</div>'+
     '<div style="margin-top:8px"><strong>keepalive 크론'+

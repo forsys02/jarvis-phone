@@ -40,6 +40,9 @@ def make_manifest():
         "supervisor": HERE / "tunnel_supervisor.py",
         "diagnose": HERE / "diagnose.py",
         "install": HERE / "install.py",
+        "control_shell": ROOT / "docs" / "control-shell-reference.tsx",
+        "control_backend": ROOT / "docs"
+        / "control-shell-backend-reference.ts",
     }
     for name, path in sources.items():
         manifest[name + "_url"] = path.name
@@ -97,6 +100,10 @@ class InstallTest(unittest.TestCase):
                             ".config/nyangson/tunnel_supervisor.py",
                             ".config/nyangson/diagnose.py",
                             ".config/nyangson/install.py",
+                            ".config/nyangson/control-shell/"
+                            "control-shell-reference.tsx",
+                            ".config/nyangson/control-shell/"
+                            "control-shell-backend-reference.ts",
                             ".config/nyangson/admin-token",
                             ".config/nyangson/proxy.env",
                             ".config/nyangson/relay-state.json",
@@ -130,6 +137,18 @@ class InstallTest(unittest.TestCase):
                                  "already_running")
                 self.assertEqual(again["relay"]["pid"], pid)
                 self.assertEqual(again["admin_token_file"], "kept")
+                # 같은 버전이어도 파일이 교체되면 재시작(옛 코드·토큰 방지)
+                with open(relay_dir / "relay.py", "a") as f:
+                    f.write("\n# local drift\n")
+                third = _inst.install(
+                    home, manifest, env=env, port=port, skip_tunnel=True,
+                    fetch_fn=fetch_from(sources))
+                self.assertTrue(third["ok"], third)
+                self.assertEqual(third["relay"]["action"], "restarted")
+                self.assertIn("relay_file_replaced",
+                              third["relay"]["restart_reason"])
+                self.assertNotEqual(third["relay"]["pid"], pid)
+                pid = third["relay"]["pid"]
             finally:
                 if pid:
                     _inst.stop_pid(pid)

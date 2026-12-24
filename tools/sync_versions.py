@@ -235,6 +235,15 @@ class Sync:
             self.changed.append("docs/tunnel_supervisor.py")
             if not self.check:
                 sup_dist.write_bytes(sup_bytes)
+        # 관제 껍데기 소스 번들: 프론트+백엔드 참조 구현이 docs/에
+        # 그대로 배포되고, 해시가 MANIFEST에 박혀 설치 Muse가 검증 후
+        # 복사한다(손구현·미러 금지 강제 장치).
+        shell_sha = hashlib.sha256(
+            (ROOT / "docs/control-shell-reference.tsx").read_bytes()
+        ).hexdigest()
+        backend_sha = hashlib.sha256(
+            (ROOT / "docs/control-shell-backend-reference.ts").read_bytes()
+        ).hexdigest()
         # MANIFEST: 구성요소별 최신 버전 랑데부 비콘. APK sha256/notes는 보존.
         mpath = ROOT / "docs/MANIFEST.json"
         manifest = json.loads(mpath.read_text(encoding="utf-8"))
@@ -259,6 +268,10 @@ class Sync:
             "install_sha256": inst_sha,
             "supervisor_url": "tunnel_supervisor.py",
             "supervisor_sha256": sup_sha,
+            "control_shell_url": "control-shell-reference.tsx",
+            "control_shell_sha256": shell_sha,
+            "control_backend_url": "control-shell-backend-reference.ts",
+            "control_backend_sha256": backend_sha,
         })
         # 필드가 바뀌었거나 서명이 낡았으면 서명을 제거해 재서명을 강제한다.
         if strip_stale_signature(manifest):

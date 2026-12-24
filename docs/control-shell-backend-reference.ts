@@ -1,0 +1,168 @@
+// 냥손 관제 껍데기 백엔드 참조 구현 (프레시 라이브 체크 강제)
+//
+// 이 파일은 docs/control-shell-reference.tsx(프론트)와 한 세트다.
+// MANIFEST control_shell_sha256/control_backend_sha256 해시를 검증한 뒤
+// 그대로 복사해 쓰고, 아래 어댑터 지점(readTextFile/listCronCopyFiles/
+// fetchFn)만 공간 런타임에 맞게 연결한다. 백엔드를 손으로 다시 구현하거나
+// 상태 미러/캐시를 만들면 옛 주소·옛 온라인 값을 현재값처럼 보여주는
+// 어긋남이 재발하므로 금지한다.
+//
+// 프레시 규칙:
+// - 관리자 토큰 파일은 호출할 때마다 새로 읽는다(토큰 교체 즉시 반영).
+// - 상태/UI/액션은 항상 127.0.0.1 로컬 릴레이에 라이브 조회한다.
+//   공개 터널 주소로 관리자 토큰을 보내지 않는다.
+// - 로컬 조회가 실패하면 상태 파일(relay-state.json)의 주소·시각은
+//   "힌트"로만 읽어 로컬 재조회를 한 번 더 시도하고, 그래도 실패하면
+//   힌트 나이와 함께 오류를 던진다. 힌트를 상태로 반환하지 않는다.
+// - state 응답의 checked_at이 120초보다 낡으면 stale로 거부한다.
+
+export type NyangsonControlBackendDeps = {
+  // 어댑터: 파일 내용을 읽는다. 없으면 null.
+  readTextFile: (path: string) => Promise<string | null>;
+  // 어댑터: keepalive 크론 정의 사본 파일 경로 목록.
+  listCronCopyFiles: () => Promise<string[]>;
+  // 어댑터: fetch 구현(기본 전역 fetch).
+  fetchFn?: typeof fetch;
+  homeDir: string;
+  relayPort?: number;
+  nowSeconds?: () => number;
+};
+
+const CONTROL_ACTIONS = [
+  "state",
+  "pair_new",
+  "pairs_cleanup",
+  "autoupdate_check",
+  "rendezvous_publish",
+] as const;
+
+const STALE_AFTER_SECONDS = 120;
+
+export function createNyangsonControlBackend(
+  deps: NyangsonControlBackendDeps,
+) {
+  const port = deps.relayPort ?? 8787;
+  const fetchFn = deps.fetchFn ?? fetch;
+  const now = deps.nowSeconds ?? (() => Date.now() / 1000);
+  const configDir = deps.homeDir.replace(/\/$/, "") + "/.config/nyangson";
+  const tokenPath = configDir + "/admin-token";
+  const statePath = configDir + "/relay-state.json";
+
+  async function readTokenFresh(): Promise<string> {
+    const raw = await deps.readTextFile(tokenPath);
+    const token = (raw ?? "").trim();
+    if (!token) throw new Error("admin_token_missing");
+    return token;
+  }
+
+  async function relayFetch(path: string, init?: RequestInit) {
+    const token = await readTokenFresh();
+    const resp = await fetchFn("http://127.0.0.1:" + port + path, {
+      ...init,
+      headers: {
+        ...(init?.headers ?? {}),
+        Authorization: "Bearer " + token,
+        "Content-Type": "application/json",
+      },
+    });
+    if (!resp.ok) throw new Error("relay_http_" + resp.status);
+    return resp;
+  }
+
+  // 로컬 조회 실패 시 상태 파일 힌트를 읽고 로컬 재조회 1회.
+  // 힌트(옛 주소)는 반환값에 섞지 않고 오류 정보로만 붙인다.
+  async function withFreshRetry<T>(fn: () => Promise<T>): Promise<T> {
+    try {
+      return await fn();
+    } catch (firstError) {
+      let hint: { public_url?: string; age_seconds?: number } = {};
+      try {
+        const raw = await deps.readTextFile(statePath);
+        if (raw) {
+          const state = JSON.parse(raw);
+          hint = {
+            public_url: state.public_url,
+            age_seconds:
+              typeof state.updated_at === "number"
+                ? Math.max(0, Math.round(now() - state.updated_at))
+                : undefined,
+          };
+        }
+      } catch {
+        /* 힌트 읽기 실패는 무시하고 원래 오류를 던진다 */
+      }
+      try {
+        return await fn();
+      } catch {
+        const err = new Error(
+          "relay_live_check_failed: " +
+            (firstError instanceof Error ? firstError.message : "unknown") +
+            (hint.public_url
+              ? " (기록 주소 힌트 " + hint.public_url +
+                (hint.age_seconds !== undefined
+                  ? ", " + hint.age_seconds + "초 전 기록"
+                  : "") +
+                " — 현재값 아님)"
+              : ""),
+        );
+        throw err;
+      }
+    }
+  }
+
+  function assertFresh(state: any) {
+    const checkedAt = state?.checked_at;
+    if (typeof checkedAt !== "number") {
+      throw new Error("relay_state_missing_checked_at");
+    }
+    const age = now() - checkedAt;
+    if (age > STALE_AFTER_SECONDS || age < -STALE_AFTER_SECONDS) {
+      throw new Error("relay_state_stale_" + Math.round(age) + "s");
+    }
+    return state;
+  }
+
+  return {
+    async getControlUi(): Promise<{ html: string; ui_version: string }> {
+      return withFreshRetry(async () => {
+        const resp = await relayFetch("/control/ui");
+        const html = await resp.text();
+        const uiVersion =
+          resp.headers.get("x-nyangson-ui-version") ?? "";
+        return { html, ui_version: uiVersion };
+      });
+    },
+
+    async controlAction(action: string, payload: unknown) {
+      if (!(CONTROL_ACTIONS as readonly string[]).includes(action)) {
+        throw new Error("unknown_control_action");
+      }
+      return withFreshRetry(async () => {
+        const resp = await relayFetch("/control/action", {
+          method: "POST",
+          body: JSON.stringify({ action, payload: payload ?? {} }),
+        });
+        const result = await resp.json();
+        return action === "state" ? assertFresh(result) : result;
+      });
+    },
+
+    async getKeepaliveStatus() {
+      const files = await deps.listCronCopyFiles();
+      for (const path of files) {
+        const text = await deps.readTextFile(path);
+        if (!text) continue;
+        const head = text.slice(0, 2000);
+        const field = (name: string) =>
+          head.match(new RegExp("^\\s*" + name + ":\\s*(\\S+)", "m"))?.[1];
+        if (field("id") !== "nyangson-keepalive") continue;
+        return {
+          installed: true,
+          enabled: field("enabled") !== "false",
+          every: field("every"),
+        };
+      }
+      return { installed: false };
+    },
+  };
+}

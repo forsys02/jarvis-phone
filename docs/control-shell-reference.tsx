@@ -8,6 +8,12 @@
 // blob URL <script>로 실행한다. 버튼 동작은 window 브리지 함수로
 // 껍데기 백엔드에 직접 닿는다.
 //
+// 이 파일은 docs/control-shell-backend-reference.ts(백엔드)와 한 세트다.
+// MANIFEST control_shell_sha256/control_backend_sha256 해시를 검증한 뒤
+// 그대로 복사해 쓰고 어댑터 지점만 연결한다. 백엔드 손구현·상태 미러·
+// 캐시 금지: 상태는 항상 백엔드가 토큰 파일을 매번 새로 읽어
+// 127.0.0.1 로컬 릴레이에 라이브 조회한 값만 쓴다(프레시 라이브 체크).
+//
 // 껍데기 백엔드가 제공해야 하는 것 (관리자 토큰은 백엔드만 읽는다):
 //   getControlUi(): Promise<{ html: string, ui_version: string }>
 //     -> GET http://127.0.0.1:8787/control/ui  (Authorization: Bearer <admin-token>)

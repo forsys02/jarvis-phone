@@ -1,6 +1,6 @@
-# 냥손 자비스 — 설계도 (단계1, 관제 안내 0.10.51)
+# 냥손 자비스 — 설계도 (단계1, 관제 안내 0.10.52)
 
-구성요소 버전 — APK **0.11.2** · 릴레이 **0.10.40** · 관제 공간 안내 **0.10.51** · 프로토콜 **1.0**. 숫자는 서로 같을 필요가 없고 바뀐 것만 올린다. 관제 메뉴 안내는 안내 버전이 바뀔 때만 공간을 갱신한다.
+구성요소 버전 — APK **0.11.2** · 릴레이 **0.10.41** · 관제 공간 안내 **0.10.52** · 프로토콜 **1.0**. 숫자는 서로 같을 필요가 없고 바뀐 것만 올린다. 관제 메뉴 안내는 안내 버전이 바뀔 때만 공간을 갱신한다.
 버전 원본은 루트 `versions.json`, 전파는 `tools/sync_versions.py`다. 최신 대조는 서명 검증된 `docs/MANIFEST.json`의 구성요소별 필드와 관리자 토큰으로 로컬 조회한 릴레이 상태로 한다(공개 health는 최소 정보만). 표시가 뒤처져 보여도 APK 해시가 일치하면 그 APK로 진행하고, 멈추는 경우는 MANIFEST와 APK 해시가 서로 다를 때만이다.
 
 폰+Muse만으로 폰을 맡기는 하이브리드 구조의 단계1 설계도.
@@ -46,7 +46,7 @@
 | keepalive 크론 | id `nyangson-keepalive`, 1분 주기 | Muse 런타임 예약 작업(OS crontab 아님). 본문은 `python3 ~/.config/nyangson/keepalive.py` 한 줄 |
 | 크론 정의 사본(읽기 전용) | `~/workspace/cron.d/`, `~/workspace/goals/*/crons/`, `~/workspace/system-cron.d/` 아래(주기별 하위 폴더 `minutely/` 등 포함) `nyangson-keepalive__*.md` | 관제·진단이 존재 확인에 읽는다. 최상위만 보면 1분마다 도는 크론이 0개로 보인다(2026-12-25 실측). 파일 쓰기로 크론을 만들 수 없다 |
 | 자동 업데이트 | 별도 크론 없음 — 릴레이 내장 스레드 | 부팅 20초 뒤 + 30분마다 MANIFEST 확인(`RELAY_AUTOUPDATE_INTERVAL` 기본 1800초) |
-| 관제 공간 | 얇은 껍데기 Space (이름·주소는 설치 시 기록) | UI 본체는 릴레이 내장 `GET /control/ui`. 껍데기 버전은 MANIFEST `space_version` |
+| 관제 공간 | 얇은 껍데기 Space (이름·주소는 설치 시 기록) | UI 본체는 릴레이 내장 `GET /control/ui`. 껍데기 소스 번들 상주본 `~/.config/nyangson/control-shell/`(프론트+백엔드, MANIFEST 해시 검증 후 그대로 복사, 손구현·미러·캐시 금지). 껍데기 버전은 MANIFEST `space_version` |
 | MANIFEST | https://forsys02.github.io/jarvis-phone/MANIFEST.json | RSA-3072 서명 검증 후 해시 대조 |
 | 폰 허용 폴더 | 사용자가 냥손 앱에서 직접 고른 폴더 하나(SAF, 다운로드 권장) | 별도 opt-in. 실제 폴더명은 설치 시 기록. 휴지통은 허용 폴더 안 `.nyangson-trash/` |
 
@@ -73,9 +73,9 @@ bootstrap·keepalive 기본 후보(프로세스 없을 때 찾는 순서, 두 �
 curl -fsSL https://forsys02.github.io/jarvis-phone/install.py -o /tmp/install.py && python3 -c "import hashlib,json,urllib.request; m=json.load(urllib.request.urlopen('https://forsys02.github.io/jarvis-phone/MANIFEST.json')); assert hashlib.sha256(open('/tmp/install.py','rb').read()).hexdigest()==m['install_sha256'], 'install.py 해시 불일치 — 실행 금지'" && python3 /tmp/install.py
 ```
 
-스크립트가 하는 일: ① MANIFEST RSA-3072 서명 검증(실패 시 아무것도 안 깐다) ② relay/bootstrap/keepalive/supervisor/diagnose/install 전부 내려받아 서명 payload sha256 대조(하나라도 다르면 아무것도 교체하지 않는다) ③ 설치 지도 규격 그대로 배치 — `~/jarvis-phone-relay/relay.py`+`run-relay.sh`(내용까지 규격 고정, 스크립트 생성), `~/.config/nyangson/` 아래 bootstrap/keepalive/supervisor/diagnose/install 상주, 관리자 토큰(없으면 생성 600·있으면 유지), 프록시 파일(환경에서 수집 600·값 출력 금지), 상태 파일·감독자 설정 자리 ④ 기존 설치본 데이터·페어링·토큰 보존, 코드 파일만 해시 일치본으로 교체(다르면 백업) — 멱등이라 재실행해도 같은 결과이고, 기존 설치본 틀 맞추기도 재실행 한 번이면 된다 ⑤ 릴레이 기동+health `relay_version` MANIFEST 일치 확인 ⑥ 터널 감독자 ensure 한 번(본체는 릴레이 내장 스레드).
+스크립트가 하는 일: ① MANIFEST RSA-3072 서명 검증(실패 시 아무것도 안 깐다) ② relay/bootstrap/keepalive/supervisor/diagnose/install/control-shell 프론트+백엔드 전부 내려받아 서명 payload sha256 대조(하나라도 다르면 아무것도 교체하지 않는다) ③ 설치 지도 규격 그대로 배치 — `~/jarvis-phone-relay/relay.py`+`run-relay.sh`(내용까지 규격 고정, 스크립트 생성), `~/.config/nyangson/` 아래 bootstrap/keepalive/supervisor/diagnose/install 상주, 관리자 토큰(없으면 생성 600·있으면 유지), 프록시 파일(환경에서 수집 600·값 출력 금지), 상태 파일·감독자 설정 자리 ④ 기존 설치본 데이터·페어링·토큰 보존, 코드 파일만 해시 일치본으로 교체(다르면 백업) — 멱등이라 재실행해도 같은 결과이고, 기존 설치본 틀 맞추기도 재실행 한 번이면 된다 ⑤ 릴레이 기동+health `relay_version` MANIFEST 일치 확인 ⑥ 터널 감독자 ensure 한 번(본체는 릴레이 내장 스레드).
 
-스크립트가 직접 못 만드는 것은 JSON `keepalive_cron`(복사 가능한 id·1m·본문)과 `next_steps`로 출력한다: keepalive 크론은 Muse 런타임 예약 작업이라 설치 Muse가 출력 본문 그대로 등록하고, 관제 공간 껍데기는 참조 구현 소스를 그대로 복사해 만들며(손으로 재구현 금지), APK 설치·접근성·페어링은 그 뒤 순서대로 한다. 완료 게이트는 `diagnose.py` warnings 0 확인까지 포함한다.
+스크립트가 직접 못 만드는 것은 JSON `keepalive_cron`(복사 가능한 id·1m·본문)과 `next_steps`로 출력한다: keepalive 크론은 Muse 런타임 예약 작업이라 설치 Muse가 출력 본문 그대로 등록하고, 관제 공간 껍데기는 소스 번들(프론트+백엔드) 상주본을 그대로 복사해 만들며(손으로 재구현·상태 미러 금지, 프레시 라이브 조회), APK 설치·접근성·페어링은 그 뒤 순서대로 한다. 완료 게이트는 `diagnose.py` warnings 0 확인까지 포함한다.
 
 ## 진단 보고 규격 (2026-12-25)
 
@@ -89,7 +89,7 @@ python3 ~/.config/nyangson/diagnose.py
 
 스크립트가 없거나 옛것이면 고정 출처 https://forsys02.github.io/jarvis-phone/diagnose.py 에서 내려받아 서명 검증된 MANIFEST의 `diagnose_sha256`와 SHA-256이 일치할 때만 `~/.config/nyangson/diagnose.py`에 두고 실행한다(불일치·확인 불가면 실행 금지). 스크립트 카탈로그에도 등록돼 있어 링크로 받아 쓸 수 있다.
 
-- 수집 항목(설치 지도 기준): 실제 설치본 판정 경로와 `relay_path_source`, 후보 존재 목록, 릴레이 본체·런처·데이터·비밀 파일 존재·크기·권한·수정시각, 릴레이 파일 안 `VERSION`/`BLUEPRINT_VERSION` 문자열과 본문 해시 불일치 사유(`hash_mismatch_reason`), 관리자 토큰 파일 후보 탐색 결과(찾은 실제 경로·규격 일치 여부)와 프록시 파일 존재·권한, bootstrap·keepalive·supervisor·diagnose 상주 여부(없으면 "상주 없음 — 매번 내려받아 실행하는 구성인지 확인" 경고)와 해시 MANIFEST 일치, 릴레이 프로세스 pid, 로컬 lite health와 버전, 상태 파일 공개 주소·trouble·비콘 송출 결과(`state_publish`)와 관리자 로컬 health에서 읽은 비콘 광고 상태(`board.advertise`의 verified/address/failures — 상태 파일에는 광고 상태가 없다), keepalive 크론 정의 사본 존재(주기별 하위 폴더 포함), MANIFEST 버전 대조와 서명 검증 결과, 복구 로그 마지막 줄(마스킹), 어긋남 경고 목록(`warnings`).
+- 수집 항목(설치 지도 기준): 실제 설치본 판정 경로와 `relay_path_source`, 후보 존재 목록, 릴레이 본체·런처·데이터·비밀 파일 존재·크기·권한·수정시각, 릴레이 파일 안 `VERSION`/`BLUEPRINT_VERSION` 문자열과 본문 해시 불일치 사유(`hash_mismatch_reason`), 관리자 토큰 파일 후보 탐색 결과(찾은 실제 경로·규격 일치 여부)와 프록시 파일 존재·권한, bootstrap·keepalive·supervisor·diagnose·control-shell 프론트+백엔드 상주 여부(없으면 "상주 없음 — 매번 내려받아 실행하는 구성인지 확인" 경고)와 해시 MANIFEST 일치, 릴레이 프로세스 pid, 로컬 lite health와 버전, 상태 파일 공개 주소·trouble·비콘 송출 결과(`state_publish`)와 관리자 로컬 health에서 읽은 비콘 광고 상태(`board.advertise`의 verified/address/failures — 상태 파일에는 광고 상태가 없다), keepalive 크론 정의 사본 존재(주기별 하위 폴더 포함), MANIFEST 버전 대조와 서명 검증 결과, 복구 로그 마지막 줄(마스킹), 상태 파일 나이·공개 주소 라이브 프로브·관제 미러 신선도(미러 존재 자체가 프레시 라이브 위반 경고), 어긋남 경고 목록(`warnings`).
 - **버전·해시 규격 주의**: 껍데기(space)만 범프하면 `relay.py`의 `BLUEPRINT_VERSION` 문자열이 바뀌어 `relay_sha256`도 바뀌지만 `relay_version`은 그대로다. 자동 업데이트는 `relay_version`이 새것일 때만 도므로, 같은 릴레이 버전에서 본문 해시가 MANIFEST와 다른 것은 그 자체로 고장이 아니다(진단 사유 `same_relay_version_blueprint_string_differs`). bootstrap을 실행하면 파일이 MANIFEST본으로 교체돼 해시가 맞는다. 버전 문자열까지 같은데 해시가 다르면(`same_versions_content_differs`) 내용 차이를 확인한다.
 - **비밀 값 금지**: 토큰·프록시 자격·페어링 비밀은 어떤 경우에도 출력하지 않는다. 비밀 파일은 존재·권한만 보고하고 로그는 마스킹한다(테스트로 고정). 읽기 전용이라 파일·프로세스를 건드리지 않는다.
 - 출력: stdout JSON 한 덩어리 + stderr 사람이 읽는 한 줄 요약. 실패해도 JSON은 나온다.
@@ -239,7 +239,7 @@ python3 ~/.config/nyangson/diagnose.py
 
 보안 핵심도 지켜줘: MANIFEST는 RSA-3072 서명을 공개키 DER SHA256 지문 25528c1463c93d5620cc378aa59ec54338780c44fd97060206018412a1dcdb1e 와 대조해 검증하고 해시만 믿지 마(같은 출처 변조는 해시만으로 못 막아). 내려받아 실행하는 파일은 고정 출처에서 받고 서명 검증된 MANIFEST 해시(install_sha256/bootstrap_sha256/supervisor_sha256)와 SHA-256이 일치할 때만 실행해줘, 불일치·검증 불가면 실행 금지야. 공개 health는 최소 정보만이라 관제 백엔드가 관리자 토큰으로 로컬 릴레이(127.0.0.1)를 조회하게 해줘. 관제 공간을 공유하면 페어링 발급·작업 승인 버튼이 위험하니 상시 경고하고, 공유 상태에서는 소유자만 발급·승인할 수 있게 막아줘(fail-closed). 공유 전에는 페어링 링크·QR을 제거해줘. VM 웹드라이브·page2 부스터·파일 폴더 허용·스크립트 카탈로그 실행은 핵심 설치 승인과 분리해 각각 별도 opt-in 승인 후에만 해줘. 주소 단일 원본은 상태 파일 relay-state.json이고 옛 tunnel-url.txt는 삭제해줘.
 
-공간에 넣을 것 (얇은 껍데기: 카드 UI를 공간에 중복 구현하지 말고, 참조 구현 https://forsys02.github.io/jarvis-phone/control-shell-reference.tsx 절차 그대로 백엔드가 관리자 토큰으로 로컬 릴레이 GET /control/ui를 받아 iframe 없이 같은 문서에 직접 렌더링해줘(정적 카드 먼저, window.__nyangsonControlBridge로 POST /control/action 중계, 스크립트는 blob URL script, 준비 신호 없으면 확인 실패 카드). 릴레이가 죽으면 확인 실패로만 끝내지 말고 'keepalive 크론(nyangson-keepalive, 1분) 설치했나요?'라고 묻고, 백엔드가 크론 정의 사본으로 확인한 설치 상태와 Muse에게 그대로 보낼 설치 복사 문구·복사 버튼(문구 자체도 바로 복사 가능하게 표시)을 함께 띄워줘. 릴레이가 살아 있어도 크론이 없거나 꺼져 있으면 같은 설치 안내를 펼치고, 정상이면 keepalive 크론 ✓ 칩만 표시해줘. 아래 1)~13)은 릴레이 내장 UI 규격 확인용이야):
+공간에 넣을 것 (얇은 껍데기: 카드 UI를 공간에 중복 구현하지 말고, 소스 번들 https://forsys02.github.io/jarvis-phone/control-shell-reference.tsx + https://forsys02.github.io/jarvis-phone/control-shell-backend-reference.ts 를 서명 MANIFEST control_shell_sha256/control_backend_sha256 해시 검증 후 그대로 복사해(백엔드 손구현·상태 미러·캐시 금지, 토큰 파일 매번 새로 읽어 127.0.0.1 로컬 릴레이 라이브 조회, checked_at 120초 초과 stale 거부) 백엔드가 관리자 토큰으로 로컬 릴레이 GET /control/ui를 받아 iframe 없이 같은 문서에 직접 렌더링해줘(정적 카드 먼저, window.__nyangsonControlBridge로 POST /control/action 중계, 스크립트는 blob URL script, 준비 신호 없으면 확인 실패 카드). 릴레이가 죽으면 확인 실패로만 끝내지 말고 'keepalive 크론(nyangson-keepalive, 1분) 설치했나요?'라고 묻고, 백엔드가 크론 정의 사본으로 확인한 설치 상태와 Muse에게 그대로 보낼 설치 복사 문구·복사 버튼(문구 자체도 바로 복사 가능하게 표시)을 함께 띄워줘. 릴레이가 살아 있어도 크론이 없거나 꺼져 있으면 같은 설치 안내를 펼치고, 정상이면 keepalive 크론 ✓ 칩만 표시해줘. 아래 1)~13)은 릴레이 내장 UI 규격 확인용이야):
 1) 상태 카드 — 정갈·간략·중복 없이: 1줄 `● 온라인 · 폰이름`(오프라인이면 마지막 접속 n분 전)+[새로고침], 2줄 버전 한 줄 `앱 x ✓ · 릴레이 y ✓ · 관제 z ✓ · 프로토콜 1.0 ✓`(박스 4개·설명 문구 금지, 옛것만 !+조치 버튼 펼침), 3줄은 이상 있을 때만(접근성 꺼짐→활성화 버튼 안내/랑데부 비콘 없음·낡음→재송출 필요/health supervisor.trouble 있으면 사유 한 줄+"Muse가 자동으로 살펴볼게요" 표시, 사용자가 설명하게 하지 마), 마지막 줄 작게 `현재주소 URL [복사] · 온라인 N/페어링 M`(대기 0이면 생략). health 확인 시각·마지막 접속(온라인 시)·마지막 작업·랑데부 기록·자동 업데이트 상태는 정상일 때 넣지 마. 같은 사실 두 번 표시 금지, 미사용 줄은 공간 0. 조회 실패 시 강제 규칙: 제목은 반드시 `○ 확인 실패 · 폰이름`으로 바꾸고 "온라인" 단어 금지, 버전 ✓ 전부 제거, 버전·온라인 수 흐리게, 점은 회색, `마지막 기록 HH:MM · 지금 확인 실패` 주황 경고 칩 한 줄. 금지 예시: 제목 `● 온라인`+`9분 전 기록·지금 확인 실패`+버전 ✓ 동시 표시. 상태 카드 조회는 공개 health가 아니라 공간 백엔드가 관리자 토큰으로 로컬 릴레이(127.0.0.1)를 조회한 값을 쓰고 타임아웃 최소 15초, 실패 시 상태 파일 public_url 다시 읽어 주소 바뀌었으면 새 주소로·아니면 같은 주소로 1회 재시도 후에만 확인 실패 표시.
 2) 페어링 카드 — "한 번에 연결 링크 발급" 버튼을 누르면 내 VM 릴레이 POST /pair/new 에
    relay_url과 rendezvous_url(고정 포인터 주소)을 넣어 pairing_link를 발급해, 큰 연결 버튼(탭하면 냥손 자동 연결)+복사 버튼+
@@ -354,7 +354,7 @@ python3 ~/.config/nyangson/diagnose.py
 - E2E 봉투 암호화는 터널 구간 평문을 막지만 릴레이 VM은 복호화 위치라 VM 운영자/Muse는 내용을 본다. 비밀번호·토큰을 작업 payload에 넣지 않는다.
 
 
-## 기능 카탈로그 — 관제 Muse는 여기서 확인 (0.10.51)
+## 기능 카탈로그 — 관제 Muse는 여기서 확인 (0.10.52)
 
 관제 공간/Muse는 기억이나 옛 프롬프트로 기능을 추측하지 않는다. 작업 전
 관리자 토큰으로 로컬 릴레이(127.0.0.1)를 조회하면 `capabilities`에(공개 health에는 상세 없음) 실제 제공 기능이 전부 들어 있다:

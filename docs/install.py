@@ -143,6 +143,13 @@ FILES = (
      ".config/nyangson/diagnose.py", 0o644),
     ("install_url", "install_sha256",
      ".config/nyangson/install.py", 0o644),
+    # 관제 껍데기 소스 번들(프론트+백엔드): 공간 생성 때 해시 검증된
+    # 이 상주본을 그대로 복사한다. 손구현·상태 미러 금지.
+    ("control_shell_url", "control_shell_sha256",
+     ".config/nyangson/control-shell/control-shell-reference.tsx", 0o644),
+    ("control_backend_url", "control_backend_sha256",
+     ".config/nyangson/control-shell/control-shell-backend-reference.ts",
+     0o644),
 )
 
 # 런처 내용 규격 고정. install.py가 생성하고, 내용이 다르면 백업 후
@@ -318,10 +325,15 @@ def stop_pid(pid, timeout=10):
         pass
 
 
-def start_relay(home, relay_dir, port, want_version, env):
+def start_relay(home, relay_dir, port, want_version, env,
+                force_restart=False, restart_reason=None):
     """릴레이 기동 + health 버전 일치. 이미 같은 버전이면 그대로 둔다.
-    코드가 교체됐는데 옛 프로세스가 돌고 있으면 그 프로세스만 재시작."""
+    단 파일이 교체됐거나 관리자 토큰이 새로 생겼으면(force_restart)
+    같은 버전이어도 재시작한다: 옛 프로세스는 옛 코드·옛 토큰을 들고
+    있어 관제 detail_unavailable의 원인이 된다."""
     result = {"port": port}
+    if force_restart:
+        result["restart_reason"] = restart_reason
     before = health(port)
     before_version = None
     if before:
@@ -329,7 +341,7 @@ def start_relay(home, relay_dir, port, want_version, env):
                              or before.get("version"))
     result["health_version_before"] = before_version
     pids = relay_processes(relay_dir / "relay.py")
-    if before_version == want_version and pids:
+    if before_version == want_version and pids and not force_restart:
         result.update(action="already_running", pid=pids[0],
                       health_version_after=want_version)
         return result
@@ -362,7 +374,8 @@ def start_relay(home, relay_dir, port, want_version, env):
         if proc.poll() is not None:
             break
         time.sleep(0.5)
-    result.update(action="started", pid=proc.pid, log_path=str(log_path),
+    result.update(action="restarted" if pids else "started",
+                  pid=proc.pid, log_path=str(log_path),
                   health_version_after=after_version)
     if after_version != want_version:
         result["error"] = ("기동 후 health 버전이 MANIFEST와 다르다"
@@ -449,7 +462,19 @@ def install(home, manifest, manifest_url=DEFAULT_MANIFEST, env=None,
     # 4) 릴레이 기동 + health 확인
     want_version = str(manifest.get("relay_version"))
     if start:
-        relay = start_relay(home, relay_dir, port, want_version, env)
+        reasons = []
+        if placed.get("jarvis-phone-relay/relay.py", {}).get(
+                "action") == "replaced":
+            reasons.append("relay_file_replaced")
+        if placed.get("jarvis-phone-relay/run-relay.sh", {}).get(
+                "action") == "replaced":
+            reasons.append("launcher_replaced")
+        if result["admin_token_file"] == "created":
+            reasons.append("admin_token_created")
+        relay = start_relay(
+            home, relay_dir, port, want_version, env,
+            force_restart=bool(reasons),
+            restart_reason="+".join(reasons) or None)
         result["relay"] = relay
         if relay.get("error"):
             result["error"] = relay["error"]

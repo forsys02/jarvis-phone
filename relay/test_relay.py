@@ -109,12 +109,12 @@ class RelayTest(unittest.TestCase):
             self.relay.admin_token = None
         self.assertEqual(status, 200)
         self.assertTrue(body["ok"])
-        self.assertEqual(body["version"], "0.10.40")
-        self.assertEqual(body["blueprint_version"], "0.10.51")
-        self.assertEqual(body["space_prompt_version"], "0.10.51")
+        self.assertEqual(body["version"], "0.10.41")
+        self.assertEqual(body["blueprint_version"], "0.10.52")
+        self.assertEqual(body["space_prompt_version"], "0.10.52")
         self.assertTrue(body["update_manifest_url"].endswith("/MANIFEST.json"))
         cap = body["capabilities"]
-        self.assertEqual(cap["catalog_version"], "0.10.51")
+        self.assertEqual(cap["catalog_version"], "0.10.52")
         for group in ("screen", "system", "routines"):
             self.assertIn(group, cap)
         self.assertIn("search", cap["screen"])
@@ -159,6 +159,29 @@ class RelayTest(unittest.TestCase):
         # lite=0은 관리자 전체 health 호환 유지
         self.assertIn("capabilities", full2)
 
+    def test_address_candidates_mismatch_and_stale(self):
+        import time as _time
+        now = _time.time()
+        self.relay.store.data["public_url"] = "https://old.lhr.life"
+        self.relay.store.data["public_url_updated_at"] = now - 3600
+        supervisor = {"ok": True,
+                      "public_url": "https://new.lhr.life",
+                      "updated_at": now}
+        with self.relay.store.lock:
+            info = self.relay._address_info_locked(supervisor)
+        self.assertEqual(info["public_url"], "https://new.lhr.life")
+        self.assertEqual(info["public_url_source"], "state_file")
+        self.assertTrue(info["public_url_mismatch"])
+        self.assertFalse(info["public_url_stale"])
+        self.assertTrue(info["tunnel_live"])
+        stale_sup = {"ok": False,
+                     "public_url": "https://new.lhr.life",
+                     "updated_at": now - 3600}
+        with self.relay.store.lock:
+            info = self.relay._address_info_locked(stale_sup)
+        self.assertTrue(info["public_url_stale"])
+        self.assertFalse(info["tunnel_live"])
+
     def test_control_ui_admin_token_only_and_action_strips_secret(self):
         # 얇은 껍데기: UI 본체는 릴레이 내장, 관리자 토큰 없이는
         # 루프백에서도 안 열리고, pair_new 중계는 muse_token을 뺀다.
@@ -191,6 +214,13 @@ class RelayTest(unittest.TestCase):
             self.assertIn("설치했나요?", ui["html"])
             self.assertIn("설치 문구 복사", ui["html"])
             self.assertIn("copyKeepalive", ui["html"])
+            # 프레시 라이브: 실패 시 옛 버전·주소 줄 제거, 확인 시각 표시.
+            self.assertIn('getElementById("versions").textContent=""',
+                          ui["html"])
+            self.assertIn('getElementById("addr").textContent=""',
+                          ui["html"])
+            self.assertIn("checked_at", ui["html"])
+            self.assertIn("public_url_mismatch", ui["html"])
             self.assertNotIn("muse_token", ui["html"])
             status, state = call(self.base, "GET", "/control/state",
                                  token="control-admin")
