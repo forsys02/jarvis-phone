@@ -109,12 +109,12 @@ class RelayTest(unittest.TestCase):
             self.relay.admin_token = None
         self.assertEqual(status, 200)
         self.assertTrue(body["ok"])
-        self.assertEqual(body["version"], "0.10.33")
-        self.assertEqual(body["blueprint_version"], "0.10.40")
-        self.assertEqual(body["space_prompt_version"], "0.10.40")
+        self.assertEqual(body["version"], "0.10.34")
+        self.assertEqual(body["blueprint_version"], "0.10.41")
+        self.assertEqual(body["space_prompt_version"], "0.10.41")
         self.assertTrue(body["update_manifest_url"].endswith("/MANIFEST.json"))
         cap = body["capabilities"]
-        self.assertEqual(cap["catalog_version"], "0.10.40")
+        self.assertEqual(cap["catalog_version"], "0.10.41")
         for group in ("screen", "system", "routines"):
             self.assertIn(group, cap)
         self.assertIn("search", cap["screen"])
@@ -158,6 +158,48 @@ class RelayTest(unittest.TestCase):
         self.assertLess(len(json.dumps(lite)), len(json.dumps(full)) // 4)
         # lite=0은 관리자 전체 health 호환 유지
         self.assertIn("capabilities", full2)
+
+    def test_control_ui_admin_token_only_and_action_strips_secret(self):
+        # 얇은 껍데기: UI 본체는 릴레이 내장, 관리자 토큰 없이는
+        # 루프백에서도 안 열리고, pair_new 중계는 muse_token을 뺀다.
+        for path in ("/control/ui", "/control/state"):
+            status, _ = call(self.base, "GET", path)
+            self.assertEqual(status, 403, path)
+            status, _ = call(self.base, "GET", path, token="wrong")
+            self.assertEqual(status, 403, path)
+        status, _ = call(self.base, "POST", "/control/action",
+                         {"action": "pair_new"})
+        self.assertEqual(status, 403)
+        self.relay.admin_token = "control-admin"
+        try:
+            status, ui = call(self.base, "GET", "/control/ui",
+                              token="control-admin")
+            self.assertEqual(status, 200)
+            self.assertEqual(ui["ui_version"], ui["relay_version"])
+            self.assertIn("냥손 자비스 관제판", ui["html"])
+            self.assertIn("nyangson-control", ui["html"])
+            self.assertNotIn("muse_token", ui["html"])
+            status, state = call(self.base, "GET", "/control/state",
+                                 token="control-admin")
+            self.assertEqual(status, 200)
+            self.assertEqual(state["control_ui"]["ui_version"],
+                             state["relay_version"])
+            self.assertIn("pair_new", state["control_ui"]["actions"])
+            self.relay.store.data["public_url"] = "https://cur.lhr.life"
+            status, issued = call(self.base, "POST", "/control/action",
+                                  {"action": "pair_new"},
+                                  token="control-admin")
+            self.assertEqual(status, 200)
+            self.assertIn("pairing_link", issued)
+            self.assertNotIn("muse_token", issued)
+            self.assertNotIn("pair_id", issued)
+            status, err = call(self.base, "POST", "/control/action",
+                               {"action": "tasks"},
+                               token="control-admin")
+            self.assertEqual(status, 400)
+            self.assertEqual(err["error"], "unknown_control_action")
+        finally:
+            self.relay.admin_token = None
 
     def test_pair_task_result_round_trip(self):
         created, claimed = self.pair()

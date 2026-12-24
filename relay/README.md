@@ -2,7 +2,7 @@
 
 기능 카탈로그: 관리자 토큰 Bearer로 조회한 `GET /health`의 `capabilities`에 화면/시스템/루틴/page2 부스터 액션·payload·제한·속도 규칙·가드·미지원이 전부 들어 있다. 관제 Muse는 작업 전 이걸 읽는다.
 
-현재 릴레이 버전 — 릴레이 **0.10.33** · 관제 공간 안내 **0.10.40** · 프로토콜 **1.0** (`versions.json` 원본, `tools/sync_versions.py` 전파. health로 공간 업데이트 버튼에 제공)
+현재 릴레이 버전 — 릴레이 **0.10.34** · 관제 공간 안내 **0.10.41** · 프로토콜 **1.0** (`versions.json` 원본, `tools/sync_versions.py` 전파. health로 공간 업데이트 버튼에 제공)
 
 Muse ↔ 폰(APK) 사이 작업 큐. 폰이 밖으로 폴링하는 아웃바운드 방식이라
 폰에 인바운드 포트를 열지 않는다. Python 표준 라이브러리만 쓴다.
@@ -45,6 +45,9 @@ RELAY_PORT=8787 RELAY_DATA=./relay_data.json python3 relay.py
 |---|---|---|
 | `GET /health` | -/관리자 | 무인증(또는 틀린 토큰)은 `{ok, version, relay_version, protocol_version, lite}`만 반환한다. 관리자 토큰 Bearer가 맞을 때만 상세: 버전 구성요소·`online_devices`·`paired_devices`·`offline_devices`·`pending_pairs`·`last_pair_created_at`·`last_pair_claimed_at`·`device_summary`·`autoupdate`·`update_manifest_url`·`pairs`·`queued`·capabilities·board·supervisor·public_url·safeguards. 관리자 토큰을 터널 너머 공개 주소로 보내지 말고 로컬 주소+토큰 파일(`~/.config/nyangson/admin-token`)로 조회한다 |
 | `GET /health?lite=1` | -/관리자 | 무인증은 최소 필드(`lite: true`)만. 관리자 토큰이 맞을 때만 lite 상세(capabilities 제외: 버전·온라인·device_summary·public_url·board·supervisor·autoupdate·pending_pairs·last_pair_*). 감독자·keepalive·광고 루프의 공개 주소 확인은 ok/버전만으로 판정한다 |
+| `GET /control/ui` | 관리자 토큰 필수 | 관제 UI 본체 HTML(얇은 껍데기 방식, UI 버전=릴레이 버전). Space 껍데기 백엔드가 관리자 토큰으로 로컬 조회해 blob iframe으로 렌더링. 루프백만으로는 안 열리고 공개 프록시 허용목록 금지 |
+| `GET /control/state` | 관리자 토큰 필수 | 관제 상태 카드용 lite 상태+`control_ui` 정보 |
+| `POST /control/action` | 관리자 토큰 필수 | 관제 버튼 중계 허용목록(`state/pair_new/pairs_cleanup/autoupdate_check/rendezvous_publish`). `pair_new` 응답에서 `muse_token` 제거 |
 | 폰 수 규칙 | - | '연결된 폰'은 `online_devices`만. `pairs`/`paired_devices`는 누적 기록이라 연결 수로 표시 금지. 만료된 미claim 코드는 집계 때 정리 |
 | `POST /hello` | 폰 | 광고 패킷 `{apk_version, version_code, accessibility_enabled, desired_on, service_running}`. E2E 봉투로 보내면(direction=`hello`) 응답도 봉투다. 업데이트 후 실행·앱 열기·활성화 버튼 터치·접근성 변경·서비스 시작 때 폰이 스스로 보낸다. 공개 프록시 허용목록에 기기 토큰 엔드포인트로 열 것(pair/new·status는 금지) |
 | `GET /status` | 관리자 | 폰별 마지막 접속·온라인·보고된 앱 버전·자동 업데이트 상태·`pending_pairs`·`last_pair_created_at`·`last_pair_claimed_at`. 관리자 전용, 공개 금지 |

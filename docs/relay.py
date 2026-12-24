@@ -48,6 +48,16 @@ API (JSON, Authorization: Bearer <token>):
   GET  /status                     -> device last-seen/online + autoupdate
                                       state (admin only: loopback or
                                       RELAY_ADMIN_TOKEN, never public)
+  GET  /control/ui                 -> 관제 UI 본체 HTML (관리자 토큰 필수,
+                                      루프백만으로는 안 열림, 공개 금지).
+                                      UI 버전 = 릴레이 버전이라 릴레이
+                                      자동 업데이트로 관제도 같이 새것이 된다
+  GET  /control/state              -> 관제 상태 카드용 lite 상태
+                                      (관리자 토큰 필수)
+  POST /control/action {action}    -> 관제 버튼 중계 허용목록만
+                                      (state/pair_new/pairs_cleanup/
+                                      autoupdate_check/rendezvous_publish).
+                                      pair_new 응답에서 muse_token은 제거
   POST /pair/new {relay_url?, rendezvous_url?}
                                    -> {pair_id, code, muse_token, expires_at,
                                        pairing_link, pairing_text}  (one-tap pairing)
@@ -111,8 +121,8 @@ class _NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
 
-VERSION = "0.10.33"
-BLUEPRINT_VERSION = "0.10.40"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
+VERSION = "0.10.34"
+BLUEPRINT_VERSION = "0.10.41"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
 SPACE_VERSION = BLUEPRINT_VERSION  # 같은 값의 별칭
 PROTOCOL_VERSION = "1.0"  # APK-릴레이 규약. 메이저가 다르면 호환 불가
 UPDATE_MANIFEST_URL = os.environ.get(
@@ -785,7 +795,8 @@ CAPABILITIES = {
     "connection": {
         "pairing": "pairing_link 한 번 탭/복사로 자동 연결, URL·코드 따로 입력 없음. 코드는 expires_at/expires_in 기준 10분·1회용: 관제판은 발급 즉시 유효기간 10분·남은 m:ss·만료 시각을 1초마다 갱신해 보여주고, 활성화(claim)되지 않은 채 만료되면 링크·코드·연결/복사 버튼·QR을 화면과 공간 상태에서 아예 제거해(공간 0, 복사·탭 불가) 다시 발급받게 한다. 새로고침·재방문 때도 만료 코드는 복원 금지. 활성화 완료된 페어링은 만료 표시 대상이 아니고 연결 상태 유지",
         "rendezvous": "기본 운용은 퀵터널+랑데부 비콘: VM 리셋·터널 주소 변경 시 폰이 제작자 운영 랑데부 비콘 공개 저장소(Firebase RTDB nyangson-board)에서 자기 칸의 서명+AES-GCM 암호화 비콘을 읽어 검증 후 재페어링·탭 없이 주소만 교체한다. 비콘 저장소는 비콘만 중계하고 작업·결과 데이터는 폰↔릴레이 직접 가며, 비콘은 암호문이라 비콘 저장소 운영자도 릴레이 주소를 못 본다. 페어링마다 익명 계정으로 자기 칸에만 쓰고 가입·도메인은 필요 없다. health.board와 status devices[].rendezvous_url/board_published_at로 송출 상태를 확인하고, 미아 찾기 게시판 원칙: 감독자와 분리된 광고 루프가 10분마다 비콘을 확실히 재송출하고 게시판을 다시 읽어 확인하며, 감독자가 pending에 멈춰도 상태 파일의 새 주소가 닿으면 그 주소를 광고한다. 읽는 쪽(폰/관제)은 내부 기록보다 게시판 광고를 진실 원본으로 삼고, 관제는 기록 주소 실패 시 광고에서 서명 검증 후 새 주소를 찾아 조회한다. 주소가 바뀌면 POST /rendezvous/pointer(관리자)로 즉시 재송출, POST /rendezvous/publish(관리자)는 전체 재송출(keepalive용)다",
-        "update_check": "구성요소별 대조: 앱 표시 버전 vs MANIFEST apk_version, health relay_version vs MANIFEST relay_version, 공간 안내 버전 vs MANIFEST space_version. 숫자 동일 여부는 보지 않는다. 관제는 열 때와 보이는 동안 30초마다 health+MANIFEST를 다시 읽어 저장 기록이 아니라 지금 값을 보여주고, 조회 실패 시 기록 시각을 붙여 흐리게 표시한다",
+        "control_ui": "얇은 껍데기 방식: 관제 UI 본체는 릴레이 내장(GET /control/ui, UI 버전=릴레이 버전)이고 Space는 껍데기만 남긴다. 껍데기 백엔드가 관리자 토큰으로 로컬 릴레이에서 UI를 받아 blob URL iframe으로 렌더링하고, 버튼은 postMessage 브리지->백엔드->POST /control/action(state/pair_new/pairs_cleanup/autoupdate_check/rendezvous_publish 허용목록, pair_new 응답 muse_token 제거)으로 중계한다. 상태는 GET /control/state. 셋 다 관리자 토큰 Bearer 필수(루프백만으로는 안 열림), 공개 프록시 허용목록 금지. 릴레이 자동 업데이트 한 번이면 관제 UI도 같이 새것이 되므로 UI만 바뀌면 공간을 다시 만들지 않는다. 껍데기는 space_version이 바뀔 때만 갱신하고, 릴레이가 죽으면 껍데기의 확인 실패+복구 복사 문구 카드만 보인다",
+        "update_check": "구성요소별 대조: 앱 표시 버전 vs MANIFEST apk_version, health relay_version vs MANIFEST relay_version, 껍데기 안내 버전 vs MANIFEST space_version. 관제 UI 버전은 릴레이 버전과 같아 따로 대조하지 않는다. 숫자 동일 여부는 보지 않는다. 관제는 열 때와 보이는 동안 30초마다 /control/state+MANIFEST를 다시 읽어 저장 기록이 아니라 지금 값을 보여주고, 조회 실패 시 기록 시각을 붙여 흐리게 표시한다",
         "autoupdate": "릴레이가 스스로 업데이트한다(Muse 신경 불필요): 부팅 20초 뒤와 30분마다 MANIFEST 확인, relay_version이 더 새것이고 프로토콜 메이저가 같을 때만, relay_sha256 검증+구문/--check 통과+작업 큐·체크포인트가 비었을 때만 백업 후 원자 교체하고 재시작한다. 실패하면 옛 파일 그대로. RELAY_AUTOUPDATE=0으로 끌 수 있다. 자동 업데이트가 없는 옛 릴레이(0.10.3 이하)는 bootstrap_relay.py 한 줄 실행으로 끌어올린다(curl -fsSL https://forsys02.github.io/jarvis-phone/bootstrap_relay.py -o /tmp/bootstrap_relay.py && python3 /tmp/bootstrap_relay.py). 설치·업데이트 완료는 health relay_version이 MANIFEST와 일치하고 랑데부 비콘이 현재 공개 주소로 송출됐을 때(health.board)만 선언한다",
         "hello": "냥손은 업데이트 후 실행·앱 열기·활성화 버튼 터치·접근성 켜짐/꺼짐·릴레이 서비스 시작 때 POST /hello 광고 패킷을 스스로 보낸다(apk_version/version_code/accessibility_enabled/desired_on/service_running). 폴링 헤더만 기다리지 않는다. 공개 프록시 허용목록에는 POST /hello(기기 토큰)와 GET /identity(신원 증명, 토큰 없음)를 health/pair claim/tasks와 함께 열고, pair/new·status는 열지 않는다. 폰은 토큰 전송 전 identity HMAC proof를 확인해 주소 재활용 가짜 릴레이에 토큰을 주지 않는다. 랑데부 비콘 v3는 페어링별 비밀(relay_data와 별도 0600 비밀 파일)로 서명·암호화한다",
         "status": "GET /status(관리자 전용: 관리자 토큰 필수, ~/.config/nyangson/admin-token) = 폰별 마지막 접속·온라인·APK 보고 버전·접근성·hello 시각·자동 업데이트 상태. 폰 수는 정확히 나눈다: online_devices=최근 90초 안에 닿았거나 전달된 작업을 실행 중인 폰(긴 작업 중 폴링이 멈춰도 오프라인 아님, device_summary.busy=true면 작업 중 표시), paired_devices=페어링 완료 누적, offline_devices=페어링됐지만 지금 안 닿는 폰, pending_pairs=아직 claim 안 된 유효 코드, pairs=옛 호환용 전체 기록 수(연결 수로 표시 금지). 만료된 미claim 코드는 집계 때 정리한다. 무인증 health는 {ok,version,relay_version,protocol_version,lite}만 나가고 device_summary·counts·public_url·board·supervisor·capabilities는 관리자 토큰 Bearer가 맞을 때만 나간다. 관제는 로컬 주소+관리자 토큰 파일로 상세 health를 읽고 '연결된 폰'은 online_devices만 쓴다. pending_pairs와 last_pair_created_at/last_pair_claimed_at도 관리자 health/status에만 나간다",
@@ -2568,6 +2579,44 @@ class Relay:
                 "updated_at": record.get("updated_at"),
                 "trouble": trouble}
 
+    def control_state(self):
+        """관제 상태 카드용 lite 상태 + UI 정보(관리자 전용 경로에서만)."""
+        state = self.health(lite=True, admin=True)
+        state["control_ui"] = control_ui_info()
+        return state
+
+    def control_action(self, action, body=None):
+        """관제 버튼 중계 허용목록. (result, error) 튜플 반환.
+
+        pair_new 응답의 muse_token은 관제 UI로 내보내지 않는다.
+        """
+        body = body or {}
+        if action == "state":
+            return self.control_state(), None
+        if action == "pair_new":
+            result = self.pair_new(body.get("relay_url"),
+                                   body.get("rendezvous_url"))
+            result = {k: v for k, v in result.items()
+                      if k not in ("muse_token", "pair_id")}
+            return result, None
+        if action == "pairs_cleanup":
+            return self.pairs_cleanup(), None
+        if action == "autoupdate_check":
+            trigger = getattr(self, "autoupdate_trigger", None)
+            if trigger is None:
+                return {"ok": False, "error": "autoupdate_disabled",
+                        "autoupdate": dict(self.autoupdate_state)}, None
+            threading.Thread(target=trigger, daemon=True,
+                             name="relay-autoupdate-now").start()
+            return {"ok": True, "started": True,
+                    "autoupdate": dict(self.autoupdate_state)}, None
+        if action == "rendezvous_publish":
+            public = (body.get("relay_url")
+                      or os.environ.get("RELAY_PUBLIC_URL") or "")
+            return self.publish_all_board(
+                public, force=bool(body.get("force"))), None
+        return None, (400, "unknown_control_action")
+
     def health(self, lite=False, admin=False):
         if not admin:
             # 공개 health 최소: 버전만. counts/device_summary/public_url/
@@ -2607,6 +2656,7 @@ class Relay:
                             self.store.data.get("last_pair_created_at"),
                         "last_pair_claimed_at":
                             self.store.data.get("last_pair_claimed_at"),
+                        "control_ui": control_ui_info(),
                         "checked_at": _now()}
             self._cleanup_locked()
             tasks = self.store.data["tasks"].values()
@@ -2639,6 +2689,7 @@ class Relay:
                         self.store.data.get("last_pair_created_at"),
                     "last_pair_claimed_at":
                         self.store.data.get("last_pair_claimed_at"),
+                    "control_ui": control_ui_info(),
                     "queued": sum(1 for t in tasks if t["status"] == "queued"),
                     "safeguards": {
                         "pair_new_admin_only": True,
@@ -2661,6 +2712,228 @@ class Relay:
                                   "search_one_shot": True,
                                   "condition_long_poll": True}}}
 
+
+# ---- 관제 UI 본체 (얇은 껍데기 방식, 2026-12-24) ---------------------
+# 관제판과 릴레이는 한 쌍이다. UI 본체는 릴레이 안에 두고 Space는
+# 얇은 껍데기만 남긴다: 껍데기 백엔드가 관리자 토큰으로 로컬 릴레이
+# GET /control/ui 를 받아 blob URL iframe으로 렌더링하고, 버튼 동작은
+# postMessage 브리지 -> 껍데기 백엔드 -> POST /control/action 으로
+# 중계한다. 릴레이 자동 업데이트 한 번이면 관제 UI도 같이 새것이
+# 되므로, 옛 관제가 새 릴레이 응답을 못 읽어 오프라인으로 떨어지는
+# 일이 없다. 껍데기 자체는 거의 안 바뀌고, 릴레이가 죽으면 껍데기의
+# 확인 실패+복구 문구 카드만 보인다. /control/* 는 관리자 토큰
+# Bearer가 정확히 맞을 때만 열린다(루프백만으로는 안 열림: 터널 너머
+# 요청도 루프백으로 보일 수 있다). 공개 프록시 허용목록에 넣지 않는다.
+CONTROL_ACTIONS = ("state", "pair_new", "pairs_cleanup",
+                   "autoupdate_check", "rendezvous_publish")
+CONTROL_UI_HTML = """<!doctype html>
+<html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>냥손 자비스 관제판</title>
+<style>
+:root{--bg:#fbf8f3;--card:rgba(255,255,255,.92);--text:#18202c;--muted:#526074;
+--border:rgba(15,23,42,.09);--accent:#ea580c;--accent2:#f59e0b;--ok:#047857;
+--warn:#ea580c;--chip:rgba(30,41,59,.055);--shadow:0 14px 36px rgba(15,23,42,.08)}
+body.dark{--bg:#0c0e14;--card:rgba(22,27,40,.88);--text:#eef1f7;--muted:#98a3b8;
+--border:rgba(255,255,255,.08);--chip:rgba(255,255,255,.06)}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);
+font-family:system-ui,-apple-system,"Segoe UI",sans-serif;padding:16px}
+.wrap{max-width:720px;margin:0 auto;display:grid;gap:14px}
+.card{background:var(--card);border:1px solid var(--border);border-radius:18px;
+padding:16px;box-shadow:var(--shadow)}
+.hero{border-top:4px solid var(--accent)}
+h1{font-size:20px;margin:0}h2{font-size:16px;margin:0 0 10px}
+.row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.spacer{flex:1}.muted{color:var(--muted);font-size:13px}
+button{border:1px solid var(--border);background:var(--chip);color:var(--text);
+border-radius:11px;padding:9px 14px;font-size:14px;cursor:pointer}
+button.primary{background:linear-gradient(135deg,var(--accent),var(--accent2));
+color:#fff;border:none;font-weight:600}
+button:disabled{opacity:.5;cursor:default}
+.dot{width:10px;height:10px;border-radius:50%;background:#9ca3af;display:inline-block}
+.dot.on{background:#10b981}.warn{color:var(--warn);font-weight:600}
+code{word-break:break-all;background:var(--chip);padding:8px;border-radius:10px;
+display:block;font-size:12px;margin:8px 0}
+.big{font-size:22px;font-weight:700;letter-spacing:2px}
+a.btn{display:inline-block;text-decoration:none;background:linear-gradient(135deg,var(--accent),var(--accent2));
+color:#fff;border-radius:11px;padding:10px 16px;font-weight:600}
+</style></head><body><div class="wrap">
+<div class="row"><h1>🐾 냥손 자비스 관제판</h1><div class="spacer"></div>
+<button id="theme" type="button">🌙 어둡게</button></div>
+<section class="card hero" id="status"><div class="row">
+<span class="dot" id="dot"></span><strong id="title">확인 중…</strong>
+<div class="spacer"></div><button id="refresh" type="button">새로고침</button></div>
+<div class="muted" id="versions" style="margin-top:8px"></div>
+<div id="alert" style="margin-top:6px"></div>
+<div class="muted" id="addr" style="margin-top:6px"></div></section>
+<section class="card"><h2>한 번에 연결</h2>
+<div id="pairArea"><button class="primary" id="pairNew" type="button">페어링 코드 발급</button></div>
+<div class="muted" style="margin-top:8px">폰에서 링크를 열면 냥손이 자동 연결돼요. 코드는 10분·1회용이에요.</div>
+</section>
+<section class="card"><h2>관리</h2><div class="row">
+<button id="upd" type="button">업데이트 확인</button>
+<button id="beacon" type="button">랑데부 비콘 재송출</button>
+<button id="cleanup" type="button">옛 페어링 정리</button></div>
+<div class="muted" id="manageMsg" style="margin-top:8px"></div></section>
+<section class="card"><h2>설치 주소</h2>
+<div class="muted">친구에게 이 주소를 주고 자기 Muse에게 "설치해줘"라고 하면 돼요 💕</div>
+<code>https://forsys02.github.io/jarvis-phone/</code>
+<button id="copyInstall" type="button">설치 주소 복사</button></section>
+<section class="card"><h2>🎁 제작자 초대코드</h2>
+<div class="muted">초대코드 등록하면 10억 토큰을 받을 수 있어요.</div>
+<div class="row" style="margin-top:8px"><span class="big">TGT4YH</span>
+<button id="copyInvite" type="button">복사</button></div></section>
+</div>
+<script>
+"use strict";
+var seq=0,pending={},pair=null,pairTimer=null,lastState=null;
+function bridge(action,payload){
+  return new Promise(function(resolve,reject){
+    var id=++seq;pending[id]={resolve:resolve,reject:reject};
+    parent.postMessage({type:"nyangson-control",id:id,action:action,
+      payload:payload||{}},"*");
+    setTimeout(function(){if(pending[id]){delete pending[id];
+      reject(new Error("bridge_timeout"));}},20000);
+  });
+}
+addEventListener("message",function(ev){
+  var m=ev.data||{};
+  if(m.type==="nyangson-control-result"&&pending[m.id]){
+    var p=pending[m.id];delete pending[m.id];
+    if(m.ok)p.resolve(m.result);else p.reject(new Error(m.error||"failed"));
+  }
+  if(m.type==="nyangson-control-theme")setTheme(m.theme);
+});
+function setTheme(t){
+  document.body.classList.toggle("dark",t==="dark");
+  document.getElementById("theme").textContent=
+    t==="dark"?"☀️ 밝게":"🌙 어둡게";
+}
+document.getElementById("theme").onclick=function(){
+  var dark=!document.body.classList.contains("dark");
+  setTheme(dark?"dark":"light");
+  parent.postMessage({type:"nyangson-control",action:"theme",
+    payload:{theme:dark?"dark":"light"}},"*");
+};
+function esc(s){return String(s==null?"":s).replace(/[&<>"]/g,function(c){
+  return{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c];});}
+function render(st){
+  lastState=st;
+  var online=st.online_devices||0,ds=st.device_summary||{};
+  document.getElementById("dot").className="dot"+(online?" on":"");
+  document.getElementById("title").textContent=online?
+    ("● 온라인"+(ds.busy?" · 작업 중":"")):"○ 오프라인";
+  document.getElementById("versions").textContent=
+    "앱 "+(ds.apk_version||"?")+" · 릴레이 "+(st.relay_version||"?")+
+    " · 관제 UI "+((st.control_ui||{}).ui_version||st.relay_version||"?")+
+    " · 프로토콜 "+(st.protocol_version||"?");
+  var alerts=[];
+  if(online&&ds.accessibility_enabled===false)
+    alerts.push("접근성 꺼짐 — 냥손 앱 맨 위 [▶ 냥손 활성화]를 눌러주세요");
+  if(st.supervisor&&st.supervisor.trouble)
+    alerts.push("감독자 문제: "+(st.supervisor.trouble.reason||"확인 필요"));
+  document.getElementById("alert").innerHTML=alerts.map(function(a){
+    return '<div class="warn">'+esc(a)+"</div>";}).join("");
+  document.getElementById("addr").textContent=
+    (st.public_url?("현재주소 "+st.public_url+" · "):"")+
+    "온라인 "+online+"/페어링 "+(st.paired_devices||0)+
+    (st.pending_pairs?(" · 대기 "+st.pending_pairs):"");
+  if(pair&&st.last_pair_claimed_at&&
+     st.last_pair_claimed_at>=pair.issued_at)clearPair("연결됐어요 ✅");
+}
+function renderFail(){
+  document.getElementById("dot").className="dot";
+  document.getElementById("title").textContent="○ 확인 실패";
+  document.getElementById("alert").innerHTML=
+    '<div class="warn">릴레이 상태를 확인하지 못했어요. 잠시 뒤 새로고침해 주세요.</div>';
+}
+var inflight=false;
+function refresh(){
+  if(inflight)return Promise.resolve();inflight=true;
+  return bridge("state").then(render).catch(renderFail)
+    .then(function(){inflight=false;});
+}
+document.getElementById("refresh").onclick=refresh;
+function clearPair(msg){
+  pair=null;if(pairTimer)clearInterval(pairTimer);pairTimer=null;
+  document.getElementById("pairArea").innerHTML=
+    (msg?'<div style="margin-bottom:8px">'+esc(msg)+"</div>":"")+
+    '<button class="primary" id="pairNew" type="button">페어링 코드 발급</button>';
+  document.getElementById("pairNew").onclick=issuePair;
+}
+function tickPair(){
+  if(!pair)return;
+  var left=Math.round(pair.expires_at-Date.now()/1000);
+  if(left<=0){clearPair("만료됐어요 — 다시 발급해 주세요");return;}
+  var el=document.getElementById("pairLeft");
+  if(el)el.textContent="유효기간 10분 · 남은 "+
+    Math.floor(left/60)+":"+String(left%60).padStart(2,"0")+" · "+
+    new Date(pair.expires_at*1000).toLocaleTimeString()+"까지";
+}
+function issuePair(){
+  var btn=document.getElementById("pairNew");btn.disabled=true;
+  bridge("pair_new").then(function(r){
+    if(!r.pairing_link)throw new Error(r.pairing_link_error||"no_link");
+    pair={expires_at:r.expires_at,issued_at:Date.now()/1000};
+    document.getElementById("pairArea").innerHTML=
+      '<div class="big">'+esc(r.code)+'</div><code>'+esc(r.pairing_link)+
+      '</code><div class="row"><a class="btn" href="'+esc(r.pairing_link)+
+      '">냥손 연결하기</a><button id="copyPair" type="button">링크 복사</button>'+
+      '</div><div class="muted" id="pairLeft" style="margin-top:8px"></div>';
+    document.getElementById("copyPair").onclick=function(){
+      copyText(r.pairing_link,this);};
+    tickPair();pairTimer=setInterval(tickPair,1000);refresh();
+  }).catch(function(e){
+    document.getElementById("pairArea").innerHTML=
+      '<div class="warn">발급 실패: '+esc(e.message)+'</div>'+
+      '<button class="primary" id="pairNew" type="button" style="margin-top:8px">다시 발급</button>';
+    document.getElementById("pairNew").onclick=issuePair;
+  });
+}
+document.getElementById("pairNew").onclick=issuePair;
+function copyText(text,btn){
+  function done(){var o=btn.textContent;btn.textContent="✓ 복사됐어요";
+    setTimeout(function(){btn.textContent=o;},1500);}
+  if(navigator.clipboard&&navigator.clipboard.writeText)
+    navigator.clipboard.writeText(text).then(done).catch(function(){});
+  else{var ta=document.createElement("textarea");ta.value=text;
+    document.body.appendChild(ta);ta.select();
+    try{document.execCommand("copy");done();}catch(e){}
+    ta.remove();}
+}
+document.getElementById("copyInstall").onclick=function(){
+  copyText("https://forsys02.github.io/jarvis-phone/",this);};
+document.getElementById("copyInvite").onclick=function(){
+  copyText("TGT4YH",this);};
+function manage(action,msg){
+  var el=document.getElementById("manageMsg");el.textContent="처리 중…";
+  bridge(action).then(function(){el.textContent=msg;refresh();})
+    .catch(function(e){el.textContent="실패: "+e.message;});
+}
+document.getElementById("upd").onclick=function(){
+  manage("autoupdate_check","업데이트 확인을 시작했어요");};
+document.getElementById("beacon").onclick=function(){
+  manage("rendezvous_publish","비콘 재송출을 요청했어요");};
+document.getElementById("cleanup").onclick=function(){
+  manage("pairs_cleanup","옛 페어링 정리를 마쳤어요");};
+refresh();setInterval(refresh,30000);
+</script></body></html>
+"""
+
+
+def control_ui_info():
+    return {"ui_version": VERSION, "shell_version": BLUEPRINT_VERSION,
+            "ui_endpoint": "/control/ui",
+            "state_endpoint": "/control/state",
+            "action_endpoint": "/control/action",
+            "actions": list(CONTROL_ACTIONS),
+            "auth": "admin_token_bearer_only",
+            "note": "관제 UI 본체는 릴레이 내장(UI 버전=릴레이 버전). "
+                    "Space는 얇은 껍데기: 백엔드가 관리자 토큰으로 "
+                    "/control/ui를 받아 blob iframe으로 렌더링하고 "
+                    "postMessage 브리지로 /control/action을 중계한다. "
+                    "릴레이 자동 업데이트로 관제도 같이 새것이 되며, "
+                    "껍데기는 space_version이 바뀔 때만 갱신한다"}
 
 
 def _version_tuple(v):
@@ -2996,6 +3269,19 @@ def make_handler(relay: Relay):
                     qs.get("pair_id", [None])[0], qs.get("nonce", [None])[0])
                 return self._send(err[0], {"error": err[1]}) if err \
                     else self._send(200, result)
+            if path in ("/control/ui", "/control/state"):
+                # 관제 UI/상태는 관리자 토큰 Bearer가 정확히 맞을 때만.
+                # 루프백만으로는 열지 않는다(터널 너머 요청도 루프백으로
+                # 보일 수 있어 공개 주소로 새면 페어링 발급 표면이 된다).
+                if not relay.admin_token_ok(self._token()):
+                    return self._send(403, {"error": "admin_only"})
+                if path == "/control/ui":
+                    return self._send(200, {
+                        "ok": True, "relay_version": VERSION,
+                        "ui_version": VERSION,
+                        "shell_version": BLUEPRINT_VERSION,
+                        "html": CONTROL_UI_HTML})
+                return self._send(200, relay.control_state())
             if path == "/pairs":
                 if not relay.admin_ok(self._token(), self.client_address[0]):
                     return self._send(403, {"error": "admin_only"})
@@ -3063,6 +3349,13 @@ def make_handler(relay: Relay):
             body = self._body()
             if body is None:
                 return self._send(400, {"error": "bad_json_or_too_large"})
+            if path == "/control/action":
+                if not relay.admin_token_ok(self._token()):
+                    return self._send(403, {"error": "admin_only"})
+                result, err = relay.control_action(
+                    body.get("action"), body)
+                return self._send(err[0], {"error": err[1]}) if err \
+                    else self._send(200, result)
             if path == "/pair/new":
                 if not relay.admin_ok(self._token(), self.client_address[0]):
                     return self._send(403, {"error": "admin_only"})
