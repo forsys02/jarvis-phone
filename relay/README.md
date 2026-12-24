@@ -2,7 +2,7 @@
 
 기능 카탈로그: `GET /health`의 `capabilities`에 화면/시스템/루틴/page2 부스터 액션·payload·제한·속도 규칙·가드·미지원이 전부 들어 있다. 관제 Muse는 작업 전 이걸 읽는다.
 
-현재 릴레이 버전 — 릴레이 **0.10.9** · 관제 공간 안내 **0.10.15** · 프로토콜 **1.0** (`versions.json` 원본, `tools/sync_versions.py` 전파. health로 공간 업데이트 버튼에 제공)
+현재 릴레이 버전 — 릴레이 **0.10.10** · 관제 공간 안내 **0.10.16** · 프로토콜 **1.0** (`versions.json` 원본, `tools/sync_versions.py` 전파. health로 공간 업데이트 버튼에 제공)
 
 Muse ↔ 폰(APK) 사이 작업 큐. 폰이 밖으로 폴링하는 아웃바운드 방식이라
 폰에 인바운드 포트를 열지 않는다. Python 표준 라이브러리만 쓴다.
@@ -27,7 +27,10 @@ RELAY_PORT=8787 RELAY_DATA=./relay_data.json python3 relay.py
 | `RELAY_ADMIN_TOKEN` | (없음) | 설정 시 코드 발급에 이 Bearer 필요, 없으면 코드 발급은 루프백 전용 |
 | `RELAY_RESULT_TTL` | `3600` | 완료 결과 보관 상한(초). Muse가 읽으면 즉시 삭제 |
 | `RELAY_PUBLIC_URL` | (없음) | 공개 HTTPS 릴레이 주소 (pairing_link 기본값) |
-| `RELAY_RENDEZVOUS_URL` | (없음) | 고정 랑데부 포인터 URL. pairing_link에 포함돼 폰 자동 재연결을 켠다 |
+| `RELAY_RENDEZVOUS_URL` | (없음) | 명시 랑데부 포인터 URL(내 도메인/GitHub Pages v1 옵션). 없으면 게시판 칸 주소가 기본값 |
+| `RELAY_BOARD` | `1` | 랑데부 게시판(Firebase) 사용. `0`이면 끈다 |
+| `RELAY_BOARD_URL` | nyangson-board RTDB | 게시판 데이터베이스 주소 |
+| `RELAY_BOARD_API_KEY` | 내장 공개 키 | Firebase 웹 API 키(공개 식별자) |
 | `RELAY_AUTOUPDATE` | `1` | 릴레이 자체 업데이트. `0`이면 끈다 |
 | `RELAY_AUTOUPDATE_INTERVAL` | `21600` | 자동 업데이트 확인 주기(초) |
 | `RELAY_AUTOUPDATE_INITIAL_DELAY` | `20` | 부팅 후 첫 확인까지(초) |
@@ -45,7 +48,8 @@ RELAY_PORT=8787 RELAY_DATA=./relay_data.json python3 relay.py
 | `GET /status` | 관리자 | 폰별 마지막 접속·온라인·보고된 앱 버전(`X-Nyangson-Version` 실제 설치 버전)·자동 업데이트 상태. 루프백 또는 RELAY_ADMIN_TOKEN 전용, 공개 금지 |
 | `POST /pair/new {relay_url, rendezvous_url}` | Muse/공간 | `{pair_id, code, muse_token, expires_at, pairing_link, pairing_text}` 발급. 관리자 전용(루프백 또는 RELAY_ADMIN_TOKEN), 공개 금지. 사용자에게는 URL·코드 따로 주지 말고 pairing_link 하나를 탭 링크+복사 가능한 코드블록/복사 버튼으로 준다 |
 | `POST /pair/claim` | 폰 | `{code, device}` → `{pair_id, device_token, device, rendezvous_url}`. 코드는 1회용·만료, 같은 IP 10분 10회 실패 시 429 |
-| `POST /rendezvous/pointer {relay_url, pair_id?}` | Muse | 서명된 랑데부 포인터 JSON 발급. 관리자 전용(루프백 또는 RELAY_ADMIN_TOKEN), 공개 금지. `tools/rendezvous_pointer.py`가 이걸 호출해 파일로 쓴다 |
+| `POST /rendezvous/pointer {relay_url, pair_id?}` | Muse | 서명된 랑데부 포인터 JSON 발급 + 게시판 쪽지 동시 게시(같은 seq). 관리자 전용(루프백 또는 RELAY_ADMIN_TOKEN), 공개 금지 |
+| `POST /rendezvous/publish {relay_url}` | Muse | 모든 페어링의 게시판 쪽지 재게시(keepalive용). 관리자 전용, 공개 금지. CLI는 `relay.py --publish-board <공개 주소>` |
 | `POST /tasks` | Muse | 작업 등록. `idempotency_key` 같으면 같은 작업 반환(중복 실행 방지) |
 | `GET /tasks/next?timeout=5` | 폰 | 다음 작업 롱폴링(최대 10초), 없으면 `204` |
 | `POST /tasks/{id}/result` | 폰 | `{ok, result}` 결과 보고. 재보고는 멱등 |
@@ -83,8 +87,8 @@ RELAY_PORT=8787 RELAY_DATA=./relay_data.json python3 relay.py
 - 단계1은 내용 암호화(E2E) 전 단계다. 민감 정보·비밀번호·토큰을
   작업 payload에 넣지 않는다.
 
-- 주소는 DDNS처럼 고정한다: ① 내 서버 리버스 프록시+역 SSH 터널 ② Cloudflare 네임드 터널(고정 호스트네임) ③ DDNS(DuckDNS)는 공인 인바운드+TLS 실측 시만 ④ 퀵터널은 임시 시험용+랑데부 동반 시만. `tools/fixed_relay.py ensure`를 부팅 직후+1분마다 돌리고 설정·키는 홈 폴더에 둔다.
-- VM이 교체돼도 고정 주소는 그대로다. 첫 keepalive가 커넥터를 다시 띄워 같은 주소가 살아난다. 랑데부는 퀵터널 폴백용이다. 공간 상태 카드에 고정 URL·health·복사 버튼을 보여준다.
+- 주소 기본값은 퀵터널+랑데부 게시판이다(제작자 운영 Firebase, 서명·암호화 쪽지만 중계, 익명 계정 자기 칸만 쓰기). 내 서버 역터널/Cloudflare 네임드 터널 고정 주소는 도메인 있는 사람용 옵션(`tools/fixed_relay.py ensure` 부팅+1분), DDNS(DuckDNS)는 공인 인바운드+TLS 실측 시만. 설정·키는 홈 폴더에 둔다.
+- VM이 교체돼 퀵터널 주소가 바뀌어도 게시판 쪽지가 새 주소를 알려줘 폰이 스스로 갈아탄다. 고정 주소 옵션을 쓰면 첫 keepalive가 커넥터를 다시 띄워 같은 주소가 살아난다. 공간 상태 카드에 health·게시판 게시 상태를 보여준다.
 - E2E가 아니므로 릴레이 VM은 평문을 보고, 제3자 터널 제공자는 TLS 종료 지점에서 작업·결과를 볼 수 있다. 장기 사용은 VM에서 TLS가 종료되는 내 도메인 주소를 쓴다.
 - 키워드 가드는 라벨 기반이라 아이콘·이미지 버튼과 다른 표현을 놓칠 수 있다. 승인 카드의 대상 앱·라벨 확인과 중지 버튼이 함께 있어야 한다.
 
@@ -104,9 +108,10 @@ python3 -m unittest test_relay -v
   (continue/branch/stop/ask_user)으로 답한다. 폰은 `GET /checkpoints/{id}`로
   판단을 받아 이어 실행한다. snapshot은 판단 후 릴레이에서 지운다.
 
-## 고정 주소 — DDNS처럼 (릴레이 0.10.3)
+## 고정 주소 옵션 — 도메인 있는 사람용 (릴레이 0.10.3)
 
-폰은 고정 HTTPS 주소 하나만 압니다. VM이 교체돼도 주소는 바뀌지 않고,
+기본값은 퀵터널+랑데부 게시판이라 고정 주소가 없어도 됩니다. 내 도메인이
+있으면 아래처럼 고정 HTTPS 주소를 옵션으로 쓸 수 있고, VM이 교체돼도
 홈 폴더에 남은 설정으로 첫 keepalive가 그 주소를 지금 VM에 다시 연결합니다.
 
 ```bash
@@ -136,32 +141,39 @@ python3 tools/fixed_relay.py status
   닿지 않으므로, 그 경우 ①/②가 정답입니다.
 - 설정(`~/.config/nyangson/fixed-relay.json`, 600)·SSH 키·토큰 파일은 홈
   폴더에 둡니다. VM 교체에도 남아 재페어링·링크 탭 없이 같은 주소가 삽니다.
-- 퀵터널은 임시 시험용입니다. 쓸 수밖에 없으면 랑데부 포인터를 동반하고,
-  고정 주소로 옮기는 것을 남은 작업으로 표시합니다.
+- 퀵터널+게시판이 기본값입니다. 게시판 쪽지가 게시되지 않았으면
+  그걸 남은 작업으로 표시합니다.
 
-## 랑데부 포인터 (0.7.0) — VM 리셋·주소 변경 자동 재연결
+## 랑데부 게시판 (0.7.0 포인터, 게시판 기본값) — VM 리셋·주소 변경 자동 재연결
 
 VM 교체로 프로세스가 사라졌다 다시 떠도 `relay_data.json`(홈 폴더)의 페어링은
-살아 있습니다. 문제는 퀵터널 주소가 바뀌면 폰이 새 주소를 모른다는 점입니다.
+살아 있습니다. 문제는 퀵터널 주소가 바뀌면 폰이 새 주소를 모른다는 점이라,
+제작자 운영 Firebase 게시판(nyangson-board)에 쪽지를 붙여 해결합니다.
 
-1. 고정 공개 주소 하나를 정합니다(내 도메인 정적 파일, 자기 GitHub Pages 등.
-   추측하기 어려운 파일명 권장). 이 주소가 랑데부 포인터 주소입니다.
-2. 페어링 때 `POST /pair/new {relay_url, rendezvous_url}`로 넘기거나
-   `RELAY_RENDEZVOUS_URL` 환경변수로 고정하면 pairing_link에 포함돼 폰이
-   자동 재연결을 켭니다. 이미 페어링된 폰은
-   `nyangson://rendezvous?pointer=<고정 주소>` 링크 탭으로 켭니다.
-3. VM 부팅 직후, 터널 주소 변경 시, 하루 1회 정도 포인터를 재발급해 고정
-   주소에 게시합니다:
-   `python3 tools/rendezvous_pointer.py --relay-url https://<현재 주소> --out rendezvous.json`
-   그 뒤 파일을 고정 주소에 커밋/업로드합니다.
-4. 폰은 폴링 연속 3회 실패 시(백오프 2→4→8→16→30초) 포인터를 인증 헤더
-   없이 읽어 HMAC 서명(키=SHA-256(device_token))·pair_id·seq 단조 증가·
-   7일 신선도를 검증하고, 통과할 때만 주소만 교체합니다. 재페어링·탭 0번.
-   토큰 거부(401) 때도 포인터로 주소가 실제로 바뀔 때만 계속하고, 아니면
-   기존처럼 멈춰 재페어링을 요구합니다.
-5. 포인터에는 릴레이 주소가 공개로 보입니다. 인증은 토큰이 맡고, 서명이
-   위조 리다이렉트(가짜 릴레이로 토큰 유출)를 막습니다. 데이터 파일 자체가
-   사라지면 재페어링이 필요합니다.
+1. 페어링마다 릴레이가 익명 계정을 만들어 게시판 자기 칸
+   (`pointers/<uid>`)을 차지합니다. 가입·도메인은 필요 없습니다. 규칙은
+   공개 읽기, 쓰기는 자기 칸만, 쪽지는 4096자 이하 문자열입니다.
+2. `POST /pair/new` 기본 rendezvous_url이 그 칸 주소라 pairing_link에
+   포함돼 폰 자동 재연결이 켜집니다. 게시판이 닿지 않아도 페어링은
+   성공합니다. 이미 페어링된 폰은 hello 응답의 rendezvous_url로 켜집니다.
+3. 쪽지(v2)는 relay_url을 AES-256-GCM으로 암호화하고 HMAC 서명을 붙입니다.
+   키는 device_token 해시에서 유도해 릴레이와 폰만 풀 수 있고, 게시판
+   운영자도 릴레이 주소를 못 봅니다. 작업·결과 데이터는 게시판을 거치지
+   않고 폰↔릴레이 직접 갑니다.
+4. 게시 시점: 페어링 claim 후, 주소 변경 시 `POST /rendezvous/pointer`,
+   릴레이 시작 시와 6시간마다 낡은 쪽지(하루 경과/주소 변경) 재게시,
+   keepalive용 `POST /rendezvous/publish`·CLI `--publish-board`,
+   `tools/fixed_relay.py ensure` 연동.
+5. 폰은 폴링 연속 3회 실패 시(백오프 2→4→8→16→30초) 칸을 인증 헤더 없이
+   읽어 서명·pair_id·seq 단조 증가·7일 신선도를 검증하고 복호화한 뒤,
+   통과할 때만 주소만 교체합니다. 재페어링·탭 0번. 토큰 거부(401) 때도
+   포인터로 주소가 실제로 바뀔 때만 계속합니다.
+6. 옵션: 내 도메인 정적 파일·자기 GitHub Pages에 v1 포인터(평문 서명 JSON)를
+   게시하는 기존 방식도 됩니다. `POST /pair/new {rendezvous_url}`나
+   `RELAY_RENDEZVOUS_URL`로 명시하면 그 주소가 우선하고,
+   `tools/rendezvous_pointer.py`로 파일을 발급해 올립니다. v1은 릴레이
+   주소가 공개로 보이므로 게시판(v2)이 기본값입니다.
+7. 데이터 파일 자체가 사라지면 재페어링이 필요합니다.
 
 ## page2 고급 부스터 액션 (0.10.1)
 
@@ -202,8 +214,9 @@ python3 /tmp/bootstrap_relay.py --relay-url <현재 공개 릴레이 주소>
 부트스트랩은 돌고 있는 relay.py를 찾아 해시·`--check` 검증 후 백업·교체·
 같은 명령/환경으로 재시작하고, health `relay_version`이 MANIFEST와
 일치할 때만 성공한다(실패 시 롤백, `relay_data.json`은 안 건드림).
-설치·업데이트 완료 조건은 이 일치 실측 + 공개 주소가 퀵터널 임시 주소가
-아닌 고정 주소이고 `fixed_relay.py ensure`가 부팅+1분마다 도는 것이다.
+설치·업데이트 완료 조건은 이 일치 실측 + 게시판 쪽지가 현재 공개 주소로
+게시된 것(health.board·status 확인)이다. 고정 주소 옵션을 쓰면
+`fixed_relay.py ensure`가 부팅+1분마다 도는 것까지 확인한다.
 
 폰 앱 버전·접근성 상태는 냥손이 실행/활성화 터치/접근성 변경 때
 `POST /hello` 광고 패킷으로 먼저 알리고, 폴링·결과·체크포인트·페어링

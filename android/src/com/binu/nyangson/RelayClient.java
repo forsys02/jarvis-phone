@@ -12,7 +12,9 @@ import java.net.URL;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import javax.crypto.Cipher;
 import javax.crypto.Mac;
+import javax.crypto.spec.GCMParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
 
 /**
@@ -21,7 +23,10 @@ import javax.crypto.spec.SecretKeySpec;
  *   POST {relay}/pair/claim {code, device}        -> {device_token, pair_id,
  *                                                     rendezvous_url, ...}
  *   GET  {rendezvous pointer URL} (고정 공개 주소, 인증 헤더 없음)
- *        -> {v, pair_id, relay_url, seq, issued_at, sig}  HMAC 서명 검증 후
+ *        -> v1 {v, pair_id, relay_url, seq, issued_at, sig} (내 도메인/
+ *           GitHub Pages 파일) 또는 게시판 v2: JSON 문자열로 감싼
+ *           {v:2, pair_id, seq, issued_at, nonce, ct, sig}
+ *           (ct = AES-GCM 암호화된 relay_url). HMAC 서명 검증 후
  *           릴레이 주소만 교체 (VM 리셋/터널 주소 변경 자동 재연결)
  *   GET  {relay}/tasks/next?timeout=10             Authorization: Bearer <device_token>
  *        -> 204 작업 없음 / 200 task {id, action, payload, target_package, expires_at(초)}
@@ -119,14 +124,23 @@ final class RelayClient {
         conn.disconnect();
         if (status != 200) throw new IllegalStateException("rendezvous_http_" + status);
         if (body.length() > 16384) throw new IllegalStateException("rendezvous_too_large");
-        JSONObject json = new JSONObject(body);
-        if (json.optInt("v", 0) != 1) throw new IllegalStateException("rendezvous_bad_version");
+        String trimmed = body.trim();
+        if (trimmed.isEmpty() || trimmed.equals("null")) {
+            throw new IllegalStateException("rendezvous_empty");
+        }
+        // 게시판 칸은 규칙상 문자열이라 쪽지 JSON이 문자열로 감싸여 온다.
+        JSONObject json = trimmed.startsWith("\"")
+                ? new JSONObject(new org.json.JSONTokener(trimmed).nextValue().toString())
+                : new JSONObject(trimmed);
+        int version = json.optInt("v", 0);
+        if (version != 1 && version != 2) {
+            throw new IllegalStateException("rendezvous_bad_version");
+        }
         String pairId = json.optString("pair_id", "").trim();
-        String relayUrl = normalize(json.optString("relay_url", "").trim());
         long seq = json.optLong("seq", 0);
         long issuedAt = json.optLong("issued_at", 0);
         String sig = json.optString("sig", "").trim().toLowerCase(java.util.Locale.ROOT);
-        if (pairId.isEmpty() || !relayUrl.startsWith("https://") || seq <= 0) {
+        if (pairId.isEmpty() || seq <= 0) {
             throw new IllegalStateException("rendezvous_bad_fields");
         }
         if (knownPairId != null && !knownPairId.isEmpty() && !knownPairId.equals(pairId)) {
@@ -139,16 +153,76 @@ final class RelayClient {
         }
         byte[] key = MessageDigest.getInstance("SHA-256")
                 .digest(deviceToken.trim().getBytes(StandardCharsets.UTF_8));
+        String relayUrl;
+        String message;
+        if (version == 1) {
+            relayUrl = normalize(json.optString("relay_url", "").trim());
+            message = "nyangson-rendezvous-v1\n" + pairId + "\n" + relayUrl
+                    + "\n" + seq + "\n" + issuedAt;
+        } else {
+            // v2: 서명을 먼저 검증하고, 통과한 암호문만 복호화한다.
+            String nonceB64 = json.optString("nonce", "").trim();
+            String ctB64 = json.optString("ct", "").trim();
+            if (nonceB64.isEmpty() || ctB64.isEmpty()) {
+                throw new IllegalStateException("rendezvous_bad_fields");
+            }
+            message = "nyangson-rendezvous-v2\n" + pairId + "\n" + seq
+                    + "\n" + issuedAt + "\n" + nonceB64 + "\n" + ctB64;
+            verifySignature(key, message, sig);
+            relayUrl = normalize(decryptBoardPointer(
+                    key, pairId, seq, issuedAt, nonceB64, ctB64));
+            if (!relayUrl.startsWith("https://")) {
+                throw new IllegalStateException("rendezvous_bad_fields");
+            }
+            return new Pointer(relayUrl, pairId, seq);
+        }
+        if (!relayUrl.startsWith("https://")) {
+            throw new IllegalStateException("rendezvous_bad_fields");
+        }
+        verifySignature(key, message, sig);
+        return new Pointer(relayUrl, pairId, seq);
+    }
+
+    private static void verifySignature(byte[] key, String message, String sig)
+            throws Exception {
         Mac mac = Mac.getInstance("HmacSHA256");
         mac.init(new SecretKeySpec(key, "HmacSHA256"));
-        String message = "nyangson-rendezvous-v1\n" + pairId + "\n" + relayUrl
-                + "\n" + seq + "\n" + issuedAt;
         byte[] expected = mac.doFinal(message.getBytes(StandardCharsets.UTF_8));
         byte[] actual = hexToBytes(sig);
         if (actual == null || !MessageDigest.isEqual(expected, actual)) {
             throw new IllegalStateException("rendezvous_bad_signature");
         }
-        return new Pointer(relayUrl, pairId, seq);
+    }
+
+    /**
+     * 게시판 v2 쪽지 복호화. 암호 키는 릴레이와 같은 유도:
+     * SHA-256(SHA-256(device_token) 원본 + "nyangson-board-v2").
+     * 릴레이는 토큰 해시만 보관하므로 양쪽이 같은 키를 만든다.
+     */
+    private static String decryptBoardPointer(byte[] tokenHash, String pairId,
+                                              long seq, long issuedAt,
+                                              String nonceB64, String ctB64)
+            throws Exception {
+        MessageDigest sha = MessageDigest.getInstance("SHA-256");
+        sha.update(tokenHash);
+        sha.update("nyangson-board-v2".getBytes(StandardCharsets.UTF_8));
+        byte[] encKey = sha.digest();
+        byte[] nonce = android.util.Base64.decode(nonceB64, android.util.Base64.DEFAULT);
+        byte[] ct = android.util.Base64.decode(ctB64, android.util.Base64.DEFAULT);
+        if (nonce.length != 12) {
+            throw new IllegalStateException("rendezvous_bad_nonce");
+        }
+        Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+        cipher.init(Cipher.DECRYPT_MODE, new SecretKeySpec(encKey, "AES"),
+                new GCMParameterSpec(128, nonce));
+        String aad = "nyangson-rendezvous-v2\n" + pairId + "\n" + seq
+                + "\n" + issuedAt;
+        cipher.updateAAD(aad.getBytes(StandardCharsets.UTF_8));
+        try {
+            return new String(cipher.doFinal(ct), StandardCharsets.UTF_8).trim();
+        } catch (Exception e) {
+            throw new IllegalStateException("rendezvous_decrypt_failed");
+        }
     }
 
     private static byte[] hexToBytes(String hex) {

@@ -24,10 +24,15 @@ Env:
                         check (default 20)
   RELAY_UPDATE_MANIFEST_URL  MANIFEST to follow (default: official Pages)
   RELAY_RENDEZVOUS_URL  fixed HTTPS URL of the signed rendezvous pointer
-                        file (e.g. a GitHub Pages JSON). Included in the
-                        pairing link so the phone can find the relay again
-                        after a VM reset / quick-tunnel address change,
-                        without re-pairing. See README "랑데부 포인터".
+                        file (e.g. a GitHub Pages JSON). Optional override;
+                        by default the Firebase rendezvous board below is
+                        used. See README "랑데부 포인터".
+  RELAY_BOARD           1 (default) = publish encrypted rendezvous
+                        pointers to the maker's Firebase board so a quick
+                        tunnel address change needs no domain, no signup
+                        and no re-pairing. 0 disables the board.
+  RELAY_BOARD_URL       board RTDB base URL (default: nyangson-board)
+  RELAY_BOARD_API_KEY   Firebase web API key (public identifier)
 
 API (JSON, Authorization: Bearer <token>):
   GET  /health                     -> {ok, version, capabilities, ...counts}
@@ -61,6 +66,7 @@ steps pause for Muse decision via /checkpoints); dangerous tap/type targets
 (purchase/payment/delete/transfer/password, Korean equivalents) are
 rejected at enqueue time and cannot be unlocked by any flag.
 """
+import base64
 import hashlib
 import hmac
 import json
@@ -73,17 +79,263 @@ import threading
 import time
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.error import URLError
-from urllib.parse import urlparse, parse_qs, quote, urljoin
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlparse, parse_qs, quote, urljoin, urlencode
 from urllib.request import ProxyHandler, Request, build_opener, urlopen
 
-VERSION = "0.10.9"
-BLUEPRINT_VERSION = "0.10.15"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
+VERSION = "0.10.10"
+BLUEPRINT_VERSION = "0.10.16"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
 SPACE_VERSION = BLUEPRINT_VERSION  # 같은 값의 별칭
 PROTOCOL_VERSION = "1.0"  # APK-릴레이 규약. 메이저가 다르면 호환 불가
 UPDATE_MANIFEST_URL = os.environ.get(
     "RELAY_UPDATE_MANIFEST_URL",
     "https://forsys02.github.io/jarvis-phone/MANIFEST.json")
+# 랑데부 게시판: 제작자가 운영하는 Firebase RTDB. 서명+암호화된 주소
+# 쪽지만 중계하고 작업·결과 데이터는 폰↔릴레이 직접 간다. 페어링마다
+# 익명 계정을 만들어 자기 칸(pointers/<uid>)에만 쓴다. 읽기는 공개지만
+# 쪽지는 AES-GCM 암호문이라 게시판 운영자도 릴레이 주소를 못 본다.
+BOARD_URL = os.environ.get(
+    "RELAY_BOARD_URL",
+    "https://nyangson-board-default-rtdb.asia-southeast1.firebasedatabase.app"
+).rstrip("/")
+BOARD_API_KEY = os.environ.get(
+    "RELAY_BOARD_API_KEY", "AIzaSyBa1_Ux0tHPembZwezC-I5cnI9JPhVkkgM")
+BOARD_REPUBLISH_AFTER = 24 * 3600  # 포인터 신선도 7일, 하루 1회 재게시
+
+
+# ---- AES-256-GCM (stdlib에 없어 최소 구현; 암호화 전용 경로) ----------
+def _gf_mul(a, b):
+    p = 0
+    for _ in range(8):
+        if b & 1:
+            p ^= a
+        hi = a & 0x80
+        a = (a << 1) & 0xFF
+        if hi:
+            a ^= 0x1B
+        b >>= 1
+    return p
+
+
+def _aes_sbox():
+    box = []
+    for x in range(256):
+        inv = 0
+        if x:
+            # x^254 = 역원 (GF(2^8))
+            result, base, exp = 1, x, 254
+            while exp:
+                if exp & 1:
+                    result = _gf_mul(result, base)
+                base = _gf_mul(base, base)
+                exp >>= 1
+            inv = result
+        s = inv
+        for shift in (1, 2, 3, 4):
+            s ^= ((inv << shift) | (inv >> (8 - shift))) & 0xFF
+        box.append((s ^ 0x63) & 0xFF)
+    return box
+
+
+_SBOX = _aes_sbox()
+_RCON = [0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40]
+
+
+def _aes256_round_keys(key):
+    words = [list(key[i:i + 4]) for i in range(0, 32, 4)]
+    for i in range(8, 60):
+        temp = list(words[i - 1])
+        if i % 8 == 0:
+            temp = [_SBOX[temp[1]] ^ _RCON[i // 8 - 1],
+                    _SBOX[temp[2]], _SBOX[temp[3]], _SBOX[temp[0]]]
+        elif i % 8 == 4:
+            temp = [_SBOX[b] for b in temp]
+        words.append([words[i - 8][j] ^ temp[j] for j in range(4)])
+    return words  # 60 words = 15 round keys x 4
+
+
+def _aes256_encrypt_block(round_words, block):
+    state = [[block[r + 4 * c] for c in range(4)] for r in range(4)]
+
+    def add_round(rnd):
+        for c in range(4):
+            for r in range(4):
+                state[r][c] ^= round_words[rnd * 4 + c][r]
+
+    add_round(0)
+    for rnd in range(1, 15):
+        for r in range(4):
+            for c in range(4):
+                state[r][c] = _SBOX[state[r][c]]
+        for r in range(4):  # ShiftRows
+            state[r] = state[r][r:] + state[r][:r]
+        if rnd < 14:  # MixColumns (마지막 라운드 제외)
+            for c in range(4):
+                a = [state[r][c] for r in range(4)]
+                state[0][c] = _gf_mul(a[0], 2) ^ _gf_mul(a[1], 3) ^ a[2] ^ a[3]
+                state[1][c] = a[0] ^ _gf_mul(a[1], 2) ^ _gf_mul(a[2], 3) ^ a[3]
+                state[2][c] = a[0] ^ a[1] ^ _gf_mul(a[2], 2) ^ _gf_mul(a[3], 3)
+                state[3][c] = _gf_mul(a[0], 3) ^ a[1] ^ a[2] ^ _gf_mul(a[3], 2)
+        add_round(rnd)
+    return bytes(state[r][c] for c in range(4) for r in range(4))
+
+
+def _ghash(h_int, aad, ciphertext):
+    def gf128_mul(x, y):
+        z, v = 0, y
+        for i in range(128):
+            if (x >> (127 - i)) & 1:
+                z ^= v
+            if v & 1:
+                v = (v >> 1) ^ 0xE1000000000000000000000000000000
+            else:
+                v >>= 1
+        return z
+
+    def blocks(data):
+        for i in range(0, len(data), 16):
+            chunk = data[i:i + 16]
+            yield int.from_bytes(chunk.ljust(16, b"\0"), "big")
+
+    acc = 0
+    for block in blocks(aad):
+        acc = gf128_mul(acc ^ block, h_int)
+    for block in blocks(ciphertext):
+        acc = gf128_mul(acc ^ block, h_int)
+    lengths = (len(aad) * 8) << 64 | (len(ciphertext) * 8)
+    return gf128_mul(acc ^ lengths, h_int)
+
+
+def aes_gcm_encrypt(key, nonce, plaintext, aad):
+    """AES-256-GCM 암호화. 반환: ciphertext+tag(16). nonce 12바이트."""
+    words = _aes256_round_keys(key)
+    h_int = int.from_bytes(_aes256_encrypt_block(words, b"\0" * 16), "big")
+    j0 = nonce + b"\0\0\0\x01"
+    ciphertext = bytearray()
+    counter = 2
+    for i in range(0, len(plaintext), 16):
+        ctr_block = nonce + counter.to_bytes(4, "big")
+        keystream = _aes256_encrypt_block(words, ctr_block)
+        chunk = plaintext[i:i + 16]
+        ciphertext.extend(b ^ k for b, k in zip(chunk, keystream))
+        counter += 1
+    s = _ghash(h_int, aad, bytes(ciphertext))
+    tag_mask = int.from_bytes(_aes256_encrypt_block(words, j0), "big")
+    tag = (s ^ tag_mask).to_bytes(16, "big")
+    return bytes(ciphertext) + tag
+
+
+class BoardClient:
+    """Firebase 랑데부 게시판 REST 클라이언트 (익명 계정, 자기 칸만 쓰기).
+
+    토큰 값은 반환·로그에 남기지 않는다. refresh token만 릴레이 상태
+    파일(권한 600)에 저장되고 id token은 메모리 캐시만 한다.
+    """
+
+    def __init__(self, base_url=None, api_key=None, timeout=5, http=None):
+        self.base_url = (base_url or BOARD_URL).rstrip("/")
+        self.api_key = api_key or BOARD_API_KEY
+        self.timeout = timeout
+        self._http = http or self._default_http
+        self._id_cache = {}  # uid -> (id_token, expires_at)
+
+    def pointer_url(self, uid):
+        return "%s/pointers/%s.json" % (self.base_url, quote(uid, safe=""))
+
+    def _default_http(self, method, url, body=None, headers=None, form=None):
+        data = None
+        hdrs = {"User-Agent": "nyangson-relay-board"}
+        if form is not None:
+            data = urlencode(form).encode("utf-8")
+            hdrs["Content-Type"] = "application/x-www-form-urlencoded"
+        elif body is not None:
+            data = json.dumps(body, ensure_ascii=False).encode("utf-8")
+            hdrs["Content-Type"] = "application/json; charset=utf-8"
+        if headers:
+            hdrs.update(headers)
+        req = Request(url, data=data, headers=hdrs, method=method)
+        try:
+            with urlopen(req, timeout=self.timeout) as resp:
+                raw = resp.read(64 * 1024)
+                return resp.status, json.loads(raw.decode("utf-8") or "null")
+        except HTTPError as exc:
+            raw = exc.read(64 * 1024)
+            try:
+                return exc.code, json.loads(raw.decode("utf-8") or "null")
+            except ValueError:
+                return exc.code, None
+        except Exception as exc:
+            # 낡은 프록시 환경변수일 수 있다: 시스템 설정 재읽기→직접 재시도.
+            # _proxies_from_etc_environment는 아래에 정의되지만 호출 시점엔 있다.
+            last = exc
+            for proxies in (_proxies_from_etc_environment(), {}):
+                try:
+                    opener = build_opener(ProxyHandler(proxies))
+                    req = Request(url, data=data, headers=hdrs, method=method)
+                    with opener.open(req, timeout=self.timeout) as resp:
+                        raw = resp.read(64 * 1024)
+                        return resp.status, json.loads(
+                            raw.decode("utf-8") or "null")
+                except HTTPError as retry_exc:
+                    raw = retry_exc.read(64 * 1024)
+                    try:
+                        return retry_exc.code, json.loads(
+                            raw.decode("utf-8") or "null")
+                    except ValueError:
+                        return retry_exc.code, None
+                except Exception as retry_exc:
+                    last = retry_exc
+            raise last
+
+    def create_account(self):
+        """익명 계정 1개. 반환 {uid, refresh_token} (id token은 캐시만)."""
+        url = ("https://identitytoolkit.googleapis.com/v1/accounts:signUp?key="
+               + quote(self.api_key, safe=""))
+        status, body = self._http("POST", url,
+                                  {"returnSecureToken": True})
+        if status != 200 or not isinstance(body, dict) \
+                or not body.get("localId") or not body.get("refreshToken"):
+            raise RuntimeError("board_signup_http_%s" % status)
+        uid = str(body["localId"])
+        self._cache_id(uid, body)
+        return {"uid": uid, "refresh_token": str(body["refreshToken"])}
+
+    def _cache_id(self, uid, body):
+        token = body.get("idToken") or body.get("id_token")
+        if token:
+            try:
+                ttl = int(body.get("expiresIn") or body.get("expires_in")
+                          or 3600)
+            except (TypeError, ValueError):
+                ttl = 3600
+            self._id_cache[uid] = (str(token), _now() + max(60, ttl - 60))
+
+    def _id_token(self, uid, refresh_token):
+        cached = self._id_cache.get(uid)
+        if cached and cached[1] > _now():
+            return cached[0]
+        url = ("https://securetoken.googleapis.com/v1/token?key="
+               + quote(self.api_key, safe=""))
+        status, body = self._http("POST", url, form={
+            "grant_type": "refresh_token", "refresh_token": refresh_token})
+        if status != 200 or not isinstance(body, dict) \
+                or not (body.get("id_token") or body.get("idToken")):
+            raise RuntimeError("board_refresh_http_%s" % status)
+        self._cache_id(uid, body)
+        return self._id_cache[uid][0]
+
+    def publish(self, uid, refresh_token, value):
+        """자기 칸에 문자열 쪽지 게시. 규칙상 4096자 이하 문자열만."""
+        if len(value) > 4096:
+            raise RuntimeError("board_pointer_too_large")
+        token = self._id_token(uid, refresh_token)
+        # RTDB REST는 Bearer 헤더가 아니라 auth 쿼리로 인증한다(실측 401).
+        status, _ = self._http(
+            "PUT", self.pointer_url(uid) + "?auth=" + quote(token, safe=""),
+            value)
+        if status != 200:
+            raise RuntimeError("board_publish_http_%s" % status)
+        return True
 ALLOWED_ACTIONS = {"snapshot", "tap", "type", "search", "tap_best",
                    "scroll_find_tap", "scroll", "wait",
                    "wait_text", "wait_package", "back", "home", "open_app",
@@ -163,7 +415,7 @@ CAPABILITIES = {
     },
     "connection": {
         "pairing": "pairing_link 한 번 탭/복사로 자동 연결, URL·코드 따로 입력 없음",
-        "rendezvous": "VM 리셋·터널 주소 변경 시 서명 포인터 검증 후 재페어링 없이 주소만 교체",
+        "rendezvous": "기본 운용은 퀵터널+랑데부 게시판: VM 리셋·터널 주소 변경 시 폰이 제작자 운영 Firebase 게시판(nyangson-board)에서 자기 칸의 서명+AES-GCM 암호화 쪽지를 읽어 검증 후 재페어링·탭 없이 주소만 교체한다. 게시판은 쪽지만 중계하고 작업·결과 데이터는 폰↔릴레이 직접 가며, 쪽지는 암호문이라 게시판 운영자도 릴레이 주소를 못 본다. 페어링마다 익명 계정으로 자기 칸에만 쓰고 가입·도메인은 필요 없다. 내 서버/Cloudflare 네임드 터널 고정 주소와 내 도메인/GitHub Pages 포인터(v1)는 옵션이다. DDNS 이름만으로는 인바운드 길이 안 생긴다. health.board와 status devices[].rendezvous_url/board_published_at로 게시 상태를 확인하고, 주소가 바뀌면 POST /rendezvous/pointer(관리자)로 즉시 재게시, POST /rendezvous/publish(관리자)는 전체 재게시(keepalive용)다",
         "update_check": "구성요소별 대조: 앱 표시 버전 vs MANIFEST apk_version, health relay_version vs MANIFEST relay_version, 공간 안내 버전 vs MANIFEST space_version. 숫자 동일 여부는 보지 않는다. 관제는 열 때와 보이는 동안 30초마다 health+MANIFEST를 다시 읽어 저장 기록이 아니라 지금 값을 보여주고, 조회 실패 시 기록 시각을 붙여 흐리게 표시한다",
         "autoupdate": "릴레이가 스스로 업데이트한다(Muse 신경 불필요): 부팅 20초 뒤와 6시간마다 MANIFEST 확인, relay_version이 더 새것이고 프로토콜 메이저가 같을 때만, relay_sha256 검증+구문/--check 통과+작업 큐·체크포인트가 비었을 때만 백업 후 원자 교체하고 재시작한다. 실패하면 옛 파일 그대로. RELAY_AUTOUPDATE=0으로 끌 수 있다. 자동 업데이트가 없는 옛 릴레이(0.10.3 이하)는 bootstrap_relay.py 한 줄 실행으로 끌어올린다(curl -fsSL https://forsys02.github.io/jarvis-phone/bootstrap_relay.py -o /tmp/bootstrap_relay.py && python3 /tmp/bootstrap_relay.py). 설치·업데이트 완료는 health relay_version이 MANIFEST와 일치하고 공개 주소가 고정 주소일 때만 선언한다",
         "hello": "냥손은 업데이트 후 실행·앱 열기·활성화 버튼 터치·접근성 켜짐/꺼짐·릴레이 서비스 시작 때 POST /hello 광고 패킷을 스스로 보낸다(apk_version/version_code/accessibility_enabled/desired_on/service_running). 폴링 헤더만 기다리지 않는다. 공개 프록시 허용목록에는 POST /hello(기기 토큰)를 health/pair claim/tasks와 함께 열고, pair/new·status는 열지 않는다",
@@ -235,13 +487,19 @@ class Store:
         tmp = self.path + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(self.data, f, ensure_ascii=False)
+        # 게시판 refresh token이 들어가므로 소유자만 읽게 한다.
+        try:
+            os.chmod(tmp, 0o600)
+        except OSError:
+            pass
         os.replace(tmp, self.path)
 
 
 class Relay:
     def __init__(self, data_path: str, pair_ttl: int = 600, task_ttl: int = 600,
                  admin_token: str = None, result_ttl: int = 3600,
-                 claim_max_failures: int = 10, claim_window: int = 600):
+                 claim_max_failures: int = 10, claim_window: int = 600,
+                 board_client=None):
         self.store = Store(data_path)
         self.pair_ttl = pair_ttl
         self.task_ttl = task_ttl
@@ -254,6 +512,10 @@ class Relay:
         self.autoupdate_state = {"enabled": False, "last_check_at": None,
                                  "last_result": "not_started",
                                  "pending_version": None}
+        # 게시판 클라이언트: main()이 기본으로 켠다(RELAY_BOARD=0이면 끔).
+        # 테스트는 가짜 클라이언트를 주입하고, None이면 게시판 없음.
+        self.board = board_client
+        self._board_attempt_at = {}  # pair_id -> 마지막 게시 시도(스팸 방지)
 
     def admin_ok(self, token, client_ip):
         """Pairing-code issuance is admin-only: Bearer RELAY_ADMIN_TOKEN if
@@ -278,6 +540,142 @@ class Relay:
 
     def pair_for_device(self, token):
         return self._pair_by_token(token, "device_token_hash")
+
+    # ---- rendezvous board (Firebase 포인터 게시판) ---------------------
+    def board_info_locked(self):
+        pairs = [p for p in self.store.data["pairs"].values()
+                 if p.get("board_uid")]
+        published = [p.get("board_published_at") for p in pairs
+                     if p.get("board_published_at")]
+        return {"enabled": self.board is not None,
+                "url": self.board.base_url if self.board else None,
+                "pairs_with_board": len(pairs),
+                "last_published_at": max(published) if published else None}
+
+    def _ensure_board_account(self, pair_id):
+        """페어링의 게시판 칸(익명 계정)을 보장한다. 실패하면 False.
+        네트워크 호출은 잠금 밖에서 하고, 결과만 잠금 안에서 저장한다."""
+        if not self.board:
+            return False
+        with self.store.lock:
+            pair = self.store.data["pairs"].get(pair_id)
+            if not pair:
+                return False
+            if pair.get("board_uid") and pair.get("board_refresh_token"):
+                return True
+        try:
+            account = self.board.create_account()
+        except Exception:
+            return False
+        with self.store.lock:
+            pair = self.store.data["pairs"].get(pair_id)
+            if not pair:
+                return False
+            if not pair.get("board_uid"):
+                pair["board_uid"] = account["uid"]
+                pair["board_refresh_token"] = account["refresh_token"]
+                if not pair.get("rendezvous_url"):
+                    pair["rendezvous_url"] = self.board.pointer_url(
+                        account["uid"])
+                self.store.save_locked()
+            return True
+
+    def _board_pointer_value(self, pair, public, seq, issued_at):
+        """v2 쪽지: relay_url은 AES-GCM 암호문, 전체에 HMAC 서명.
+        암호 키 = SHA-256(SHA-256(device_token) 원본 + 도메인 분리 문자열).
+        릴레이는 device_token 해시만 보관하고 폰은 토큰에서 해시를
+        만들어 같은 키를 유도한다. 서명 키는 v1과 같은 해시 원본."""
+        token_hash = bytes.fromhex(pair["device_token_hash"])
+        enc_key = hashlib.sha256(token_hash + b"nyangson-board-v2").digest()
+        nonce = secrets.token_bytes(12)
+        aad = ("nyangson-rendezvous-v2\n%s\n%d\n%d"
+               % (pair["pair_id"], seq, issued_at)).encode("utf-8")
+        ct = aes_gcm_encrypt(enc_key, nonce, public.encode("utf-8"), aad)
+        nonce_b64 = base64.b64encode(nonce).decode("ascii")
+        ct_b64 = base64.b64encode(ct).decode("ascii")
+        message = ("nyangson-rendezvous-v2\n%s\n%d\n%d\n%s\n%s"
+                   % (pair["pair_id"], seq, issued_at, nonce_b64, ct_b64))
+        sig = hmac.new(token_hash, message.encode("utf-8"),
+                       hashlib.sha256).hexdigest()
+        pointer = {"v": 2, "pair_id": pair["pair_id"], "seq": seq,
+                   "issued_at": issued_at, "nonce": nonce_b64,
+                   "ct": ct_b64, "sig": sig}
+        return json.dumps(pointer, ensure_ascii=False, separators=(",", ":"))
+
+    def publish_board_pointer(self, pair_id, relay_url, seq=None,
+                              issued_at=None):
+        """게시판 자기 칸에 v2 쪽지 게시. 실패해도 예외 없이 결과만 반환.
+        seq를 안 주면 새로 발급한다(단조 증가)."""
+        if not self.board:
+            return {"published": False, "error": "board_disabled"}
+        public = (relay_url or "").strip().rstrip("/")
+        if not self._valid_https_url(public):
+            return {"published": False, "error": "relay_url_must_be_https"}
+        if not self._ensure_board_account(pair_id):
+            return {"published": False, "error": "board_account_failed"}
+        with self.store.lock:
+            pair = self.store.data["pairs"].get(pair_id)
+            if not pair or not pair.get("device_token_hash"):
+                return {"published": False, "error": "pair_not_claimed"}
+            if seq is None:
+                pair["rendezvous_seq"] = int(pair.get("rendezvous_seq", 0)) + 1
+                seq = pair["rendezvous_seq"]
+                issued_at = int(_now())
+                self.store.save_locked()
+            value = self._board_pointer_value(pair, public, seq, issued_at)
+            uid = pair["board_uid"]
+            refresh = pair["board_refresh_token"]
+            url = self.board.pointer_url(uid)
+        try:
+            self.board.publish(uid, refresh, value)
+        except Exception as exc:
+            return {"published": False, "url": url, "seq": seq,
+                    "error": type(exc).__name__}
+        with self.store.lock:
+            pair = self.store.data["pairs"].get(pair_id)
+            if pair:
+                # 명시한 고정 포인터(내 도메인 등)가 있으면 그걸 존중한다.
+                if not pair.get("rendezvous_url") \
+                        or pair["rendezvous_url"] == url:
+                    pair["rendezvous_url"] = url
+                pair["board_published_at"] = _now()
+                pair["board_relay_url"] = public
+                self.store.save_locked()
+        return {"published": True, "url": url, "seq": seq}
+
+    def publish_all_board(self, relay_url, force=False):
+        """claim된 모든 페어링 쪽지 재게시. force가 아니면 주소가 바뀌었거나
+        하루 넘게 지난 것만(신선도 7일 만료 방지). keepalive/시작 시 호출."""
+        public = (relay_url or "").strip().rstrip("/")
+        if not self.board or not self._valid_https_url(public):
+            return {"published": 0, "skipped": 0, "failed": 0,
+                    "error": "board_disabled_or_bad_url"}
+        with self.store.lock:
+            targets = []
+            for pair in self.store.data["pairs"].values():
+                if not pair.get("device_token_hash"):
+                    continue
+                stale = (_now() - (pair.get("board_published_at") or 0)
+                         > BOARD_REPUBLISH_AFTER)
+                if force or stale or pair.get("board_relay_url") != public:
+                    targets.append(pair["pair_id"])
+        result = {"published": 0, "skipped": 0, "failed": 0}
+        for pair_id in targets:
+            outcome = self.publish_board_pointer(pair_id, public)
+            result["published" if outcome.get("published") else "failed"] += 1
+        return result
+
+    def _board_publish_async(self, pair_id, relay_url):
+        """claim/hello 응답을 늦추지 않게 백그라운드 게시. 10분 스로틀."""
+        if not self.board or not relay_url:
+            return
+        now = _now()
+        if now - self._board_attempt_at.get(pair_id, 0) < 600:
+            return
+        self._board_attempt_at[pair_id] = now
+        threading.Thread(
+            target=lambda: self.publish_all_board(relay_url),
+            daemon=True, name="board-publish").start()
 
     # ---- pairing ------------------------------------------------------
     @staticmethod
@@ -308,8 +706,18 @@ class Relay:
                 "created_at": _now(),
             }
             self.store.save_locked()
+        if not rendezvous and self.board:
+            # 기본값: 게시판 칸을 만들어 페어링 링크에 넣는다.
+            # 게시판이 닿지 않아도 페어링 자체는 성공한다(폴백: 랑데부 없음,
+            # claim/hello 때 다시 시도).
+            if self._ensure_board_account(pair_id):
+                with self.store.lock:
+                    rendezvous = (self.store.data["pairs"][pair_id]
+                                  .get("rendezvous_url") or "")
         result = {"pair_id": pair_id, "code": code, "muse_token": muse_token,
                   "expires_at": expires_at}
+        if rendezvous:
+            result["rendezvous_url"] = rendezvous
         # 한 번에 페어링: 사용자는 URL과 코드를 따로 입력하지 않는다.
         # Muse/공간은 pairing_link 하나만 탭 가능한 링크/복사 버튼/QR로 보여준다.
         public = (relay_url or os.environ.get("RELAY_PUBLIC_URL") or "").strip().rstrip("/")
@@ -359,12 +767,28 @@ class Relay:
                     pair["apk_version"] = str(apk_version)[:32]
                 self.store.save_locked()
                 self._claim_failures.pop(client_ip, None)
-                return {"pair_id": pair["pair_id"],
-                        "device_token": device_token,
-                        "device": pair["device"],
-                        "rendezvous_url": pair.get("rendezvous_url")}, None
-        self._claim_failed(client_ip)
-        return None, (404, "code_not_found")
+                claimed = {"pair_id": pair["pair_id"],
+                           "device_token": device_token,
+                           "device": pair["device"],
+                           "rendezvous_url": pair.get("rendezvous_url")}
+                break
+            else:
+                claimed = None
+        if claimed is None:
+            self._claim_failed(client_ip)
+            return None, (404, "code_not_found")
+        # 게시판 칸이 아직 없으면 지금 만들고(실패해도 claim은 성공),
+        # 공개 주소를 알면 첫 쪽지를 백그라운드로 게시한다.
+        if self.board and not claimed["rendezvous_url"]:
+            if self._ensure_board_account(claimed["pair_id"]):
+                with self.store.lock:
+                    claimed["rendezvous_url"] = (
+                        self.store.data["pairs"][claimed["pair_id"]]
+                        .get("rendezvous_url"))
+        public = (os.environ.get("RELAY_PUBLIC_URL") or "").strip().rstrip("/")
+        if public:
+            self._board_publish_async(claimed["pair_id"], public)
+        return claimed, None
 
     # ---- rendezvous pointer (VM reset / tunnel address change) --------
     def rendezvous_pointer(self, relay_url, pair_id=None):
@@ -409,8 +833,16 @@ class Relay:
             sig = hmac.new(bytes.fromhex(pair["device_token_hash"]),
                            message.encode("utf-8"), hashlib.sha256).hexdigest()
             self.store.save_locked()
-            return {"v": 1, "pair_id": pair["pair_id"], "relay_url": public,
-                    "seq": seq, "issued_at": issued_at, "sig": sig}, None
+            pointer = {"v": 1, "pair_id": pair["pair_id"],
+                       "relay_url": public, "seq": seq,
+                       "issued_at": issued_at, "sig": sig}
+            target_pair = pair["pair_id"]
+        # 주소 변경 신호: 게시판에도 같은 seq로 v2 쪽지를 함께 게시한다.
+        # v1 반환값은 기존 도구(파일 게시) 호환용으로 그대로 둔다.
+        if self.board:
+            pointer["board"] = self.publish_board_pointer(
+                target_pair, public, seq=seq, issued_at=issued_at)
+        return pointer, None
 
     # ---- tasks --------------------------------------------------------
     @classmethod
@@ -898,8 +1330,18 @@ class Relay:
                 "service_running": pair.get("service_running"),
                 "last_seen_at": pair.get("last_seen_at"),
                 "hello_at": pair.get("hello_at"),
+                "rendezvous_url": pair.get("rendezvous_url"),
+                "board_published_at": pair.get("board_published_at"),
             }
+            pair_id = pair["pair_id"]
+        # 기존 페어링 마이그레이션: 게시판 칸이 없거나 쪽지가 낡았으면
+        # 백그라운드로 만들고/재게시한다. 폰은 아래 rendezvous_url을
+        # 저장해 다음 주소 변경부터 스스로 갈아탄다.
+        public = (os.environ.get("RELAY_PUBLIC_URL") or "").strip().rstrip("/")
+        if public:
+            self._board_publish_async(pair_id, public)
         return {"ok": True, "relay_version": VERSION,
+                "rendezvous_url": device_state["rendezvous_url"],
                 "space_version": BLUEPRINT_VERSION,
                 "protocol_version": PROTOCOL_VERSION,
                 "checked_at": now, "device": device_state}
@@ -923,6 +1365,8 @@ class Relay:
                 "desired_on": pair.get("desired_on"),
                 "service_running": pair.get("service_running"),
                 "hello_at": pair.get("hello_at"),
+                "rendezvous_url": pair.get("rendezvous_url"),
+                "board_published_at": pair.get("board_published_at"),
             })
         devices.sort(key=lambda d: d["last_seen_at"] or 0, reverse=True)
         return devices
@@ -982,6 +1426,7 @@ class Relay:
                     "checked_at": _now(),
                     **counts,
                     "devices": devices,
+                    "board": self.board_info_locked(),
                     "online": counts["online_devices"],
                     "queued": sum(1 for t in tasks if t["status"] == "queued"),
                     "autoupdate": dict(self.autoupdate_state)}
@@ -1020,6 +1465,7 @@ class Relay:
                     # 관제가 관리자 토큰 없이도 광고 패킷 결과를 바로 읽는
                     # 공개 요약. 기기명·pair_id·토큰은 넣지 않는다.
                     "device_summary": self._device_summary_locked(),
+                    "board": self.board_info_locked(),
                     "checked_at": _now(),
                     "autoupdate": dict(self.autoupdate_state),
                     "queued": sum(1 for t in tasks if t["status"] == "queued"),
@@ -1031,6 +1477,7 @@ class Relay:
                         "allowed_actions": sorted(ALLOWED_ACTIONS),
                         "routines": True, "checkpoints": True,
                         "rendezvous_pointer": True,
+                        "rendezvous_board": self.board is not None,
                         "page2_booster": True,
                         "self_autoupdate": True,
                         "live_device_status": True,
@@ -1341,6 +1788,14 @@ def make_handler(relay: Relay):
                 pointer, err = relay.rendezvous_pointer(
                     body.get("relay_url"), body.get("pair_id"))
                 return self._send(err[0], {"error": err[1]}) if err else self._send(200, pointer)
+            if path == "/rendezvous/publish":
+                # keepalive/ensure용 전체 재게시. 관리자 전용, 공개 금지.
+                if not relay.admin_ok(self._token(), self.client_address[0]):
+                    return self._send(403, {"error": "admin_only"})
+                public = (body.get("relay_url")
+                          or os.environ.get("RELAY_PUBLIC_URL") or "")
+                return self._send(200, relay.publish_all_board(
+                    public, force=bool(body.get("force"))))
             if path == "/pair/claim":
                 result, err = relay.pair_claim(
                     body.get("code"), body.get("device"),
@@ -1396,12 +1851,33 @@ def main():
     port = int(os.environ.get("RELAY_PORT", "8787"))
     host = os.environ.get("RELAY_HOST", "127.0.0.1")
     data = os.environ.get("RELAY_DATA", "relay_data.json")
+    board = None if os.environ.get("RELAY_BOARD", "1") == "0" \
+        else BoardClient()
     relay = Relay(data,
                   pair_ttl=int(os.environ.get("RELAY_PAIR_TTL", "600")),
                   task_ttl=int(os.environ.get("RELAY_TASK_TTL", "600")),
                   admin_token=os.environ.get("RELAY_ADMIN_TOKEN"),
-                  result_ttl=int(os.environ.get("RELAY_RESULT_TTL", "3600")))
+                  result_ttl=int(os.environ.get("RELAY_RESULT_TTL", "3600")),
+                  board_client=board)
+    if "--publish-board" in sys.argv[1:]:
+        # ensure/keepalive에서 부르는 재게시 CLI. 주소 인자가 없으면
+        # RELAY_PUBLIC_URL을 쓴다. 결과 JSON만 출력(토큰 없음).
+        args = [a for a in sys.argv[1:] if a != "--publish-board"]
+        public = args[0] if args else os.environ.get("RELAY_PUBLIC_URL", "")
+        print(json.dumps(relay.publish_all_board(public, force=True),
+                         ensure_ascii=False))
+        return
     server = ThreadingHTTPServer((host, port), make_handler(relay))
+    public = (os.environ.get("RELAY_PUBLIC_URL") or "").strip().rstrip("/")
+    if board and public:
+        # 시작 직후 게시 + 6시간마다 낡은 쪽지 재게시(신선도 7일).
+        def board_loop():
+            relay.publish_all_board(public)
+            while True:
+                time.sleep(21600)
+                relay.publish_all_board(public)
+        threading.Thread(target=board_loop, daemon=True,
+                         name="board-republish").start()
     if os.environ.get("RELAY_AUTOUPDATE", "1") != "0":
         SelfUpdater(
             relay,

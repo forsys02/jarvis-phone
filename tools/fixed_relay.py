@@ -9,8 +9,10 @@
 
 중요: DDNS 자체는 DNS 레코드만 바꿀 뿐 인바운드 길을 만들지 않는다.
 VM에 공인 IP+포트포워딩+TLS가 없으면 DuckDNS 이름만으로는 닿지 않는다.
-그래서 기본은 ① 내 서버 리버스 프록시+역 SSH 터널 ② Cloudflare 네임드
-터널(고정 호스트네임)이고, DuckDNS는 공인 인바운드가 실측될 때만 쓴다.
+그래서 이 도구는 고정 주소를 가진 사람용 옵션이다(① 내 서버 리버스
+프록시+역 SSH 터널 ② Cloudflare 네임드 터널). 도메인이 없는 일반
+사용자 기본값은 퀵터널+랑데부 게시판(릴레이가 알아서 게시)이고,
+DuckDNS는 공인 인바운드가 실측될 때만 쓴다.
 어느 방식이든 마지막에 고정 주소 health를 실제로 확인해야 "고정됐다"고
 말한다. 확인 실패를 성공으로 속이지 않는다.
 
@@ -195,6 +197,22 @@ def publish_pointer(cfg):
     return {"pointer_out": str(out_path), "seq": pointer.get("seq")}
 
 
+def publish_board(cfg):
+    """게시판 쪽지 재게시 요청(주소 변경·하루 경과 시에만 실제 게시).
+    ensure가 1분마다 불러도 릴레이가 낡은 것만 골라 게시한다."""
+    local = (cfg.get("local_url") or "http://127.0.0.1:8787").rstrip("/")
+    body = json.dumps({"relay_url": cfg["fixed_url"].rstrip("/")}).encode("utf-8")
+    req = urllib.request.Request(local + "/rendezvous/publish",
+                                 method="POST", data=body)
+    req.add_header("Content-Type", "application/json")
+    rv = cfg.get("rendezvous") or {}
+    token_env = rv.get("admin_token_env") or "RELAY_ADMIN_TOKEN"
+    if os.environ.get(token_env):
+        req.add_header("Authorization", "Bearer " + os.environ[token_env])
+    with urllib.request.urlopen(req, timeout=15) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
 def ensure(cfg, config_path=DEFAULT_CONFIG, wait_seconds=25, health_fn=health,
            spawn_fn=spawn_detached, duckdns_fn=duckdns_update, sleep_fn=time.sleep):
     validate_config(cfg)
@@ -244,6 +262,10 @@ def ensure(cfg, config_path=DEFAULT_CONFIG, wait_seconds=25, health_fn=health,
     result["fixed_ok"], result["fixed"] = fixed_ok, fixed_detail
 
     if fixed_ok:
+        try:
+            result["board"] = publish_board(cfg)
+        except Exception as e:
+            result["board_error"] = type(e).__name__
         try:
             pointer = publish_pointer(cfg)
             if pointer:

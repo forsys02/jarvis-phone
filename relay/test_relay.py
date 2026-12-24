@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Round-trip test: real HTTP server, pairing -> task -> result."""
+import base64
 import hashlib
 import hmac
 import json
@@ -72,12 +73,12 @@ class RelayTest(unittest.TestCase):
         status, body = call(self.base, "GET", "/health")
         self.assertEqual(status, 200)
         self.assertTrue(body["ok"])
-        self.assertEqual(body["version"], "0.10.9")
-        self.assertEqual(body["blueprint_version"], "0.10.15")
-        self.assertEqual(body["space_prompt_version"], "0.10.15")
+        self.assertEqual(body["version"], "0.10.10")
+        self.assertEqual(body["blueprint_version"], "0.10.16")
+        self.assertEqual(body["space_prompt_version"], "0.10.16")
         self.assertTrue(body["update_manifest_url"].endswith("/MANIFEST.json"))
         cap = body["capabilities"]
-        self.assertEqual(cap["catalog_version"], "0.10.15")
+        self.assertEqual(cap["catalog_version"], "0.10.16")
         for group in ("screen", "system", "routines"):
             self.assertIn(group, cap)
         self.assertIn("search", cap["screen"])
@@ -663,6 +664,155 @@ class LiveStatusTest(unittest.TestCase):
             status = relay.status()
             self.assertEqual(status["online_devices"], 1)
             self.assertEqual(len(status["devices"]), 2)
+
+
+class FakeBoard:
+    """게시판 가짜: 익명 계정 발급과 자기 칸 게시만 흉내낸다."""
+
+    def __init__(self, fail=False):
+        self.base_url = "https://board.example.com"
+        self.fail = fail
+        self.accounts = 0
+        self.cells = {}
+
+    def pointer_url(self, uid):
+        return "%s/pointers/%s.json" % (self.base_url, uid)
+
+    def create_account(self):
+        if self.fail:
+            raise RuntimeError("board_down")
+        self.accounts += 1
+        return {"uid": "uid%d" % self.accounts,
+                "refresh_token": "refresh-%d" % self.accounts}
+
+    def publish(self, uid, refresh_token, value):
+        if self.fail:
+            raise RuntimeError("board_down")
+        assert refresh_token == "refresh-" + uid[3:]
+        assert isinstance(value, str) and len(value) <= 4096
+        self.cells[uid] = value
+        return True
+
+
+def decrypt_board_pointer(device_token, pointer):
+    """폰과 같은 유도/복호화 (Java AES/GCM과 같은 규격인지 교차 확인용)."""
+    token_hash = hashlib.sha256(device_token.encode()).digest()
+    enc_key = hashlib.sha256(token_hash + b"nyangson-board-v2").digest()
+    nonce = base64.b64decode(pointer["nonce"])
+    ct_tag = base64.b64decode(pointer["ct"])
+    ct, tag = ct_tag[:-16], ct_tag[-16:]
+    words = relay_mod._aes256_round_keys(enc_key)
+    h_int = int.from_bytes(
+        relay_mod._aes256_encrypt_block(words, b"\0" * 16), "big")
+    aad = ("nyangson-rendezvous-v2\n%s\n%d\n%d" % (
+        pointer["pair_id"], pointer["seq"], pointer["issued_at"])).encode()
+    s = relay_mod._ghash(h_int, aad, ct)
+    mask = int.from_bytes(relay_mod._aes256_encrypt_block(
+        words, nonce + b"\0\0\0\x01"), "big")
+    assert (s ^ mask).to_bytes(16, "big") == tag, "gcm tag mismatch"
+    plain = bytearray()
+    counter = 2
+    for i in range(0, len(ct), 16):
+        stream = relay_mod._aes256_encrypt_block(
+            words, nonce + counter.to_bytes(4, "big"))
+        plain.extend(b ^ k for b, k in zip(ct[i:i + 16], stream))
+        counter += 1
+    return bytes(plain).decode()
+
+
+class BoardTest(unittest.TestCase):
+    def make_relay(self, board):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        return relay_mod.Relay(os.path.join(tmp.name, "data.json"),
+                               board_client=board)
+
+    def test_aes_gcm_known_vector(self):
+        out = relay_mod.aes_gcm_encrypt(bytes(32), bytes(12), bytes(16), b"")
+        self.assertEqual(
+            out.hex(),
+            "cea7403d4d606b6e074ec5d3baf39d18"
+            "d0d1c8a799996bf0265b98b5d48ab919")
+
+    def test_pair_new_defaults_to_board_and_publishes_encrypted(self):
+        board = FakeBoard()
+        relay = self.make_relay(board)
+        created = relay.pair_new(relay_url="https://tunnel.example.com")
+        self.assertTrue(created["rendezvous_url"].startswith(
+            "https://board.example.com/pointers/uid"))
+        self.assertIn("&rendezvous=", created["pairing_link"])
+        claimed, err = relay.pair_claim(created["code"], "phone")
+        self.assertIsNone(err)
+        self.assertEqual(claimed["rendezvous_url"],
+                         created["rendezvous_url"])
+        outcome = relay.publish_board_pointer(
+            created["pair_id"], "https://new-tunnel.example.com")
+        self.assertTrue(outcome["published"])
+        cell = board.cells["uid1"]
+        self.assertNotIn("new-tunnel", cell)  # 주소는 암호문으로만
+        pointer = json.loads(cell)
+        self.assertEqual(pointer["v"], 2)
+        # 서명 검증 (폰 방식)
+        key = hashlib.sha256(claimed["device_token"].encode()).digest()
+        message = "nyangson-rendezvous-v2\n%s\n%d\n%d\n%s\n%s" % (
+            pointer["pair_id"], pointer["seq"], pointer["issued_at"],
+            pointer["nonce"], pointer["ct"])
+        self.assertEqual(
+            pointer["sig"],
+            hmac.new(key, message.encode(), hashlib.sha256).hexdigest())
+        self.assertEqual(
+            decrypt_board_pointer(claimed["device_token"], pointer),
+            "https://new-tunnel.example.com")
+        health = relay.health()
+        self.assertTrue(health["board"]["enabled"])
+        self.assertEqual(health["board"]["pairs_with_board"], 1)
+        self.assertIsNotNone(health["board"]["last_published_at"])
+        # 상태 파일 권한 600 (refresh token 보호)
+        mode = os.stat(relay.store.path).st_mode & 0o777
+        self.assertEqual(mode, 0o600)
+
+    def test_board_down_pairing_still_works(self):
+        relay = self.make_relay(FakeBoard(fail=True))
+        created = relay.pair_new(relay_url="https://tunnel.example.com")
+        self.assertNotIn("rendezvous_url", created)
+        claimed, err = relay.pair_claim(created["code"], "phone")
+        self.assertIsNone(err)
+        self.assertIsNone(claimed["rendezvous_url"])
+
+    def test_explicit_rendezvous_respected(self):
+        board = FakeBoard()
+        relay = self.make_relay(board)
+        created = relay.pair_new(
+            relay_url="https://tunnel.example.com",
+            rendezvous_url="https://me.github.io/rendezvous.json")
+        self.assertEqual(created["rendezvous_url"],
+                         "https://me.github.io/rendezvous.json")
+        claimed, err = relay.pair_claim(created["code"], "phone")
+        self.assertIsNone(err)
+        pointer, err = relay.rendezvous_pointer(
+            "https://new.example.com", created["pair_id"])
+        self.assertIsNone(err)
+        self.assertEqual(pointer["v"], 1)  # v1 파일 게시 호환 유지
+        self.assertTrue(pointer["board"]["published"])  # 게시판에도 함께
+        pair = relay.store.data["pairs"][created["pair_id"]]
+        self.assertEqual(pair["rendezvous_url"],
+                         "https://me.github.io/rendezvous.json")
+
+    def test_publish_all_only_stale_or_changed(self):
+        board = FakeBoard()
+        relay = self.make_relay(board)
+        created = relay.pair_new()
+        relay.pair_claim(created["code"], "phone")
+        first = relay.publish_all_board("https://a.example.com")
+        self.assertEqual(first["published"], 1)
+        again = relay.publish_all_board("https://a.example.com")
+        self.assertEqual(again["published"], 0)  # 낡지 않았고 주소 같음
+        changed = relay.publish_all_board("https://b.example.com")
+        self.assertEqual(changed["published"], 1)  # 주소 변경
+        forced = relay.publish_all_board("https://b.example.com", force=True)
+        self.assertEqual(forced["published"], 1)
+        seqs = [json.loads(board.cells["uid1"])["seq"]]
+        self.assertEqual(seqs, [3])  # 단조 증가
 
 
 if __name__ == "__main__":

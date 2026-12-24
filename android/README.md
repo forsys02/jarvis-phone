@@ -1,4 +1,4 @@
-# 냥손 (Nyangson) 0.10.8 — 자비스 폰 단계1
+# 냥손 (Nyangson) 0.10.9 — 자비스 폰 단계1
 
 설계: `~/workspace/proactivity/jarvis-phone-only-design-20261223.md` 단계1
 (페어링 + snapshot + 승인된 탭/직접입력/검색한큐/두번째큐/스크롤/배치 + 시스템/루틴 + page2 부스터). page2 내장 ADB 의존성(libadb-android/spake2/BouncyCastle 최소 부분)은 빌드 시 버전+SHA-256 고정으로 내려받아 검증한다(저장소 미포함). Java 단일 패키지
@@ -7,7 +7,7 @@
 ## 빌드
 
 ```sh
-./build.sh   # 출력: ../dist/nyangson-0.10.8.apk + ../docs/ 복사 + MANIFEST sha256 갱신
+./build.sh   # 출력: ../dist/nyangson-0.10.9.apk + ../docs/ 복사 + MANIFEST sha256 갱신
 ```
 
 - SDK `~/android-tools/sdk` (build-tools 36, platforms android-37.0), JDK `~/android-tools/jdk`
@@ -96,32 +96,37 @@ POST {relay}/tasks/{id}/result      Authorization: Bearer <device_token>
 - 구매·결제·삭제·송금·비밀번호 위험 가드는 설치 모드에서도 그대로 고정됩니다. 제한된 설정 허용·설치 확인·지문/PIN은 본인이 직접 누릅니다.
 - 만료·상한 도달·사용자 중지 시 자동 폐기되고, 상시 알림과 앱 상태에 남은 시간이 표시됩니다.
 
-### 랑데부 포인터 — VM 리셋·주소 변경 자동 재연결 (0.7.0)
+### 랑데부 게시판 — VM 리셋·주소 변경 자동 재연결 (0.7.0, 게시판 기본값)
 
 VM이 교체되거나 무료 퀵터널 주소가 바뀌면 폰은 옛 주소만 두드리게 됩니다.
 랑데부 포인터는 그때 재페어링·탭 없이 스스로 갈아타는 장치입니다.
 
-- Muse가 고정 공개 주소(내 도메인 정적 파일, 자기 GitHub Pages 등, 추측하기
-  어려운 파일명 권장)에 서명된 포인터 JSON 하나를 게시합니다. 포인터에는
-  현재 릴레이 주소·pair_id·순번(seq)·발급 시각·HMAC 서명만 들어갑니다.
-- 페어링 링크에 `rendezvous` 주소가 포함되면 냥손이 자동으로 저장합니다
-  (`POST /pair/new {relay_url, rendezvous_url}` 또는 `RELAY_RENDEZVOUS_URL`).
+- 기본값은 제작자 운영 Firebase 게시판입니다. 랑데부 게시판은 제작자가 운영하는 Firebase RTDB(nyangson-board)입니다. 서명+AES-GCM 암호화된 주소 쪽지만 중계하고 작업·결과 데이터는 폰과 릴레이가 직접 주고받으며, 쪽지는 암호문이라 게시판 운영자도 릴레이 주소를 볼 수 없습니다. 페어링마다 익명 계정을 만들어 자기 칸에만 쓰므로 가입·도메인·결제가 필요 없습니다. 게시판이 닿지 않아도 페어링 자체는 성공하고, RELAY_BOARD=0으로 끌 수 있습니다.
+  릴레이가 페어링마다 익명 계정 칸을 만들고, 현재 릴레이 주소를
+  AES-GCM으로 암호화한 쪽지(pair_id·seq·발급 시각·HMAC 서명 포함)를
+  게시합니다. 내 도메인 정적 파일/GitHub Pages에 v1 평문 서명 JSON을
+  게시하는 방식도 옵션으로 남아 있습니다.
+- `POST /pair/new`가 기본으로 게시판 칸을 만들어 페어링 링크에
+  `rendezvous` 주소로 넣습니다. `rendezvous_url`을 명시하거나
+  `RELAY_RENDEZVOUS_URL`을 설정하면 그 고정 포인터를 존중합니다.
+  이미 페어링된 폰은 hello 응답의 `rendezvous_url`을 저장해
+  재페어링 없이 게시판으로 마이그레이션됩니다.
   이미 페어링된 폰은 `nyangson://rendezvous?pointer=<고정 주소>` 링크 탭이나
   냥손의 “복사한 랑데부 주소로 자동 재연결 켜기” 버튼으로 재페어링 없이 켭니다.
 - 폰 폴링이 연속 3회 실패하면(백오프 2→4→8→16→30초) 냥손이 고정 주소를
   인증 헤더 없이 읽어 서명·pair_id·seq 단조 증가·7일 신선도를 검증하고,
   통과할 때만 릴레이 주소만 교체합니다. 기기 토큰은 `relay_data.json`에
   살아 있어 그대로 씁니다. 검증 실패 시 주소는 바꾸지 않습니다.
-- 서명 키는 SHA-256(device_token)이라 새 비밀을 저장하지 않습니다. 공개
-  포인터 파일을 쓸 수 있는 사람도 서명을 위조해 폰을 가짜 릴레이로
-  돌릴 수 없습니다(토큰 유출 방지). 포인터에는 릴레이 주소가 보이므로
-  주소 자체를 비밀로 취급하지 마세요. 인증은 토큰이 맡습니다.
-- Muse 쪽 의무: VM 부팅 직후, 터널 주소가 바뀔 때마다, 그리고 하루 1회
-  정도 `python3 tools/rendezvous_pointer.py --relay-url <현재 공개 주소>
-  --out rendezvous.json`으로 새 포인터를 발급해 고정 주소에 다시 게시합니다.
-  게시 전까지 폰은 옛 주소와 포인터를 백오프로 계속 확인하므로, 게시되는
-  순간 탭 0번으로 붙습니다. 고정 도메인 주소가 여전히 1순위이고, 랑데부는
-  퀵터널·VM 리셋 상황의 안전망입니다.
+- 서명 키는 SHA-256(device_token)이고 암호 키도 거기서 유도합니다.
+  게시판 칸은 익명 계정 본인만 쓸 수 있고, 남이 쪽지를 덮어써도
+  서명·복호화가 실패해 폰은 주소를 바꾸지 않습니다. v1 파일 포인터는
+  릴레이 주소가 보이므로 주소 자체를 비밀로 취급하지 마세요.
+- 게시 시점: 릴레이 시작 시(공개 주소를 알 때), claim 완료 후,
+  주소 변경 시 `POST /rendezvous/pointer`(게시판에도 함께 게시),
+  그리고 하루 1회 자동 재게시(신선도 7일). keepalive에서는
+  `POST /rendezvous/publish`나 `relay.py --publish-board <주소>`를
+  부르면 낡은 쪽지만 다시 게시합니다. v1 파일 포인터는
+  `tools/rendezvous_pointer.py`로 발급해 고정 주소에 게시합니다.
 - 한계: `relay_data.json` 자체가 사라지면 토큰이 죽어 재페어링이 필요합니다.
   데이터 파일은 홈 폴더에 두고 백업하세요. 포인터가 7일 넘게 갱신되지
   않으면 폰은 낡은 포인터를 거부합니다(옛 터널 주소 재사용 공격 방지).
