@@ -313,13 +313,21 @@ final class JobExecutor {
                 step.put("video_id", videoId);
                 break;
             }
-            case "notify": case "media_play_pause": {
+            case "notify": {
                 String text = payload.optString("text", "").trim();
                 if (text.isEmpty()) throw new IllegalArgumentException("notify_needs_text");
                 step.put("action", action);
                 step.put("text", text);
                 break;
             }
+            case "media_play_pause": case "media_play": case "media_pause":
+            case "media_next": case "media_previous": case "media_stop":
+            case "media_fast_forward": case "media_rewind":
+            case "media_volume_up": case "media_volume_down":
+            case "media_volume_mute":
+                // 미디어 버튼은 payload가 필요 없다(text 요구 금지).
+                step.put("action", action);
+                break;
             case "booster_status":
                 step.put("action", action);
                 break;
@@ -672,6 +680,11 @@ final class JobExecutor {
             case "wait": case "wait_text": case "wait_package": case "snapshot":
             case "checkpoint": case "volume_set": case "brightness_set":
             case "notify": case "flashlight_on": case "flashlight_off":
+            case "media_play_pause": case "media_play": case "media_pause":
+            case "media_next": case "media_previous": case "media_stop":
+            case "media_fast_forward": case "media_rewind":
+            case "media_volume_up": case "media_volume_down":
+            case "media_volume_mute":
             case "youtube_play": case "dnd_on": case "dnd_off":
             case "search_text": case "tap_best": case "scroll_find_tap":
                 return 0;
@@ -726,6 +739,11 @@ final class JobExecutor {
             case "dnd_on": case "dnd_off": case "volume_set": case "brightness_set":
             case "flashlight_on": case "flashlight_off": case "youtube_play":
             case "notify":
+            case "media_play_pause": case "media_play": case "media_pause":
+            case "media_next": case "media_previous": case "media_stop":
+            case "media_fast_forward": case "media_rewind":
+            case "media_volume_up": case "media_volume_down":
+            case "media_volume_mute":
             case "booster_status": case "booster_open": case "adb_pair":
             case "adb_connect": case "adb_shell": case "adb_grant_self":
             case "wireless_debug_on": case "wireless_debug_off":

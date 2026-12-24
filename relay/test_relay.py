@@ -109,12 +109,12 @@ class RelayTest(unittest.TestCase):
             self.relay.admin_token = None
         self.assertEqual(status, 200)
         self.assertTrue(body["ok"])
-        self.assertEqual(body["version"], "0.10.43")
-        self.assertEqual(body["blueprint_version"], "0.10.55")
-        self.assertEqual(body["space_prompt_version"], "0.10.55")
+        self.assertEqual(body["version"], "0.10.44")
+        self.assertEqual(body["blueprint_version"], "0.10.56")
+        self.assertEqual(body["space_prompt_version"], "0.10.56")
         self.assertTrue(body["update_manifest_url"].endswith("/MANIFEST.json"))
         cap = body["capabilities"]
-        self.assertEqual(cap["catalog_version"], "0.10.55")
+        self.assertEqual(cap["catalog_version"], "0.10.56")
         for group in ("screen", "system", "routines"):
             self.assertIn(group, cap)
         self.assertIn("search", cap["screen"])
@@ -245,7 +245,7 @@ class RelayTest(unittest.TestCase):
         finally:
             self.relay.admin_token = None
 
-    def test_control_media_play_pause_queues_task(self):
+    def test_control_media_buttons_queue_and_report_result(self):
         created, claimed = self.pair()
         device = claimed["device_token"]
         self.relay.admin_token = "admin-test"
@@ -255,21 +255,60 @@ class RelayTest(unittest.TestCase):
             self.assertEqual(status, 200)
             self.assertIn("빠른 실행", ui["html"])
             self.assertIn("mediaPlayPause", ui["html"])
+            for action in relay_mod.MEDIA_ACTIONS:
+                self.assertIn('data-media="%s"' % action, ui["html"])
             # 쇼케이스 팔레트·볼륨 버튼 디자인 토큰 (2026-12-25)
             for token in ("--bg:#fbf8f3", "blur(95px)", "backdrop-filter:blur(14px)",
                           "button.quick", "var(--accent-glow)", 'class="orb a"',
                           "card t-orange"):
                 self.assertIn(token, ui["html"])
-            status, result = call(self.base, "POST", "/control/action",
-                                  {"action": "media_play_pause"},
-                                  token="admin-test")
-            self.assertEqual(status, 200)
-            self.assertTrue(result["queued"])
-            status, nxt = call(self.base, "GET", "/tasks/next?timeout=2",
+            # 모든 미디어 액션이 큐에 들어가고 allowed_actions에 있다.
+            for action in relay_mod.MEDIA_ACTIONS:
+                status, result = call(
+                    self.base, "POST", "/control/action",
+                    {"action": action, "payload": {"wait_seconds": 0}},
+                    token="admin-test")
+                self.assertEqual(status, 200, action)
+                self.assertTrue(result["queued"], action)
+                self.assertEqual(result["action"], action)
+                status, nxt = call(self.base, "GET", "/tasks/next?timeout=2",
+                                   token=device)
+                self.assertEqual(status, 200)
+                self.assertEqual(nxt["action"], action)
+                self.assertEqual(nxt["payload"], {})
+                self.assertIn(action, nxt["allowed_actions"])
+            # 모르는 미디어 액션은 거부한다.
+            status, err = call(self.base, "POST", "/control/action",
+                               {"action": "media_eject"},
+                               token="admin-test")
+            self.assertEqual(status, 400)
+            self.assertEqual(err["error"], "unknown_control_action")
+            # 결과까지 기다려 done과 폰 결과 요약을 돌려준다.
+            def phone():
+                st, nxt = call(self.base, "GET", "/tasks/next?timeout=5",
                                token=device)
+                if st != 200:
+                    return
+                call(self.base, "POST",
+                     "/tasks/%s/result" % nxt["id"],
+                     {"ok": True,
+                      "result": {"ok": True, "steps": [
+                          {"action": nxt["action"], "ok": True,
+                           "dispatched": True, "verified": True,
+                           "music_active_after": True}]}},
+                     token=device)
+            t = threading.Thread(target=phone, daemon=True)
+            t.start()
+            status, result = call(self.base, "POST", "/control/action",
+                                  {"action": "media_next"},
+                                  token="admin-test")
+            t.join(timeout=5)
             self.assertEqual(status, 200)
-            self.assertEqual(nxt["action"], "media_play_pause")
-            self.assertIn("media_play_pause", nxt["allowed_actions"])
+            self.assertEqual(result["status"], "done")
+            self.assertTrue(result["ok"])
+            self.assertFalse(result["queued"])
+            self.assertTrue(
+                result["result"]["steps"][0]["verified"])
         finally:
             self.relay.admin_token = None
 

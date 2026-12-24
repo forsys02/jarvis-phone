@@ -20,7 +20,7 @@
 //   controlAction(action, payload): Promise<any>
 //     -> POST http://127.0.0.1:8787/control/action {action, payload}
 //        action 허용목록: state/pair_new/pairs_cleanup/
-//        autoupdate_check/rendezvous_publish (릴레이도 다시 검증한다)
+//        autoupdate_check/rendezvous_publish/media_* (릴레이도 다시 검증한다)
 //   getKeepaliveStatus(): Promise<{ installed: boolean,
 //     enabled?: boolean, every?: string } | null>
 //     -> 백엔드가 크론 정의 사본(~/workspace/cron.d,

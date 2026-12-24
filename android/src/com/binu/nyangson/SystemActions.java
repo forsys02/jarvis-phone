@@ -39,7 +39,12 @@ final class SystemActions {
             case "flashlight_off": return flashlight(ctx, false);
             case "youtube_play": return youtube(ctx, step);
             case "notify": return notify(ctx, step.optString("text", ""));
-            case "media_play_pause": return mediaPlayPause(ctx);
+            case "media_play_pause": case "media_play": case "media_pause":
+            case "media_next": case "media_previous": case "media_stop":
+            case "media_fast_forward": case "media_rewind":
+            case "media_volume_up": case "media_volume_down":
+            case "media_volume_mute":
+                return mediaKey(ctx, action);
             // page2 고급 부스터: 기본 빌드에는 코드가 없어 booster_not_included,
             // 부스터 빌드에서는 앱 허용 토글(기본 OFF) 게이트를 거친다.
             case "booster_status": case "booster_open":
@@ -76,15 +81,91 @@ final class SystemActions {
         }
     }
 
-    private static JSONObject mediaPlayPause(Context ctx) throws Exception {
+    /**
+     * 각종 미디어 버튼 시뮬레이션. 재생 계열은 활성 미디어 세션으로
+     * KEYCODE_MEDIA_* DOWN/UP을 보내고, 볼륨 계열은 STREAM_MUSIC을
+     * 직접 조절한다(볼륨 키는 미디어 세션 키가 아니다).
+     * 활성 세션이 없으면 재생 계열은 아무 일도 없을 수 있어
+     * music_active 전/후와 verified로 정직하게 보고한다.
+     */
+    private static JSONObject mediaKey(Context ctx, String action)
+            throws Exception {
         AudioManager am = ctx.getSystemService(AudioManager.class);
         boolean before = am.isMusicActive();
+        int keyCode;
+        String keyName;
+        switch (action) {
+            case "media_play_pause":
+                keyCode = KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE;
+                keyName = "KEYCODE_MEDIA_PLAY_PAUSE"; break;
+            case "media_play":
+                keyCode = KeyEvent.KEYCODE_MEDIA_PLAY;
+                keyName = "KEYCODE_MEDIA_PLAY"; break;
+            case "media_pause":
+                keyCode = KeyEvent.KEYCODE_MEDIA_PAUSE;
+                keyName = "KEYCODE_MEDIA_PAUSE"; break;
+            case "media_next":
+                keyCode = KeyEvent.KEYCODE_MEDIA_NEXT;
+                keyName = "KEYCODE_MEDIA_NEXT"; break;
+            case "media_previous":
+                keyCode = KeyEvent.KEYCODE_MEDIA_PREVIOUS;
+                keyName = "KEYCODE_MEDIA_PREVIOUS"; break;
+            case "media_stop":
+                keyCode = KeyEvent.KEYCODE_MEDIA_STOP;
+                keyName = "KEYCODE_MEDIA_STOP"; break;
+            case "media_fast_forward":
+                keyCode = KeyEvent.KEYCODE_MEDIA_FAST_FORWARD;
+                keyName = "KEYCODE_MEDIA_FAST_FORWARD"; break;
+            case "media_rewind":
+                keyCode = KeyEvent.KEYCODE_MEDIA_REWIND;
+                keyName = "KEYCODE_MEDIA_REWIND"; break;
+            case "media_volume_up":
+            case "media_volume_down":
+            case "media_volume_mute": {
+                int direction = "media_volume_up".equals(action)
+                        ? AudioManager.ADJUST_RAISE
+                        : "media_volume_down".equals(action)
+                        ? AudioManager.ADJUST_LOWER
+                        : AudioManager.ADJUST_TOGGLE_MUTE;
+                int volBefore = am.getStreamVolume(AudioManager.STREAM_MUSIC);
+                am.adjustStreamVolume(AudioManager.STREAM_MUSIC, direction, 0);
+                int volAfter = am.getStreamVolume(AudioManager.STREAM_MUSIC);
+                int max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+                return ok(action, true)
+                        .put("dispatched", true)
+                        .put("verified", volAfter != volBefore
+                                || "media_volume_mute".equals(action))
+                        .put("volume_before", volBefore)
+                        .put("volume_after", volAfter)
+                        .put("volume_max", max)
+                        .put("volume_percent", max > 0
+                                ? Math.round(volAfter * 100f / max) : 0)
+                        .put("music_active_before", before)
+                        .put("music_active_after", am.isMusicActive());
+            }
+            default:
+                throw new IllegalArgumentException(
+                        "unknown_media_action: " + action);
+        }
         long now = android.os.SystemClock.uptimeMillis();
         am.dispatchMediaKeyEvent(new KeyEvent(now, now,
-                KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, 0));
+                KeyEvent.ACTION_DOWN, keyCode, 0));
         am.dispatchMediaKeyEvent(new KeyEvent(now, now,
-                KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, 0));
-        return ok("media_play_pause", true)
+                KeyEvent.ACTION_UP, keyCode, 0));
+        // 재생/일시정지 계열은 상태가 실제로 바뀌는지 짧게 확인한다.
+        boolean verified = false;
+        if ("media_play_pause".equals(action)
+                || "media_play".equals(action)
+                || "media_pause".equals(action)
+                || "media_stop".equals(action)) {
+            boolean want = "media_play".equals(action)
+                    || ("media_play_pause".equals(action) && !before);
+            verified = awaitState(() -> am.isMusicActive() == want, 800);
+        }
+        return ok(action, true)
+                .put("key", keyName)
+                .put("dispatched", true)
+                .put("verified", verified)
                 .put("music_active_before", before)
                 .put("music_active_after", am.isMusicActive());
     }

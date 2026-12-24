@@ -34,6 +34,17 @@ const CONTROL_ACTIONS = [
   "pairs_cleanup",
   "autoupdate_check",
   "rendezvous_publish",
+  "media_play_pause",
+  "media_play",
+  "media_pause",
+  "media_next",
+  "media_previous",
+  "media_stop",
+  "media_fast_forward",
+  "media_rewind",
+  "media_volume_up",
+  "media_volume_down",
+  "media_volume_mute",
 ] as const;
 
 const STALE_AFTER_SECONDS = 120;
