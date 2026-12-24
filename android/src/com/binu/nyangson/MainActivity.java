@@ -157,6 +157,13 @@ public class MainActivity extends Activity {
         root.addView(wizardHint);
 
         root.addView(button("4. 배터리 최적화 예외 요청", v -> requestBatteryExemption()));
+        root.addView(button("5. 다른 앱 위에 표시 허용 (앱 앞으로 끌어오기)", v -> {
+            try {
+                startActivity(new android.content.Intent(
+                        android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                        android.net.Uri.parse("package:" + getPackageName())));
+            } catch (Exception ignored) {}
+        }));
 
         TextView installLabel = new TextView(this);
         installLabel.setText("설치 도움 (설치 모드 허가증)");

@@ -527,6 +527,7 @@ final class SystemActions {
                 Settings.System.SCREEN_BRIGHTNESS_MODE, 0)
                 == Settings.System.SCREEN_BRIGHTNESS_MODE_AUTOMATIC);
         o.put("write_settings_granted", Settings.System.canWrite(ctx));
+        o.put("overlay_granted", Settings.canDrawOverlays(ctx));
         return o;
     }
 
