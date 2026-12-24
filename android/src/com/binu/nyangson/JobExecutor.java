@@ -523,7 +523,16 @@ final class JobExecutor {
                 }
             }
             if (hand == null && needsHand) {
-                throw new IllegalStateException("accessibility_off");
+                // 업데이트 직후에는 설정은 켜져 있어도 서비스 바인딩이 늦을 수 있다.
+                long deadline = System.currentTimeMillis() + 15000;
+                while (hand == null && System.currentTimeMillis() < deadline) {
+                    Thread.sleep(300);
+                    hand = HandService.instance;
+                }
+                if (hand == null) {
+                    throw new IllegalStateException("accessibility_off settings_enabled="
+                            + Config.accessibilityEnabled(ctx));
+                }
             }
 
             for (int i = 0; i < steps.length(); i++) {
