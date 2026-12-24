@@ -36,7 +36,7 @@
       "page_url": "https://github.com/forsys02/jarvis-phone/blob/main/tools/diagnose.py",
       "usage": "python3 diagnose.py (JSON 한 덩어리 출력, 문제·완료 보고에 첨부)",
       "safety": "읽기 전용, 비밀 값 출력 금지(존재·권한만), 릴레이가 죽어도 동작",
-      "sha256": "7f14e5244693fd962bafe355751333d5cb04b11410984e1286e9f31ef161417b"
+      "sha256": "d84b50c0380f8cfdec30422c35f399f128de81d3c2ea9002fca752c4a6c39c7e"
     },
     {
       "id": "hometax",
@@ -59,6 +59,17 @@
       "usage": "템플릿을 읽고 자기 값은 인자/환경변수로만 넣어 실행",
       "safety": "최종 비밀번호 화면까지만 준비, 발행·비밀번호는 사람 직접",
       "sha256": "071a8f34db9ee456845bf9c862f056e5f52c30ab4849998d8e680c998d6ed180"
+    },
+    {
+      "id": "install",
+      "name": "냥손 소스 복제 설치",
+      "author": "구름이",
+      "path": "tools/install.py",
+      "raw_url": "https://raw.githubusercontent.com/forsys02/jarvis-phone/main/tools/install.py",
+      "page_url": "https://github.com/forsys02/jarvis-phone/blob/main/tools/install.py",
+      "usage": "python3 install.py (설치 지도 규격 파일 트리 배치+릴레이 기동+health 확인, 크론 본문·다음 단계 JSON 출력)",
+      "safety": "서명 MANIFEST 검증+파일별 sha256 대조 후에만 배치, 데이터·페어링·토큰 보존, 비밀 값 출력 금지, 멱등",
+      "sha256": "53da0b9de4f628b9c5325d83e0ada9eb9285659babe55e79b2993ae413b43c83"
     },
     {
       "id": "kakao_notify",

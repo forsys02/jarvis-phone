@@ -515,6 +515,9 @@ def diagnose(home=None, env=None, port=None, manifest_url=DEFAULT_MANIFEST,
             "diagnose": hash_check(
                 config_dir / "diagnose.py", "diagnose_sha256",
                 label="diagnose"),
+            "install": hash_check(
+                config_dir / "install.py", "install_sha256",
+                label="install"),
         },
         "public": {
             "public_url": state.get("public_url"),

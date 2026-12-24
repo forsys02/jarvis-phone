@@ -218,6 +218,15 @@ class Sync:
             self.changed.append("docs/diagnose.py")
             if not self.check:
                 diag_dist.write_bytes(diag_bytes)
+        # 설치 스크립트 배포본: 소스 복제 설치 본체. tools/install.py가
+        # 원본, docs/ 복사본은 생성 파일.
+        inst_bytes = (ROOT / "tools/install.py").read_bytes()
+        inst_sha = hashlib.sha256(inst_bytes).hexdigest()
+        inst_dist = ROOT / "docs/install.py"
+        if not inst_dist.exists() or inst_dist.read_bytes() != inst_bytes:
+            self.changed.append("docs/install.py")
+            if not self.check:
+                inst_dist.write_bytes(inst_bytes)
         # 퀵터널 감독자 배포본: 설치 시 한 줄로 내려받아 1분 cron에 건다.
         sup_bytes = (ROOT / "tools/tunnel_supervisor.py").read_bytes()
         sup_sha = hashlib.sha256(sup_bytes).hexdigest()
@@ -246,6 +255,8 @@ class Sync:
             "keepalive_sha256": keep_sha,
             "diagnose_url": "diagnose.py",
             "diagnose_sha256": diag_sha,
+            "install_url": "install.py",
+            "install_sha256": inst_sha,
             "supervisor_url": "tunnel_supervisor.py",
             "supervisor_sha256": sup_sha,
         })

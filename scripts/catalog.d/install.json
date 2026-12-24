@@ -1,0 +1,1 @@
+{"author":"구름이","id":"install","name":"냥손 소스 복제 설치","path":"tools/install.py","safety":"서명 MANIFEST 검증+파일별 sha256 대조 후에만 배치, 데이터·페어링·토큰 보존, 비밀 값 출력 금지, 멱등","usage":"python3 install.py (설치 지도 규격 파일 트리 배치+릴레이 기동+health 확인, 크론 본문·다음 단계 JSON 출력)"}

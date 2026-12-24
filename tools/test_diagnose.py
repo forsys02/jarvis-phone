@@ -48,7 +48,7 @@ def make_home(td):
         "beacon": {"published": 1, "skipped": 0, "failed": 0},
     }))
     for name in ("bootstrap_relay.py", "keepalive.py",
-                 "tunnel_supervisor.py", "diagnose.py"):
+                 "tunnel_supervisor.py", "diagnose.py", "install.py"):
         (config / name).write_text("# %s\n" % name)
     # 실제 런타임 사본은 주기별 하위 폴더 아래에 놓인다.
     cron = home / "workspace" / "cron.d" / "minutely"
