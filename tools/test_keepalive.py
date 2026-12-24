@@ -14,6 +14,11 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 KEEPALIVE = HERE / "keepalive.py"
 
+import sys as _sys
+_sys.path.insert(0, str(HERE))
+import bootstrap_relay as _boot
+import keepalive as _keep
+
 
 class HealthHandler(BaseHTTPRequestHandler):
     def do_GET(self):
@@ -36,6 +41,23 @@ def run_keepalive(port, config_dir, bootstrap=None):
     started = time.monotonic()
     proc = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=30)
     return proc, time.monotonic() - started
+
+
+class CandidateSyncTest(unittest.TestCase):
+    def test_candidate_list_matches_bootstrap(self):
+        self.assertEqual(_keep.DEFAULT_RELAY_CANDIDATES,
+                         _boot.DEFAULT_RELAY_CANDIDATES)
+        self.assertIn("jarvis-phone-relay/relay.py",
+                      _keep.DEFAULT_RELAY_CANDIDATES)
+
+    def test_find_jarvis_phone_relay_dir(self):
+        with tempfile.TemporaryDirectory() as td:
+            home = Path(td)
+            real = home / "jarvis-phone-relay/relay.py"
+            real.parent.mkdir(parents=True)
+            real.write_text("# real\n")
+            (real.parent / "relay_data.json").write_text("{}")
+            self.assertEqual(_keep.find_default_relay({}, home), real)
 
 
 class KeepaliveTest(unittest.TestCase):

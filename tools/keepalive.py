@@ -35,6 +35,47 @@ HEALTH_TIMEOUT = 2.0
 BOOTSTRAP_TIMEOUT = 45.0
 RECHECK_SECONDS = 10.0
 
+# bootstrap_relay.py의 DEFAULT_RELAY_CANDIDATES와 반드시 동일하게
+# 유지한다(테스트로 고정). 죽은 릴레이 복구 때 여기서 찾은 설치본을
+# --relay-path로 bootstrap에 명시해, 후보 목록이 어긋나 복구가
+# 실패하는 일을 막는다(2026-12-25 ~/jarvis-phone-relay/ 누락 실측).
+DEFAULT_RELAY_CANDIDATES = (
+    "jarvis-phone-relay/relay.py",
+    ".config/nyangson/relay.py",
+    "workspace/jarvis-phone-relay/relay.py",
+    "workspace/nyangson/relay.py",
+    "workspace/jarvis-phone/relay/relay.py",
+    "nyangson/relay.py",
+    "jarvis-phone/relay/relay.py",
+    "relay.py",
+)
+
+
+def find_default_relay(env=None, home=None):
+    """bootstrap과 같은 규칙: 환경변수 명시 경로 우선, 그 외에는
+    relay_data.json(2점)+run-relay.sh(1점) 증거 점수, 동점은 후보 순서."""
+    env = os.environ if env is None else env
+    home = Path(home) if home else Path.home()
+    for key in ("NYANGSON_RELAY_PATH", "RELAY_PATH"):
+        if env.get(key):
+            explicit = Path(env[key]).expanduser()
+            if explicit.is_file():
+                return explicit
+    existing = [home / rel for rel in DEFAULT_RELAY_CANDIDATES
+                if (home / rel).is_file()]
+    if not existing:
+        return None
+
+    def score(path):
+        value = 0
+        if (path.parent / "relay_data.json").exists():
+            value += 2
+        if (path.parent / "run-relay.sh").exists():
+            value += 1
+        return value
+
+    return max(existing, key=score)
+
 
 def config_dir():
     return Path(os.environ.get("NYANGSON_CONFIG_DIR")
@@ -61,6 +102,7 @@ def find_bootstrap(explicit=None):
     if env:
         candidates.append(Path(env).expanduser())
     candidates.append(config_dir() / "bootstrap_relay.py")
+    candidates.append(Path.home() / "jarvis-phone-relay" / "bootstrap_relay.py")
     candidates.append(Path(__file__).resolve().parent / "bootstrap_relay.py")
     for path in candidates:
         if path.is_file():
@@ -84,10 +126,13 @@ def run(port, bootstrap_arg=None):
     if bootstrap is None:
         emit({"ok": False, "reason": "relay dead and local bootstrap_relay.py not found"})
         return 1
+    cmd = [sys.executable, str(bootstrap)]
+    relay = find_default_relay()
+    if relay is not None:
+        cmd += ["--relay-path", str(relay)]
     try:
         proc = subprocess.run(
-            [sys.executable, str(bootstrap)],
-            capture_output=True, text=True, timeout=BOOTSTRAP_TIMEOUT)
+            cmd, capture_output=True, text=True, timeout=BOOTSTRAP_TIMEOUT)
         tail = (proc.stdout or proc.stderr or "").strip().splitlines()
         detail = tail[-1][:300] if tail else "exit %d" % proc.returncode
     except subprocess.TimeoutExpired:

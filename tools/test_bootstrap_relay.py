@@ -54,6 +54,32 @@ class DefaultCandidateTest(unittest.TestCase):
                 {"NYANGSON_RELAY_PATH": str(custom)}, home)
             self.assertEqual(found, custom)
 
+    def test_finds_jarvis_phone_relay_dir(self):
+        # 2026-12-25 실측 재현: 실제 설치 경로 ~/jarvis-phone-relay/가
+        # 후보에 없어 keepalive 복구가 exit 1로 실패했다.
+        with tempfile.TemporaryDirectory() as td:
+            home = Path(td)
+            real = home / "jarvis-phone-relay/relay.py"
+            real.parent.mkdir(parents=True)
+            real.write_text("# real\n")
+            (real.parent / "relay_data.json").write_text("{}")
+            (real.parent / "run-relay.sh").write_text("#!/bin/sh\n")
+            self.assertEqual(boot.find_default_relay({}, home), real)
+
+    def test_data_file_beats_run_script_only(self):
+        # 데이터 파일 있는 설치본이 run-relay.sh만 있는 앞 후보보다 우선.
+        with tempfile.TemporaryDirectory() as td:
+            home = Path(td)
+            launcher_only = home / "jarvis-phone-relay/relay.py"
+            launcher_only.parent.mkdir(parents=True)
+            launcher_only.write_text("# old copy\n")
+            (launcher_only.parent / "run-relay.sh").write_text("#!/bin/sh\n")
+            real = home / "workspace/nyangson/relay.py"
+            real.parent.mkdir(parents=True)
+            real.write_text("# real\n")
+            (real.parent / "relay_data.json").write_text("{}")
+            self.assertEqual(boot.find_default_relay({}, home), real)
+
     def test_none_when_missing(self):
         with tempfile.TemporaryDirectory() as td:
             self.assertIsNone(boot.find_default_relay({}, Path(td)))
@@ -134,6 +160,67 @@ class DeadRelayReviveSimulationTest(unittest.TestCase):
                     again.stdout.strip().splitlines()[-1])
                 self.assertEqual(again.returncode, 0, again.stdout)
                 self.assertEqual(again_result["action"], "none")
+            finally:
+                if result.get("new_pid"):
+                    try:
+                        os.killpg(os.getpgid(result["new_pid"]), 9)
+                    except (ProcessLookupError, PermissionError):
+                        pass
+
+
+class JarvisPhoneRelayDirReviveTest(unittest.TestCase):
+    """~/jarvis-phone-relay/relay.py만 있는 환경에서 인자 없이
+    (--relay-path 없이) bootstrap이 찾아 복구하는 케이스.
+    실제 VM 릴레이를 건드리지 않게 프로세스 탐색만 격리한다."""
+
+    def test_revive_without_args_from_jarvis_phone_relay_dir(self):
+        import contextlib
+        import io
+        from unittest import mock
+        manifest = json.loads(
+            (ROOT / "docs/MANIFEST.json").read_text(encoding="utf-8"))
+        want = manifest["relay_version"]
+        port = free_port()
+        with tempfile.TemporaryDirectory() as td:
+            home = Path(td)
+            install = home / "jarvis-phone-relay"
+            install.mkdir(parents=True)
+            shutil.copy(ROOT / "docs/relay.py", install / "relay.py")
+            (install / "relay_data.json").write_text("{}")
+            (install / "run-relay.sh").write_text(
+                "#!/bin/sh\nexec python3 \"$(dirname \"$0\")/relay.py\"\n")
+            env = {
+                "HOME": str(home),
+                "RELAY_PORT": str(port),
+                "RELAY_BOARD": "0",
+                "RELAY_AUTOUPDATE": "0",
+            }
+            buf = io.StringIO()
+            started = time.time()
+            with mock.patch.dict(os.environ, env), \
+                    mock.patch.object(boot, "discover_relays",
+                                      return_value=[]), \
+                    mock.patch.object(
+                        sys, "argv",
+                        ["bootstrap_relay.py", "--manifest-url",
+                         (ROOT / "docs/MANIFEST.json").as_uri()]), \
+                    contextlib.redirect_stdout(buf):
+                os.environ.pop("NYANGSON_RELAY_PATH", None)
+                os.environ.pop("RELAY_PATH", None)
+                code = boot.main()
+            elapsed = time.time() - started
+            result = json.loads(buf.getvalue().strip().splitlines()[-1])
+            try:
+                self.assertEqual(code, 0, buf.getvalue())
+                self.assertTrue(result["ok"])
+                self.assertEqual(result["relay_path_source"],
+                                 "default_candidate")
+                self.assertEqual(Path(result["relay_path"]),
+                                 (install / "relay.py").resolve())
+                self.assertEqual(result["action"], "revived")
+                self.assertEqual(result["health_relay_version_after"], want)
+                print("jarvis-phone-relay revive: %.2fs pid=%s version=%s"
+                      % (elapsed, result["new_pid"], want))
             finally:
                 if result.get("new_pid"):
                     try:

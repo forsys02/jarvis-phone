@@ -256,8 +256,14 @@ def wait_health(url, want_version, timeout=30):
 # 프로세스가 없을 때(릴레이 사망) 찾는 기본 설치 후보. 설치 Muse마다
 # 위치가 조금씩 달라 규격 경로들을 순서대로 본다. 환경변수
 # NYANGSON_RELAY_PATH/RELAY_PATH가 있으면 그걸 최우선으로 쓴다.
+# keepalive.py의 같은 이름 목록과 반드시 동일하게 유지한다(테스트로 고정).
+# ~/jarvis-phone-relay/는 실제 설치 실측 경로다(2026-12-25: 후보에
+# 없어 keepalive 복구가 exit 1로 실패했다). 문서가 안내하는 설치
+# 위치는 전부 이 목록에 있어야 한다.
 DEFAULT_RELAY_CANDIDATES = (
+    "jarvis-phone-relay/relay.py",
     ".config/nyangson/relay.py",
+    "workspace/jarvis-phone-relay/relay.py",
     "workspace/nyangson/relay.py",
     "workspace/jarvis-phone/relay/relay.py",
     "nyangson/relay.py",
@@ -284,17 +290,33 @@ def default_relay_candidates(env=None, home=None):
 
 
 def find_default_relay(env=None, home=None):
-    """기본 후보 중 실제 설치본으로 보이는 relay.py 하나. 옆에
-    relay_data.json(페어링)이나 run-relay.sh(실제 런처)가 있는 쪽을
-    우선하고, 없으면 후보 순서대로 첫 파일을 쓴다."""
+    """기본 후보 중 실제 설치본으로 보이는 relay.py 하나.
+
+    환경변수(NYANGSON_RELAY_PATH/RELAY_PATH) 명시 경로는 존재하면
+    무조건 그걸 쓴다. 그 외에는 옆 증거로 점수를 매긴다:
+    relay_data.json(페어링 데이터, 실제 설치본의 강한 증거)=2,
+    run-relay.sh(실제 런처)=1. 후보가 여럿이면 점수 높은 쪽을,
+    동점이면 후보 순서대로 고른다. 데이터 없는 옛 사본을 실제
+    설치본보다 먼저 띄우지 않기 위해서다."""
+    env = os.environ if env is None else env
+    for key in ("NYANGSON_RELAY_PATH", "RELAY_PATH"):
+        if env.get(key):
+            explicit = Path(env[key]).expanduser()
+            if explicit.is_file():
+                return explicit
     existing = [p for p in default_relay_candidates(env, home) if p.is_file()]
     if not existing:
         return None
-    for path in existing:
-        if (path.parent / "relay_data.json").exists() or \
-                (path.parent / "run-relay.sh").exists():
-            return path
-    return existing[0]
+
+    def score(path):
+        value = 0
+        if (path.parent / "relay_data.json").exists():
+            value += 2
+        if (path.parent / "run-relay.sh").exists():
+            value += 1
+        return value
+
+    return max(existing, key=score)  # max는 동점이면 첫 항목 유지
 
 
 def prepare_relay_env(proc_info):
