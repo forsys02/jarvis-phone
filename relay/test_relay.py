@@ -73,7 +73,7 @@ class RelayTest(unittest.TestCase):
         status, body = call(self.base, "GET", "/health")
         self.assertEqual(status, 200)
         self.assertTrue(body["ok"])
-        self.assertEqual(body["version"], "0.10.21")
+        self.assertEqual(body["version"], "0.10.22")
         self.assertEqual(body["blueprint_version"], "0.10.27")
         self.assertEqual(body["space_prompt_version"], "0.10.27")
         self.assertTrue(body["update_manifest_url"].endswith("/MANIFEST.json"))
@@ -985,9 +985,12 @@ class BoardTest(unittest.TestCase):
         created = relay.pair_new()
         relay.pair_claim(created["code"], "phone")
         relay.publish_all_board("https://a.example.com")
+        first = relay.advertise_board_once(
+            state_file="/nonexistent/relay-state.json")
+        self.assertEqual(first["advertised"], 1)  # 첫 광고는 즉시
         skipped = relay.advertise_board_once(
             state_file="/nonexistent/relay-state.json")
-        self.assertTrue(skipped["skipped"])
+        self.assertTrue(skipped["skipped"])  # 같은 주소·주기 안
         pair = relay.store.data["pairs"][created["pair_id"]]
         pair["board_published_at"] -= relay_mod.BOARD_ADVERTISE_INTERVAL + 1
         out = relay.advertise_board_once(
@@ -1027,6 +1030,64 @@ class BoardTest(unittest.TestCase):
                 state_file=state_file, health_fn=lambda url: False,
                 force=True)
         self.assertEqual(out["address"], "https://new.example.com")
+
+    def test_advertise_address_change_immediate_not_periodic(self):
+        # 주소 회전 후 보드 송출·관제 기록은 새 주소인데 광고 상태만
+        # 옛 주소로 10분 남던 실측(2026-12-24): 현재 주소가 마지막
+        # 광고 주소와 다르면 주기를 기다리지 않고 즉시 재송출한다.
+        board = FakeBoard()
+        relay = self.make_relay(board)
+        created = relay.pair_new()
+        relay.pair_claim(created["code"], "phone")
+        relay.publish_all_board("https://old.example.com")
+        first = relay.advertise_board_once(
+            state_file="/nonexistent/relay-state.json")
+        self.assertEqual(first["address"], "https://old.example.com")
+        # 감독자가 새 주소로 송출·기록 갱신(최근 송출이라 주기 안)
+        relay.publish_all_board("https://new.example.com")
+        out = relay.advertise_board_once(
+            state_file="/nonexistent/relay-state.json")
+        self.assertTrue(out["address_changed"])
+        self.assertEqual(out["advertised"], 1)
+        self.assertEqual(out["verified"], 1)
+        self.assertEqual(out["address"], "https://new.example.com")
+        self.assertEqual(relay.board_advertise_state["address"],
+                         "https://new.example.com")
+        # 같은 주소면 다시 주기 안 건너뜀
+        skipped = relay.advertise_board_once(
+            state_file="/nonexistent/relay-state.json")
+        self.assertTrue(skipped["skipped"])
+
+    def test_advertise_failure_backoff_keeps_old_address(self):
+        # 송출 실패 시 광고 주소는 옛 값으로 남고 백오프 동안 재시도
+        # 하지 않는다. 백오프가 지나면 주소 변경을 다시 감지해 송출.
+        board = FakeBoard()
+        relay = self.make_relay(board)
+        created = relay.pair_new()
+        relay.pair_claim(created["code"], "phone")
+        relay.publish_all_board("https://old.example.com")
+        relay.advertise_board_once(
+            state_file="/nonexistent/relay-state.json")
+        relay.store.data["public_url"] = "https://new.example.com"
+        board.fail = True
+        out = relay.advertise_board_once(
+            state_file="/nonexistent/relay-state.json")
+        self.assertEqual(out["failed"], 1)
+        self.assertEqual(out["backoff_seconds"], 60)
+        self.assertEqual(relay.board_advertise_state["address"],
+                         "https://old.example.com")
+        board.fail = False
+        skipped = relay.advertise_board_once(
+            state_file="/nonexistent/relay-state.json")
+        self.assertTrue(skipped["skipped"])  # 백오프 중
+        self.assertTrue(skipped["address_changed"])
+        relay.board_advertise_state["next_retry_at"] = time.time() - 1
+        out = relay.advertise_board_once(
+            state_file="/nonexistent/relay-state.json")
+        self.assertEqual(out["advertised"], 1)
+        self.assertEqual(relay.board_advertise_state["address"],
+                         "https://new.example.com")
+        self.assertEqual(relay.board_advertise_state["failures"], 0)
 
 
 class SecurityTest(unittest.TestCase):

@@ -97,7 +97,7 @@ class _NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
 
-VERSION = "0.10.21"
+VERSION = "0.10.22"
 BLUEPRINT_VERSION = "0.10.27"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
 SPACE_VERSION = BLUEPRINT_VERSION  # 같은 값의 별칭
 PROTOCOL_VERSION = "1.0"  # APK-릴레이 규약. 메이저가 다르면 호환 불가
@@ -649,7 +649,8 @@ class Relay:
         self.board = board_client
         self._board_attempt_at = {}  # pair_id -> 마지막 송출 시도(스팸 방지)
         self.board_advertise_state = {"last_advertised_at": None,
-                                      "verified": None, "address": None}
+                                      "verified": None, "address": None,
+                                      "failures": 0, "next_retry_at": None}
 
     def admin_ok(self, token, client_ip):
         """Pairing-code issuance is admin-only: Bearer RELAY_ADMIN_TOKEN if
@@ -956,7 +957,11 @@ class Relay:
         멈춰 있어도 상태 파일에 남은 후보 주소가 실제로 닿으면 광고가
         그 주소를 게시판에 올려 폰/관제가 광고만 보고 찾을 수 있다.
         송출 뒤에는 게시판을 다시 읽어 seq가 올라갔는지 확인한다
-        (확실히 광고)."""
+        (확실히 광고). 현재 주소가 마지막 광고 주소와 다르면 10분
+        주기를 기다리지 않고 즉시 재송출한다(주소 회전 직후 광고가
+        옛 주소로 남는 것 방지, 2026-12-24 실측). 송출 실패 시에는
+        지수 백오프(60초→최대 600초)를 지키고 광고 주소를 옛 값으로
+        남겨 다음 재시도에서 주소 변경을 다시 감지한다."""
         if not self.board:
             return {"advertised": 0, "skipped": True,
                     "error": "board_disabled"}
@@ -988,8 +993,18 @@ class Relay:
                 adopted = True
         if not self._valid_https_url(address):
             return {"advertised": 0, "skipped": True, "error": "no_address"}
-        due = (force or adopted or last_published is None
-               or _now() - last_published >= BOARD_ADVERTISE_INTERVAL)
+        now = _now()
+        last_address = (self.board_advertise_state.get("address")
+                        or "").rstrip("/") or None
+        address_changed = last_address != address
+        next_retry = self.board_advertise_state.get("next_retry_at")
+        if not force and next_retry and now < next_retry:
+            return {"advertised": 0, "skipped": True, "address": address,
+                    "address_changed": address_changed,
+                    "backoff_until": next_retry}
+        due = (force or adopted or address_changed
+               or last_published is None
+               or now - last_published >= BOARD_ADVERTISE_INTERVAL)
         if not due:
             return {"advertised": 0, "skipped": True, "address": address}
         outcome = self.publish_all_board(address, force=True)
@@ -1008,12 +1023,31 @@ class Relay:
                     pointer = {}
                 if int(pointer.get("seq") or 0) >= int(seq):
                     verified += 1
+        failed = outcome.get("failed", 0)
+        if failed:
+            failures = int(self.board_advertise_state.get("failures")
+                           or 0) + 1
+            backoff = min(60 * (2 ** (failures - 1)),
+                          BOARD_ADVERTISE_INTERVAL)
+            self.board_advertise_state = {
+                "last_advertised_at":
+                    self.board_advertise_state.get("last_advertised_at"),
+                "verified": verified, "address": last_address,
+                "failures": failures, "next_retry_at": _now() + backoff}
+            return {"advertised": outcome.get("published", 0),
+                    "failed": failed, "verified": verified,
+                    "address": address, "address_changed": address_changed,
+                    "adopted_state_url": adopted,
+                    "backoff_seconds": backoff,
+                    "backoff_until":
+                        self.board_advertise_state["next_retry_at"]}
         self.board_advertise_state = {
             "last_advertised_at": _now(), "verified": verified,
-            "address": address}
+            "address": address, "failures": 0, "next_retry_at": None}
         return {"advertised": outcome.get("published", 0),
-                "failed": outcome.get("failed", 0), "verified": verified,
-                "address": address, "adopted_state_url": adopted}
+                "failed": 0, "verified": verified,
+                "address": address, "address_changed": address_changed,
+                "adopted_state_url": adopted}
 
     def _board_publish_async(self, pair_id, relay_url):
         """claim/hello 응답을 늦추지 않게 백그라운드 송출. 10분 스로틀."""
