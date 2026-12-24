@@ -1,0 +1,109 @@
+#!/usr/bin/env python3
+"""keepalive.py 테스트: 살아 있음(빠름)·죽음+복구·죽음+bootstrap 없음·잠금."""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+KEEPALIVE = HERE / "keepalive.py"
+
+
+class HealthHandler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        body = json.dumps({"ok": True, "relay_version": "9.9.9"}).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args):
+        pass
+
+
+def run_keepalive(port, config_dir, bootstrap=None):
+    env = dict(os.environ, NYANGSON_CONFIG_DIR=str(config_dir))
+    cmd = [sys.executable, str(KEEPALIVE), "--port", str(port)]
+    if bootstrap:
+        cmd += ["--bootstrap", str(bootstrap)]
+    started = time.monotonic()
+    proc = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=30)
+    return proc, time.monotonic() - started
+
+
+class KeepaliveTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.config = Path(self.tmp.name)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_alive_is_fast_and_ok(self):
+        server = HTTPServer(("127.0.0.1", 0), HealthHandler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            proc, elapsed = run_keepalive(server.server_address[1], self.config)
+        finally:
+            server.shutdown()
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertTrue(json.loads(proc.stdout)["ok"])
+        self.assertLess(elapsed, 2.0)  # 매분 실행이 가벼워야 한다
+
+    def test_dead_recovers_via_local_bootstrap(self):
+        # bootstrap이 health 서버를 띄우는 가짜 복구 스크립트
+        server_holder = {}
+
+        def fake_bootstrap():
+            server = HTTPServer(("127.0.0.1", 18787), HealthHandler)
+            server_holder["server"] = server
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            print('{"ok": true, "recovered": true}')
+
+        # 별도 프로세스에서 서버가 살아 있어야 하므로 bootstrap이 서버를
+        # 백그라운드로 띄우고 종료하는 형태로 만든다.
+        boot = self.config / "bootstrap_relay.py"
+        boot.write_text(
+            "import json, subprocess, sys\n"
+            "code = (\n"
+            " 'import json\\n'\n"
+            " 'from http.server import BaseHTTPRequestHandler, HTTPServer\\n'\n"
+            " 'class H(BaseHTTPRequestHandler):\\n'\n"
+            " ' def do_GET(self):\\n'\n"
+            " '  b=json.dumps({\"ok\":True,\"relay_version\":\"9.9.9\"}).encode()\\n'\n"
+            " '  self.send_response(200); self.send_header(\"Content-Length\",str(len(b))); self.end_headers(); self.wfile.write(b)\\n'\n"
+            " ' def log_message(self,*a): pass\\n'\n"
+            " 'HTTPServer((\"127.0.0.1\",18787),H).serve_forever()\\n'\n"
+            ")\n"
+            "subprocess.Popen([sys.executable,'-c',code],\n"
+            "                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,\n"
+            "                 start_new_session=True)\n"
+            "print(json.dumps({'ok': True}))\n",
+            encoding="utf-8")
+        proc, _ = run_keepalive(18787, self.config, bootstrap=boot)
+        subprocess.run(["fuser", "-k", "18787/tcp"],
+                       capture_output=True)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        payload = json.loads(proc.stdout)
+        self.assertTrue(payload["ok"])
+        self.assertTrue(payload.get("recovered"))
+
+    def test_dead_without_bootstrap_fails_one_line(self):
+        proc, _ = run_keepalive(18788, self.config,
+                                bootstrap=self.config / "missing.py")
+        # 명시 경로가 없어도 같은 폴더 후보가 없으면 실패 1줄
+        self.assertEqual(proc.returncode, 1)
+        payload = json.loads(proc.stdout)
+        self.assertFalse(payload["ok"])
+        self.assertIn("reason", payload)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -121,8 +121,8 @@ class _NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
 
-VERSION = "0.10.38"
-BLUEPRINT_VERSION = "0.10.45"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
+VERSION = "0.10.39"
+BLUEPRINT_VERSION = "0.10.46"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
 SPACE_VERSION = BLUEPRINT_VERSION  # 같은 값의 별칭
 PROTOCOL_VERSION = "1.0"  # APK-릴레이 규약. 메이저가 다르면 호환 불가
 UPDATE_MANIFEST_URL = os.environ.get(
@@ -696,7 +696,7 @@ CAPABILITIES = {
     "catalog_version": BLUEPRINT_VERSION,  # 카탈로그=관제 안내. 바뀌면 space 버전을 올린다
     "script_catalog": {"catalog_url": "https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/catalog.json", "page_url": "https://github.com/forsys02/jarvis-phone/tree/main/scripts",
                        "rule": "스크립트/스킬은 파일로 주고받지 않고 GitHub 링크로 받아 쓴다. 작업 전 카탈로그를 체크하고 있는 스크립트는 raw 링크+sha256 검증 후 사용, 새 스크립트는 개인정보 없이 카탈로그에 등록"},
-    "keepalive_cron": {"id": "nyangson-keepalive", "runtime": "Muse 런타임 예약 작업(OS crontab 아님, tunnel_supervisor.py install-cron으로 대신 불가)", "interval": "1분", "body": "냥손 keepalive: 로컬 lite health http://127.0.0.1:8787/health?lite=1 을 타임아웃 5초로 확인한다. ok면 조용히 끝낸다(사용자 알림 금지). 무응답·실패면 bootstrap_relay.py 한 줄로 복구하고 health를 다시 확인한다. 그래도 실패면 사유 한 줄만 보고한다.", "gate": "설치·업데이트·공간 갱신 완료 게이트에 이 크론 존재 확인 포함. 없으면 위 본문 그대로 즉시 재생성+health 확인. 관제는 열 때마다 크론 정의 사본(~/workspace/cron.d, ~/workspace/goals/*/crons, ~/workspace/system-cron.d 아래 nyangson-keepalive__*.md frontmatter id·enabled·every=1m)을 읽어 keepalive 크론 칩을 표시하고, 없거나 disabled면 재생성 복사 문구·버튼을 바로 펼친다(정의 파일은 읽기 전용 사본, 생성은 뮤즈만). 로컬 health 실패 시에도 bootstrap 복구+크론 재생성 복사 문구를 바로 펼친다"},
+    "keepalive_cron": {"id": "nyangson-keepalive", "runtime": "Muse 런타임 예약 작업(OS crontab 아님, tunnel_supervisor.py install-cron으로 대신 불가)", "interval": "1m", "body": "냥손 keepalive: python3 ~/.config/nyangson/keepalive.py 한 줄만 실행한다. 종료 코드 0이면 조용히 끝내고, 1이면 reason 한 줄만 보고한다. 매분 다운로드·해시 검증·관리자 토큰 조회 금지. keepalive.py가 없으면 고정 출처에서 keepalive.py·bootstrap_relay.py를 ~/.config/nyangson/에 내려받아 서명 MANIFEST keepalive_sha256·bootstrap_sha256 일치 시에만 두고 다시 실행한다.", "gate": "설치·업데이트·공간 갱신 완료 게이트: 크론 목록에서 id·1분·enabled와 가벼운 본문(keepalive.py 한 줄)을 값으로 확인하기 전 완료 선언 금지. 없거나 꺼져 있거나 본문이 무거우면 즉시 설치/교체한다."},
     "how_to_use": "작업 전 관리자 토큰 Bearer로 GET /health의 capabilities와 script_catalog(GitHub 스크립트/스킬 카탈로그)를 먼저 체크한다. 이미 있는 스크립트는 파일로 받지 말고 카탈로그 raw 링크로 내려받아 sha256 검증 후 쓰고, 여기 없는 액션은 없다고 판단한다. 한 작업은 batch 한큐로 완결하고 결과는 GET /tasks/{id}?timeout=10 롱폴링으로 받는다.",
     "screen": {
         "snapshot": {"payload": {"mode": "diff|compact|touchable|summary|full (기본 full, 관제 기본은 diff/compact)"},
@@ -2858,15 +2858,14 @@ function render(st){
 }
 var KEEPALIVE_INSTALL_TEXT="냥손 릴레이가 죽어 있어. 먼저 keepalive 크론 "+
   "nyangson-keepalive(Muse 런타임 예약 작업, 1분마다)가 설치돼 있는지 "+
-  "크론 목록으로 확인해줘. 없거나 꺼져 있으면 설계도(docs/blueprint.md) "+
-  "본문 그대로 설치해줘: 관리자 토큰으로 로컬 릴레이 http://127.0.0.1:8787 "+
-  "상태 조회(공개 health 아님, 토큰 값 표시·로그 금지) 타임아웃 5초, ok면 "+
-  "조용히 종료, 무응답이면 bootstrap_relay.py(고정 출처 다운로드 후 서명 "+
-  "검증된 MANIFEST bootstrap_sha256와 SHA-256 일치 시에만 실행, 실패 시 "+
-  "실행 금지)로 복구 후 health 재확인, 그래도 실패면 사유 한 줄 보고. "+
+  "크론 목록으로 확인해줘. 없거나 꺼져 있거나 본문이 무거우면 가벼운 본문으로 "+
+  "설치/교체해줘: python3 ~/.config/nyangson/keepalive.py 한 줄만 실행, "+
+  "종료 코드 0이면 조용히 종료, 1이면 reason 한 줄만 보고. "+
+  "keepalive.py가 없으면 고정 출처에서 keepalive.py와 bootstrap_relay.py를 "+
+  "~/.config/nyangson/에 내려받아 서명 MANIFEST keepalive_sha256·bootstrap_sha256와 "+
+  "일치할 때만 두고 실행해줘. 매분 다운로드·해시 검증·토큰 조회는 하지 마. "+
   "OS crontab이나 tunnel_supervisor.py install-cron으로 대신하지 마. "+
-  "릴레이도 지금 복구하고, 복구 후 health 값과 크론 id·주기·enabled를 "+
-  "값으로 보고해줘.";
+  "복구 후 health 값과 크론 id·주기·enabled를 값으로 보고해줘.";
 function renderFail(){
   document.getElementById("dot").className="dot";
   document.getElementById("title").textContent="○ 확인 실패 — 릴레이가 멈춰 있어요";

@@ -55,12 +55,12 @@ type Props = {
 const KEEPALIVE_INSTALL_TEXT =
   "냥손 릴레이가 죽어 있어. 먼저 keepalive 크론 nyangson-keepalive" +
   "(Muse 런타임 예약 작업, 1분마다)가 설치돼 있는지 크론 목록으로 확인해줘. " +
-  "없거나 꺼져 있으면 설계도(docs/blueprint.md) 본문 그대로 설치해줘: " +
-  "관리자 토큰으로 로컬 릴레이 http://127.0.0.1:8787 상태 조회(공개 health 아님, " +
-  "토큰 값 표시·로그 금지) 타임아웃 5초, ok면 조용히 종료, 무응답이면 " +
-  "bootstrap_relay.py(고정 출처 다운로드 후 서명 검증된 MANIFEST " +
-  "bootstrap_sha256와 SHA-256 일치 시에만 실행, 실패 시 실행 금지)로 복구 후 " +
-  "health 재확인, 그래도 실패면 사유 한 줄 보고. OS crontab이나 " +
+  "없거나 꺼져 있거나 본문이 무거우면 가벼운 본문으로 설치/교체해줘: " +
+  "python3 ~/.config/nyangson/keepalive.py 한 줄만 실행, 종료 코드 0이면 " +
+  "조용히 종료, 1이면 reason 한 줄만 보고. keepalive.py가 없으면 고정 출처에서 " +
+  "keepalive.py와 bootstrap_relay.py를 ~/.config/nyangson/에 내려받아 서명 " +
+  "MANIFEST keepalive_sha256·bootstrap_sha256와 일치할 때만 두고 실행해줘. " +
+  "매분 다운로드·해시 검증·토큰 조회는 하지 마. OS crontab이나 " +
   "tunnel_supervisor.py install-cron으로 대신하지 마. 릴레이도 지금 복구하고, " +
   "복구 후 health 값과 크론 id·주기·enabled를 값으로 보고해줘.";
 

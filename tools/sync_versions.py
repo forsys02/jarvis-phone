@@ -200,6 +200,15 @@ class Sync:
             self.changed.append("docs/bootstrap_relay.py")
             if not self.check:
                 boot_dist.write_bytes(boot_bytes)
+        # keepalive 배포본: 1분 크론이 한 줄로 실행하는 가벼운 스크립트.
+        # tools/keepalive.py가 원본, docs/ 복사본은 생성 파일.
+        keep_bytes = (ROOT / "tools/keepalive.py").read_bytes()
+        keep_sha = hashlib.sha256(keep_bytes).hexdigest()
+        keep_dist = ROOT / "docs/keepalive.py"
+        if not keep_dist.exists() or keep_dist.read_bytes() != keep_bytes:
+            self.changed.append("docs/keepalive.py")
+            if not self.check:
+                keep_dist.write_bytes(keep_bytes)
         # 퀵터널 감독자 배포본: 설치 시 한 줄로 내려받아 1분 cron에 건다.
         sup_bytes = (ROOT / "tools/tunnel_supervisor.py").read_bytes()
         sup_sha = hashlib.sha256(sup_bytes).hexdigest()
@@ -224,6 +233,8 @@ class Sync:
             "relay_sha256": relay_sha,
             "bootstrap_url": "bootstrap_relay.py",
             "bootstrap_sha256": boot_sha,
+            "keepalive_url": "keepalive.py",
+            "keepalive_sha256": keep_sha,
             "supervisor_url": "tunnel_supervisor.py",
             "supervisor_sha256": sup_sha,
         })
