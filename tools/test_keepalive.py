@@ -50,6 +50,16 @@ class CandidateSyncTest(unittest.TestCase):
         self.assertIn("jarvis-phone-relay/relay.py",
                       _keep.DEFAULT_RELAY_CANDIDATES)
 
+    def test_blueprint_install_map_candidates_match(self):
+        # 설계도 설치 지도 후보 목록과 코드 상수가 어긋나면 실패한다.
+        # (2026-12-25: 실제 설치 경로가 후보에 없어 복구 실패한 실측)
+        import re
+        blueprint = (HERE.parent / "docs" / "blueprint.md").read_text(
+            encoding="utf-8")
+        section = blueprint.split("## 설치 지도", 1)[1].split("\n## ", 1)[0]
+        listed = re.findall(r"^\d+\. `~/([^`]+)`", section, flags=re.M)
+        self.assertEqual(tuple(listed), _keep.DEFAULT_RELAY_CANDIDATES)
+
     def test_find_jarvis_phone_relay_dir(self):
         with tempfile.TemporaryDirectory() as td:
             home = Path(td)

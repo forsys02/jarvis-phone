@@ -1,6 +1,6 @@
-# 냥손 자비스 — 설계도 (단계1, 관제 안내 0.10.47)
+# 냥손 자비스 — 설계도 (단계1, 관제 안내 0.10.48)
 
-구성요소 버전 — APK **0.11.2** · 릴레이 **0.10.40** · 관제 공간 안내 **0.10.47** · 프로토콜 **1.0**. 숫자는 서로 같을 필요가 없고 바뀐 것만 올린다. 관제 메뉴 안내는 안내 버전이 바뀔 때만 공간을 갱신한다.
+구성요소 버전 — APK **0.11.2** · 릴레이 **0.10.40** · 관제 공간 안내 **0.10.48** · 프로토콜 **1.0**. 숫자는 서로 같을 필요가 없고 바뀐 것만 올린다. 관제 메뉴 안내는 안내 버전이 바뀔 때만 공간을 갱신한다.
 버전 원본은 루트 `versions.json`, 전파는 `tools/sync_versions.py`다. 최신 대조는 서명 검증된 `docs/MANIFEST.json`의 구성요소별 필드와 관리자 토큰으로 로컬 조회한 릴레이 상태로 한다(공개 health는 최소 정보만). 표시가 뒤처져 보여도 APK 해시가 일치하면 그 APK로 진행하고, 멈추는 경우는 MANIFEST와 APK 해시가 서로 다를 때만이다.
 
 폰+Muse만으로 폰을 맡기는 하이브리드 구조의 단계1 설계도.
@@ -23,6 +23,42 @@
 - 폰 인바운드 포트 없음. NAT/공유기 설정/테일스케일 불필요.
 - 배포는 링크 하나: 설치 페이지(GitHub Pages `docs/`) + `MANIFEST.json`
   (버전·apk_url·sha256). APK는 개인 토큰 없는 범용 파일, 개인화는 페어링으로만.
+
+## 설치 지도 (같은 지도를 본다, 2026-12-25)
+
+설치·복구 보고는 메시지로만 오가므로, 설치하는 Muse와 점검하는 쪽이 아래 경로를 같은 지도로 본다. 후보 누락 사고(실제 설치 경로가 bootstrap 기본 후보에 없어 keepalive 복구 실패) 재발 방지가 목적이다. **값(토큰·프록시 자격)은 지도에 적지 않는다 — 경로와 존재 여부만 기록한다.** 규격과 다른 위치에 설치했으면 완료 보고와 관제 설치 경로 카드에 실제 경로를 남기고, 환경변수 `NYANGSON_RELAY_PATH`로 명시한다.
+
+| 항목 | 규격 위치·식별자 | 비고 |
+|---|---|---|
+| 릴레이 본체 | `~/jarvis-phone-relay/relay.py` | 기본 설치 폴더. 아래 후보 1순위 |
+| 런처 | `~/jarvis-phone-relay/run-relay.sh` | 릴레이와 한 폴더. bootstrap 복구 기동 1순위 |
+| 페어링 데이터 | `~/jarvis-phone-relay/relay_data.json` | 실제 설치본의 강한 증거(후보 점수 2점). 지우면 재페어링 |
+| 비밀 파일 | `~/jarvis-phone-relay/relay_data.json.secrets.json` | 권한 600. relay_data와 함께 백업·복구 |
+| 관리자 토큰 파일 | `~/.config/nyangson/admin-token` | 경로만 기록, 값 금지. 관제 백엔드가 로컬 조회에 사용 |
+| 프록시 파일 | `~/.config/nyangson/proxy.env` | 권한 600, 값 로그 금지 |
+| 감독자 상태 파일 | `~/.config/nyangson/relay-state.json` | 공개 주소 단일 원본(public_url). 옛 `tunnel-url.txt` 삭제 |
+| bootstrap | `~/.config/nyangson/bootstrap_relay.py` | 고정 출처 다운로드 후 서명 MANIFEST `bootstrap_sha256` 일치 시에만 실행. `~/jarvis-phone-relay/bootstrap_relay.py`도 keepalive 탐색 후보 |
+| keepalive 스크립트 | `~/.config/nyangson/keepalive.py` | 서명 MANIFEST `keepalive_sha256` 일치 시에만 둔다 |
+| 터널 감독자 | `~/.config/nyangson/tunnel_supervisor.py` | 서명 MANIFEST `supervisor_sha256` 일치 시에만 동기화·실행. 본체는 릴레이 내장 스레드 |
+| keepalive 크론 | id `nyangson-keepalive`, 1분 주기 | Muse 런타임 예약 작업(OS crontab 아님). 본문은 `python3 ~/.config/nyangson/keepalive.py` 한 줄 |
+| 크론 정의 사본(읽기 전용) | `~/workspace/cron.d/`, `~/workspace/goals/*/crons/`, `~/workspace/system-cron.d/` 아래 `nyangson-keepalive__*.md` | 관제가 존재 확인에 읽는다. 파일 쓰기로 크론을 만들 수 없다 |
+| 자동 업데이트 | 별도 크론 없음 — 릴레이 내장 스레드 | 부팅 20초 뒤 + 30분마다 MANIFEST 확인(`RELAY_AUTOUPDATE_INTERVAL` 기본 1800초) |
+| 관제 공간 | 얇은 껍데기 Space (이름·주소는 설치 시 기록) | UI 본체는 릴레이 내장 `GET /control/ui`. 껍데기 버전은 MANIFEST `space_version` |
+| MANIFEST | https://forsys02.github.io/jarvis-phone/MANIFEST.json | RSA-3072 서명 검증 후 해시 대조 |
+| 폰 허용 폴더 | 사용자가 냥손 앱에서 직접 고른 폴더 하나(SAF, 다운로드 권장) | 별도 opt-in. 실제 폴더명은 설치 시 기록. 휴지통은 허용 폴더 안 `.nyangson-trash/` |
+
+bootstrap·keepalive 기본 후보(프로세스 없을 때 찾는 순서, 두 스크립트 동일 — 테스트로 고정):
+
+1. `~/jarvis-phone-relay/relay.py`
+2. `~/.config/nyangson/relay.py`
+3. `~/workspace/jarvis-phone-relay/relay.py`
+4. `~/workspace/nyangson/relay.py`
+5. `~/workspace/jarvis-phone/relay/relay.py`
+6. `~/nyangson/relay.py`
+7. `~/jarvis-phone/relay/relay.py`
+8. `~/relay.py`
+
+후보가 여럿이면 옆에 `relay_data.json`(2점)·`run-relay.sh`(1점)가 있는 실제 설치본을 우선하고, 동점이면 위 순서를 따른다. 문서가 안내하는 설치 위치는 전부 이 후보에 있어야 하며, 후보 목록을 바꾸면 bootstrap·keepalive 두 곳과 이 지도를 함께 고친다(지도-후보 일치는 테스트로 고정).
 
 ## 단계1 범위
 
@@ -241,7 +277,7 @@
   - **크론이 날아갔을 때 대처**: 크론 목록에 `nyangson-keepalive`가 없으면 위 id·1분·본문 그대로 즉시 재생성하고, 로컬 health를 확인해 릴레이가 죽어 있으면 bootstrap 복구(다운로드 파일은 서명 MANIFEST bootstrap_sha256 검증 후에만 실행)까지 한 번에 한다. 재생성·복구 후 health ok와 크론 존재를 값으로 보고한다. 크론 없음은 "나중에"가 아니라 발견 즉시 고치는 상태다.
   - **관제 열 때 크론 체크(2026-12-24 사용자 지시)**: 관제 페이지를 열 때마다(상태 카드 조회와 같은 한큐, 30초 새로고침마다 재확인) 공간 백엔드가 크론 존재를 직접 확인한다. 값으로 확인한 구조: Muse 런타임 크론 정의 사본이 `~/workspace/cron.d/<주기>/`, `~/workspace/goals/<slug>/crons/<주기>/`, `~/workspace/system-cron.d/<주기>/` 아래 `<id>__*.md`로 남고 frontmatter에 id·enabled·every가 있다. 백엔드는 이 세 곳에서 `nyangson-keepalive__*.md`를 찾아 frontmatter id 일치+enabled=true+every=1m인지 읽어 상태 카드에 `keepalive 크론 ✓` 칩으로 표시한다. 단 정의 파일은 읽기 전용 사본이라 파일을 써도 크론이 생기지 않는다. 크론 생성·수정은 Muse만 할 수 있으므로, 파일이 없거나 disabled이거나 주기가 다르면 관제는 `keepalive 크론 없음 — 재생성 필요` 경고와 아래 복사 문구·복사 버튼을 바로 펼치고, 뮤즈가 그 문구를 받으면 크론 목록으로 실제 존재를 대조해 없으면 설계도 본문 그대로 재생성한다. 공간을 갱신·점검하는 뮤즈도 열 때마다 크론 목록에서 `nyangson-keepalive`를 확인하는 것을 규칙으로 한다. 크론이 정상이고 로컬 health도 ok면 경고 안내는 공간을 차지하지 않고 사라진다.
   - **관제 표시**: 로컬 관리자 상태 조회 실패(릴레이 죽음)를 감지하면 확인 실패로만 끝내지 말고 상태 카드 아래에 복구 안내를 바로 펼친다: 제목 `릴레이가 멈춰 있어요 — 복구해 주세요`, 복사 문구 한 줄(`냥손 릴레이가 죽어 있어. bootstrap_relay.py(고정 출처 다운로드 후 서명 검증된 MANIFEST bootstrap_sha256와 SHA-256 일치 시에만 실행, 실패 시 실행 금지)로 복구하고, keepalive 크론 nyangson-keepalive(1분, 로컬 health 확인→죽었으면 bootstrap 복구(다운로드 파일은 서명 MANIFEST bootstrap_sha256 검증 후에만 실행))가 있는지 확인해 없으면 설계도 본문 그대로 재생성해줘. 복구 후 health 값과 크론 존재를 보고해줘.`)와 복사 버튼을 한 단위로 보여준다. 로컬 health가 ok로 돌아오면 이 안내는 공간을 차지하지 않고 사라진다. 관제는 백엔드가 크론 정의 사본으로 확인한 설치 상태를 값으로 표시하고, 없거나 꺼져 있으면 'keepalive 크론(nyangson-keepalive, 1분) 설치했나요?'라고 묻는 설치 안내와 바로 복사 가능한 설치 문구·복사 버튼을 띄운다.
-- **릴레이 설치 위치 규격(2026-12-25 후보 누락 실측)**: 릴레이 설치 폴더 기본값은 `~/jarvis-phone-relay/`(`relay.py`+`relay_data.json`+`run-relay.sh` 한 폴더)다. bootstrap·keepalive가 프로세스 없을 때 찾는 기본 후보는 `~/jarvis-phone-relay/relay.py`, `~/.config/nyangson/relay.py`, `~/workspace/jarvis-phone-relay/relay.py`, `~/workspace/nyangson/relay.py`, `~/workspace/jarvis-phone/relay/relay.py`, `~/nyangson/relay.py`, `~/jarvis-phone/relay/relay.py`, `~/relay.py` 순서이며, 옆에 `relay_data.json`(강한 증거)이나 `run-relay.sh`가 있는 설치본을 우선한다. 문서가 안내하는 설치 위치는 전부 이 후보에 있어야 하고, 후보 목록을 바꾸면 bootstrap·keepalive 두 곳과 이 문단을 함께 고친다. 다른 위치에 설치했으면 환경변수 `NYANGSON_RELAY_PATH`로 명시한다.
+- **릴레이 설치 위치 규격(2026-12-25 후보 누락 실측)**: 릴레이 설치 폴더 기본값은 `~/jarvis-phone-relay/`(`relay.py`+`relay_data.json`+`run-relay.sh` 한 폴더)다. bootstrap·keepalive가 프로세스 없을 때 찾는 기본 후보는 `~/jarvis-phone-relay/relay.py`, `~/.config/nyangson/relay.py`, `~/workspace/jarvis-phone-relay/relay.py`, `~/workspace/nyangson/relay.py`, `~/workspace/jarvis-phone/relay/relay.py`, `~/nyangson/relay.py`, `~/jarvis-phone/relay/relay.py`, `~/relay.py` 순서이며, 옆에 `relay_data.json`(강한 증거)이나 `run-relay.sh`가 있는 설치본을 우선한다. 문서가 안내하는 설치 위치는 전부 이 후보에 있어야 하고, 후보 목록을 바꾸면 bootstrap·keepalive 두 곳과 설치 지도(위 「설치 지도」 섹션)를 함께 고친다. 다른 위치에 설치했으면 환경변수 `NYANGSON_RELAY_PATH`로 명시한다.
 - **접근성 판정 원본**: 접근성 켜짐/꺼짐은 hello/device_summary 캐시가 아니라 작업 직전 실제 설정값(settings_status)으로 확정한다. accessibility_off 보고 시 값 출처와 시각을 함께 남긴다. 낡은 캐시를 실제 상태로 오인해 작업이 멈추는 것을 금지한다(2026-12-24 실측: OS 설정은 켜져 있었고 바인딩도 끊기지 않았는데 accessibility_off로 보고됨).
 - **관제 상태 로직 (2026-12-24 실패 화면 자체가 실패라는 지적)**: 공간 백엔드와 릴레이는 같은 VM이다. 상태 카드의 1차 원본은 공개 터널이 아니라 관리자 토큰으로 조회하는 로컬 릴레이 상태(127.0.0.1 루프백)와 상태 파일 `relay-state.json`이다. 공개 주소는 표시·복사용이고, 터널이 죽어도 로컬 릴레이가 살아 있으면 관제는 온라인으로 보여야 하며 터널 상태만 따로 표시한다. 세 상태를 분리한다: 릴레이 생존(로컬), 폰 온라인(로컬 health), 공개 터널 도달(공개 최소 health). 기록 주소·기록 시각은 캐시일 뿐이며 5분 넘게 낡으면 원본으로 쓰지 않는다. 열자마자 옛 기록으로 실패 화면을 먼저 그리지 않는다: 로컬 확인이 끝날 때까지 `확인 중`으로 두고, 로컬→상태 파일→비콘 광고 순서를 다 거친 뒤에만 확인 실패로 확정한다. 항상 실패로 보이는 관제 화면은 그 자체로 로직 실패다. 관리자 토큰 로컬 조회까지 실패하면 확인 실패로 확정하기 전에 공간 백엔드가 릴레이를 되살린다: 알려진 relay.py 경로로 재시작하거나 bootstrap_relay.py(고정 출처 다운로드 후 서명 검증된 MANIFEST bootstrap_sha256와 SHA-256 일치 시에만 실행, 실패 시 실행 금지)을 실행하고 로컬 health를 다시 읽는다. 릴레이 버전이 MANIFEST보다 옛것이면 30분 자동업데이트 주기를 기다리지 말고 관리자 토큰으로 POST /autoupdate/check(로컬 전용)를 찔러 즉시 확인시키고, 로컬 관리자 조회 autoupdate.last_result와 supervisor_sync 값을 보고한다. 감독자 파일(tunnel_supervisor.py)은 릴레이 자동업데이트가 서명 검증된 MANIFEST supervisor_sha256와 SHA-256이 일치할 때만(불일치 시 동기화·실행 금지) ~/.config/nyangson/에 동기화하므로, 터널 도달 실패인데 로컬이 살아 있으면 감독자 ensure가 새 터널을 띄울 때까지 확인 중으로 두고 기록 주소 실패만으로 확인 실패를 확정하지 않는다.
 - **관제 상태 카드 주소 원본**: 공간은 공개 주소를 자기 기록에 박아 두지 않는다. 상태 카드 백엔드는 새로고침마다 `~/.config/nyangson/relay-state.json`의 `public_url`(감독자가 갱신)과 관리자 토큰으로 로컬 조회한 `public_url`을 읽어 현재 주소로 쓴다. 관리자 토큰 로컬 조회(127.0.0.1, 타임아웃 최소 15초)가 실패하면 확인 실패로 선언하기 전에 상태 파일을 다시 읽어 주소가 바뀌었으면 새 주소로, 아니면 같은 주소로 한 번 재시도한다. 기록 주소는 캐시일 뿐 원본이 아니다. 상태 파일 주소도 실패하면 랑데부 비콘 광고(미아 찾기 게시판)를 읽어 서명검증+복호화를 통과한 새 주소 확인 후 관리자 토큰으로 로컬 상태를 조회하고, 성공하면 기록 주소를 갱신 저장한다. 광고까지 실패할 때만 확인 실패다. 터널 회전 때마다 기록이 옛 주소에 멈추는 것은 이 광고 단계를 빠뜨린 구현 오류다(2026-12-24 실측).
@@ -283,7 +319,7 @@
 - E2E 봉투 암호화는 터널 구간 평문을 막지만 릴레이 VM은 복호화 위치라 VM 운영자/Muse는 내용을 본다. 비밀번호·토큰을 작업 payload에 넣지 않는다.
 
 
-## 기능 카탈로그 — 관제 Muse는 여기서 확인 (0.10.47)
+## 기능 카탈로그 — 관제 Muse는 여기서 확인 (0.10.48)
 
 관제 공간/Muse는 기억이나 옛 프롬프트로 기능을 추측하지 않는다. 작업 전
 관리자 토큰으로 로컬 릴레이(127.0.0.1)를 조회하면 `capabilities`에(공개 health에는 상세 없음) 실제 제공 기능이 전부 들어 있다:
@@ -542,6 +578,6 @@ BouncyCastle 1.81 중 AES-GCM/HKDF/SHA256/Base64 부분만 쓴다. 빌드 시
 
 처음 세 번만 연습시키면 그다음부터 점점 빨라져요. 형식이 정해진 업무에서는 연습 3회로 약 402초 걸리던 일이 약 98초까지 줄었어요.
 
-완료 게이트(단일 체크리스트, 전부 확인 전 완료 선언 금지): ① APK·릴레이·공간 안내·프로토콜 버전 MANIFEST 대조 ② 접근성 켜짐+폰 온라인 ③ 릴레이 내장 감독자 스레드 생존(health public_url과 상태 파일 relay-state.json public_url 일치) ④ 랑데부 비콘 현재 주소 송출(로컬 관리자 조회 board) ⑤ 첫 snapshot 성공 ⑥ keepalive 크론 `nyangson-keepalive`(Muse 런타임 예약 작업, 1분, 본문: 관리자 토큰으로 로컬 릴레이 상태 확인→죽었으면 bootstrap 복구(다운로드 파일은 서명 MANIFEST bootstrap_sha256 검증 후에만 실행)) 존재 확인 — 없으면 설계도 본문 그대로 재생성하고, 날아간 것을 발견하면 즉시 재생성+health 확인까지 한다. 감독자 본체는 릴레이 내장 스레드이며 Muse VM엔 OS crontab/user systemd가 없으니 OS crontab 등록을 전제하지 않는다. `tunnel_supervisor.py install-cron`은 이 크론을 대신하지 못한다. Muse 예약 작업이 릴레이/감독자가 죽었을 때 되살리는 감시층이며, 관제는 로컬 health 실패 감지 시 확인 실패로만 끝내지 말고 bootstrap 복구(다운로드 파일은 서명 MANIFEST bootstrap_sha256 검증 후에만 실행)+크론 재생성 복사 문구·복사 버튼을 바로 펼친다(health ok면 사라짐). 관제 상태 카드 주소 원본은 상태 파일 public_url+health public_url이며 공간 기록에 주소를 박지 않는다. 페어링 버튼은 공간 백엔드 소유자 인증을 거쳐 관리자 토큰 파일(~/.config/nyangson/admin-token)을 읽어 로컬 릴레이 pair/new를 호출하고, 공개 프록시에는 pair/new·status를 열지 않는다. 비콘 송출 확인 필드는 health.board로 통일한다.
+완료 게이트(단일 체크리스트, 전부 확인 전 완료 선언 금지): ① APK·릴레이·공간 안내·프로토콜 버전 MANIFEST 대조 ② 접근성 켜짐+폰 온라인 ③ 릴레이 내장 감독자 스레드 생존(health public_url과 상태 파일 relay-state.json public_url 일치) ④ 랑데부 비콘 현재 주소 송출(로컬 관리자 조회 board) ⑤ 첫 snapshot 성공 ⑥ 설치 지도 기록 — 실제 설치 경로(릴레이·런처·데이터·토큰/프록시 파일 경로만, 값 금지·크론·관제 공간)가 설계도 설치 지도와 같은지 대조해 관제 설치 경로 카드와 완료 보고에 남긴다. 규격과 다르면 실제 경로를 기록하고 NYANGSON_RELAY_PATH로 명시한다 ⑦ keepalive 크론 `nyangson-keepalive`(Muse 런타임 예약 작업, 1분, 본문: 관리자 토큰으로 로컬 릴레이 상태 확인→죽었으면 bootstrap 복구(다운로드 파일은 서명 MANIFEST bootstrap_sha256 검증 후에만 실행)) 존재 확인 — 없으면 설계도 본문 그대로 재생성하고, 날아간 것을 발견하면 즉시 재생성+health 확인까지 한다. 감독자 본체는 릴레이 내장 스레드이며 Muse VM엔 OS crontab/user systemd가 없으니 OS crontab 등록을 전제하지 않는다. `tunnel_supervisor.py install-cron`은 이 크론을 대신하지 못한다. Muse 예약 작업이 릴레이/감독자가 죽었을 때 되살리는 감시층이며, 관제는 로컬 health 실패 감지 시 확인 실패로만 끝내지 말고 bootstrap 복구(다운로드 파일은 서명 MANIFEST bootstrap_sha256 검증 후에만 실행)+크론 재생성 복사 문구·복사 버튼을 바로 펼친다(health ok면 사라짐). 관제 상태 카드 주소 원본은 상태 파일 public_url+health public_url이며 공간 기록에 주소를 박지 않는다. 페어링 버튼은 공간 백엔드 소유자 인증을 거쳐 관리자 토큰 파일(~/.config/nyangson/admin-token)을 읽어 로컬 릴레이 pair/new를 호출하고, 공개 프록시에는 pair/new·status를 열지 않는다. 비콘 송출 확인 필드는 health.board로 통일한다.
 
 보안 게이트 보충: VM 웹드라이브와 page2 부스터는 기본 설치 완료 게이트에 포함하지 않는다(각각 별도 opt-in 승인 후에만). 핵심 승인으로 단계마다 묻지 않는 것은 핵심 범위 안에서만 유효하고 범위 확장 시 재승인한다. 주소 단일 원본은 상태 파일 relay-state.json이며 옛 tunnel-url.txt는 삭제한다. 공간 공유 상태에서는 페어링 발급·작업 승인을 소유자만 가능하게 막는다(fail-closed).
