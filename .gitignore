@@ -23,3 +23,5 @@ android/deps/
 tools/reconnect_practice_history.jsonl
 relay/relay_data.json.bak
 relay/relay_data.json.corrupt
+relay/relay_data.json.secrets.json
+relay/relay_data.json
