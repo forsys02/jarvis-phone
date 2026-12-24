@@ -1,6 +1,6 @@
-# 냥손 자비스 — 설계도 (단계1, 관제 안내 0.10.28)
+# 냥손 자비스 — 설계도 (단계1, 관제 안내 0.10.29)
 
-구성요소 버전 — APK **0.10.13** · 릴레이 **0.10.23** · 관제 공간 안내 **0.10.28** · 프로토콜 **1.0**. 숫자는 서로 같을 필요가 없고 바뀐 것만 올린다. 관제 메뉴 안내는 안내 버전이 바뀔 때만 공간을 갱신한다.
+구성요소 버전 — APK **0.10.14** · 릴레이 **0.10.24** · 관제 공간 안내 **0.10.29** · 프로토콜 **1.0**. 숫자는 서로 같을 필요가 없고 바뀐 것만 올린다. 관제 메뉴 안내는 안내 버전이 바뀔 때만 공간을 갱신한다.
 버전 원본은 루트 `versions.json`, 전파는 `tools/sync_versions.py`다. 최신 대조는 `docs/MANIFEST.json`의 구성요소별 필드와 릴레이 `GET /health`로 한다. 표시가 뒤처져 보여도 APK 해시가 일치하면 그 APK로 진행하고, 멈추는 경우는 MANIFEST와 APK 해시가 서로 다를 때만이다.
 
 폰+Muse만으로 폰을 맡기는 하이브리드 구조의 단계1 설계도.
@@ -259,7 +259,7 @@
 - 단계1 릴레이는 E2E 암호화 전 단계다. 민감 정보를 작업 payload에 넣지 않는다.
 
 
-## 기능 카탈로그 — 관제 Muse는 여기서 확인 (0.10.28)
+## 기능 카탈로그 — 관제 Muse는 여기서 확인 (0.10.29)
 
 관제 공간/Muse는 기억이나 옛 프롬프트로 기능을 추측하지 않는다. 작업 전
 릴레이 `GET /health`를 읽으면 `capabilities`에 실제 제공 기능이 전부 들어 있다:
@@ -350,6 +350,14 @@ elapsed_ms로 구간 확인. 공간 상태 카드에는 [기능 확인]으로 he
 - Android Scoped Storage 현실: 다른 앱이 만든 다운로드 파일(.py/.txt 등)은 권한 선언만으로 못 읽는다(READ_MEDIA_*는 미디어만). 과잉 권한(MANAGE_EXTERNAL_STORAGE)은 쓰지 않고, 사용자가 냥손 앱에서 [파일 폴더 허용]을 눌러 직접 고른 폴더 하나(SAF, 다운로드 권장)만 탐색·읽기·쓰기한다. 자동 권한 부여 없음, 허용 거두기 버튼으로 언제든 회수.
 - 액션: `file_list{path?}` 이름·크기·수정시각만(민감명/비허용 확장자는 목록에서도 숨김), `file_read{path,offset?,max_bytes?}` 텍스트만 기본 64KB·최대 128KB 페이징(truncated/next_offset), `file_write{path,text,overwrite?}` 새 파일은 바로·기존 파일은 overwrite 명시일 때만+덮어쓰기 전 `<이름>.bak` 백업, `file_stat{path,sha256?}` 존재·크기·해시 확인, `file_write`는 `append:true` 이어쓰기 지원, `file_mkdir{path}`, `file_rename{path,new_name}` 같은 폴더 안·덮어쓰기 없음, `file_delete{path}` 영구 삭제 없음 — 허용 폴더 안 `.nyangson-trash/`로 옮기는 휴지통 방식(파일만, 폴더 삭제 불가)이라 되돌릴 수 있고 삭제 위험 가드와 충돌하지 않는다.
 - 가드(릴레이+APK 양쪽, 쓰기에도 동일): 허용 폴더 밖/절대 경로/`..` 탈출 차단, 텍스트·코드 확장자만(txt/md/py/js/json 등), 민감 파일명(password/secret/token/.env/인증서 등) 거부, 바이너리 거부, 쓰기 128KB 상한. 루틴 예약 실행에서는 파일 액션을 받지 않는다. 폴더 미허용이면 `file_folder_not_granted`, 읽기만 허용된 옛 허용이면 `file_folder_write_not_granted`로 멈추고 사용자에게 앱에서 폴더 허용을 (다시) 눌러달라고 한다.
+
+### 설정 액션 — 직접 API와 설정 화면 경유 구분
+
+- 직접 API: `volume_set`/`brightness_set`/`flashlight_on/off`/`dnd_on/off`(정책 접근 허용 시), `screen_timeout_set{seconds 15~1800}`/`auto_rotate_on/off`/`brightness_auto_on/off`(WRITE_SETTINGS 허용 필요, 없으면 허용 화면 열고 멈춤).
+- 설정 화면 경유+접근성 탭+상태 검증: `wifi_on/off`(Android 10+ 앱 직접 토글 불가, 시스템 패널), `bluetooth_on/off`(설정 화면).
+- 보안 설정: `airplane_on/off`/`location_on/off`/`mobile_data_on/off`는 WRITE_SECURE_SETTINGS(page2 부스터로 부여된 경우)면 직접, 아니면 해당 설정 화면+탭+검증(모바일 데이터는 기기별 화면 차이로 실패할 수 있음).
+- 안 되는 것: `hotspot_on/off`는 직접 API가 없어 테더링 설정 화면+탭 동선만이고 상태 검증 API도 없어 `verified=false`로 보고한다.
+- `settings_status`로 현재 값 일괄 확인, `settings_open{screen}`은 허용 목록(wifi/bluetooth/display/sound/location/airplane/data/hotspot/battery/apps/accessibility/date/language/nfc)만. 보안/잠금/개발자 옵션 화면은 가드로 제외한다. 연결 토글(비행기/데이터/핫스팟/위치)은 루틴 예약 실행에서 제외한다.
 
 ### 설치 모드 허가증 (0.6.0)
 

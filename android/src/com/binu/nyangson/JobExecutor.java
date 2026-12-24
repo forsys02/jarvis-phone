@@ -415,6 +415,35 @@ final class JobExecutor {
                 step.put("sha256", payload.optBoolean("sha256", false));
                 break;
             }
+            case "screen_timeout_set": {
+                int sec = payload.optInt("seconds", 0);
+                if (sec < 15 || sec > 1800) {
+                    throw new IllegalArgumentException("bad_screen_timeout_seconds");
+                }
+                step.put("action", action);
+                step.put("seconds", sec);
+                break;
+            }
+            case "settings_open": {
+                String screen = payload.optString("screen", "").trim();
+                if (!screen.matches("wifi|bluetooth|display|sound|location"
+                        + "|airplane|data|hotspot|battery|apps|accessibility"
+                        + "|date|language|nfc")) {
+                    throw new SecurityException("settings_screen_not_allowed: " + screen);
+                }
+                step.put("action", action);
+                step.put("screen", screen);
+                break;
+            }
+            case "auto_rotate_on": case "auto_rotate_off":
+            case "brightness_auto_on": case "brightness_auto_off":
+            case "airplane_on": case "airplane_off":
+            case "location_on": case "location_off":
+            case "mobile_data_on": case "mobile_data_off":
+            case "hotspot_on": case "hotspot_off":
+            case "settings_status":
+                step.put("action", action);
+                break;
             case "checkpoint": {
                 step.put("action", action);
                 step.put("question", payload.optString("question", ""));
@@ -649,6 +678,13 @@ final class JobExecutor {
             case "file_list": case "file_read": case "file_write":
             case "file_mkdir": case "file_rename": case "file_delete":
             case "file_stat":
+            case "screen_timeout_set": case "auto_rotate_on": case "auto_rotate_off":
+            case "brightness_auto_on": case "brightness_auto_off":
+            case "airplane_on": case "airplane_off":
+            case "location_on": case "location_off":
+            case "mobile_data_on": case "mobile_data_off":
+            case "hotspot_on": case "hotspot_off":
+            case "settings_open": case "settings_status":
                 return true;
             default:
                 return false;
@@ -659,6 +695,10 @@ final class JobExecutor {
         if (hand != null && InstallMode.active(ctx)) {
             // 설치 모드: 입력/좌표 탭 금지, 탭은 정확한 허용 라벨만.
             if (action.startsWith("file_")
+                    || (action.endsWith("_on") || action.endsWith("_off")
+                            || action.equals("screen_timeout_set")
+                            || action.equals("settings_open"))
+                            && !action.equals("settings_status")
                     || "type_text".equals(action) || "tap_xy".equals(action)
                     || "search_text".equals(action) || "tap_best".equals(action)
                     || "scroll_find_tap".equals(action)) {

@@ -74,6 +74,23 @@ final class SystemActions {
             case "file_rename": return FileAccess.rename(ctx, step);
             case "file_delete": return FileAccess.deleteToTrash(ctx, step);
             case "file_stat": return FileAccess.stat(ctx, step);
+            // 설정 액션: 직접 API 되는 것과 설정 화면 경유를 구분한다.
+            case "screen_timeout_set":
+                return screenTimeout(ctx, step.optInt("seconds", 60));
+            case "auto_rotate_on": return autoRotate(ctx, true);
+            case "auto_rotate_off": return autoRotate(ctx, false);
+            case "brightness_auto_on": return brightnessAuto(ctx, true);
+            case "brightness_auto_off": return brightnessAuto(ctx, false);
+            case "airplane_on": return secureToggle(ctx, "airplane", true);
+            case "airplane_off": return secureToggle(ctx, "airplane", false);
+            case "location_on": return secureToggle(ctx, "location", true);
+            case "location_off": return secureToggle(ctx, "location", false);
+            case "mobile_data_on": return secureToggle(ctx, "mobile_data", true);
+            case "mobile_data_off": return secureToggle(ctx, "mobile_data", false);
+            case "hotspot_on": return hotspot(ctx, true);
+            case "hotspot_off": return hotspot(ctx, false);
+            case "settings_open": return settingsOpen(ctx, step.optString("screen", ""));
+            case "settings_status": return settingsStatus(ctx);
             default: throw new IllegalArgumentException("unknown_system_action: " + action);
         }
     }
@@ -288,6 +305,229 @@ final class SystemActions {
             i.setPackage(null);
             ctx.startActivity(i);
         }
+    }
+
+    // ---- 설정 액션 ----
+    // 직접 API: 화면 타임아웃/자동회전/자동밝기(WRITE_SETTINGS 허용 시).
+    // 보안 설정: 비행기/위치/모바일데이터는 WRITE_SECURE_SETTINGS(page2 부스터로
+    // 부여된 경우)만 직접, 아니면 설정 화면을 열고 접근성 탭 동선+상태 검증.
+    // 핫스팟: 직접 API 없음(숨은 API), 테더링 설정 화면+탭 동선, 검증 불가 표시.
+    // 보안/잠금/개발자 옵션 화면은 settings_open 허용 목록에서 제외한다.
+
+    private static void requireWriteSettings(Context ctx, String what) {
+        if (!Settings.System.canWrite(ctx)) {
+            Intent i = new Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS,
+                    Uri.parse("package:" + ctx.getPackageName()))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            ctx.startActivity(i);
+            throw new IllegalStateException(what + "_permission_needed_settings_opened");
+        }
+    }
+
+    private static JSONObject screenTimeout(Context ctx, int seconds) throws Exception {
+        if (seconds < 15 || seconds > 1800) {
+            throw new IllegalArgumentException("bad_screen_timeout_seconds");
+        }
+        requireWriteSettings(ctx, "screen_timeout");
+        Settings.System.putInt(ctx.getContentResolver(),
+                Settings.System.SCREEN_OFF_TIMEOUT, seconds * 1000);
+        int actual = Settings.System.getInt(ctx.getContentResolver(),
+                Settings.System.SCREEN_OFF_TIMEOUT, 0) / 1000;
+        return ok("screen_timeout_seconds", actual).put("method", "direct_api");
+    }
+
+    private static JSONObject autoRotate(Context ctx, boolean on) throws Exception {
+        requireWriteSettings(ctx, "auto_rotate");
+        Settings.System.putInt(ctx.getContentResolver(),
+                Settings.System.ACCELEROMETER_ROTATION, on ? 1 : 0);
+        return ok("auto_rotate_on", on).put("method", "direct_api");
+    }
+
+    private static JSONObject brightnessAuto(Context ctx, boolean on) throws Exception {
+        requireWriteSettings(ctx, "brightness_auto");
+        Settings.System.putInt(ctx.getContentResolver(),
+                Settings.System.SCREEN_BRIGHTNESS_MODE, on
+                        ? Settings.System.SCREEN_BRIGHTNESS_MODE_AUTOMATIC
+                        : Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL);
+        return ok("brightness_auto_on", on).put("method", "direct_api");
+    }
+
+    private static boolean secureState(Context ctx, String what) {
+        try {
+            switch (what) {
+                case "airplane":
+                    return Settings.Global.getInt(ctx.getContentResolver(),
+                            Settings.Global.AIRPLANE_MODE_ON, 0) == 1;
+                case "location":
+                    return Settings.Secure.getInt(ctx.getContentResolver(),
+                            Settings.Secure.LOCATION_MODE,
+                            Settings.Secure.LOCATION_MODE_OFF)
+                            != Settings.Secure.LOCATION_MODE_OFF;
+                case "mobile_data":
+                    return Settings.Global.getInt(ctx.getContentResolver(),
+                            "mobile_data", 0) == 1;
+                default: return false;
+            }
+        } catch (Exception e) { return false; }
+    }
+
+    private static JSONObject secureToggle(Context ctx, String what, boolean on)
+            throws Exception {
+        if (secureState(ctx, what) == on) {
+            return ok(what + "_on", on).put("already", true);
+        }
+        // WRITE_SECURE_SETTINGS가 부여돼 있으면 직접 쓴다(page2 부스터 경로).
+        try {
+            boolean wrote = false;
+            switch (what) {
+                case "airplane":
+                    wrote = Settings.Global.putInt(ctx.getContentResolver(),
+                            Settings.Global.AIRPLANE_MODE_ON, on ? 1 : 0);
+                    if (wrote) {
+                        Intent i = new Intent(Intent.ACTION_AIRPLANE_MODE_CHANGED);
+                        i.putExtra("state", on);
+                        ctx.sendBroadcast(i);
+                    }
+                    break;
+                case "location":
+                    wrote = Settings.Secure.putInt(ctx.getContentResolver(),
+                            Settings.Secure.LOCATION_MODE, on
+                                    ? Settings.Secure.LOCATION_MODE_HIGH_ACCURACY
+                                    : Settings.Secure.LOCATION_MODE_OFF);
+                    break;
+                case "mobile_data":
+                    wrote = Settings.Global.putInt(ctx.getContentResolver(),
+                            "mobile_data", on ? 1 : 0);
+                    break;
+            }
+            if (wrote && awaitState(() -> secureState(ctx, what) == on, 3000)) {
+                return ok(what + "_on", on).put("method", "direct_api_secure_settings");
+            }
+        } catch (SecurityException ignored) {
+            // 권한 없음: 아래 설정 화면 동선으로 간다.
+        }
+        String action;
+        String[] labels;
+        switch (what) {
+            case "airplane":
+                action = Settings.ACTION_AIRPLANE_MODE_SETTINGS;
+                labels = new String[]{"비행기 모드", "비행기 탑승 모드", "Airplane mode"};
+                break;
+            case "location":
+                action = Settings.ACTION_LOCATION_SOURCE_SETTINGS;
+                labels = new String[]{"위치 사용", "위치", "Location"};
+                break;
+            default:
+                action = Settings.ACTION_DATA_ROAMING_SETTINGS;
+                labels = new String[]{"모바일 데이터", "데이터 사용", "Mobile data"};
+                break;
+        }
+        return toggleViaSettings(ctx, what, on, action, labels,
+                () -> secureState(ctx, what) == on);
+    }
+
+    private static JSONObject hotspot(Context ctx, boolean on) throws Exception {
+        // 핫스팟 직접 API는 없다(숨은 API). 테더링 설정 화면+탭 동선만,
+        // 상태 검증 API도 없어 verified=false로 정직하게 보고한다.
+        return toggleViaSettings(ctx, "hotspot", on,
+                "android.settings.TETHER_SETTINGS",
+                new String[]{"모바일 핫스팟", "핫스팟", "Wi-Fi 핫스팟", "Hotspot"},
+                null);
+    }
+
+    private static JSONObject toggleViaSettings(Context ctx, String what, boolean on,
+            String settingsAction, String[] labels, StateCheck verify) throws Exception {
+        Intent i = new Intent(settingsAction).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        try {
+            ctx.startActivity(i);
+        } catch (Exception e) {
+            ctx.startActivity(new Intent(Settings.ACTION_SETTINGS)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        }
+        HandService hand = HandService.instance;
+        if (hand == null) throw new IllegalStateException(
+                what + "_settings_opened_accessibility_off");
+        boolean tapped = false;
+        long deadline = System.currentTimeMillis() + 6000;
+        while (!tapped && System.currentTimeMillis() < deadline) {
+            for (String label : labels) {
+                try {
+                    hand.tapText(label, false);
+                    tapped = true;
+                    break;
+                } catch (Exception ignored) {}
+            }
+            if (!tapped) {
+                hand.awaitGeneration(hand.generation(),
+                        Math.min(250, Math.max(0, deadline - System.currentTimeMillis())));
+            }
+        }
+        if (!tapped) throw new IllegalStateException(what + "_toggle_not_found");
+        if (verify == null) {
+            return ok(what + "_on", on)
+                    .put("method", "settings_screen_tap").put("verified", false);
+        }
+        if (awaitState(verify, 5000)) {
+            return ok(what + "_on", on)
+                    .put("method", "settings_screen_tap").put("verified", true);
+        }
+        throw new IllegalStateException(what + "_toggle_verify_failed");
+    }
+
+    private static JSONObject settingsOpen(Context ctx, String screen) throws Exception {
+        String action;
+        switch (screen) {
+            case "wifi": action = Settings.ACTION_WIFI_SETTINGS; break;
+            case "bluetooth": action = Settings.ACTION_BLUETOOTH_SETTINGS; break;
+            case "display": action = Settings.ACTION_DISPLAY_SETTINGS; break;
+            case "sound": action = Settings.ACTION_SOUND_SETTINGS; break;
+            case "location": action = Settings.ACTION_LOCATION_SOURCE_SETTINGS; break;
+            case "airplane": action = Settings.ACTION_AIRPLANE_MODE_SETTINGS; break;
+            case "data": action = Settings.ACTION_DATA_ROAMING_SETTINGS; break;
+            case "hotspot": action = "android.settings.TETHER_SETTINGS"; break;
+            case "battery": action = Settings.ACTION_BATTERY_SAVER_SETTINGS; break;
+            case "apps": action = Settings.ACTION_APPLICATION_SETTINGS; break;
+            case "accessibility": action = Settings.ACTION_ACCESSIBILITY_SETTINGS; break;
+            case "date": action = Settings.ACTION_DATE_SETTINGS; break;
+            case "language": action = Settings.ACTION_LOCALE_SETTINGS; break;
+            case "nfc": action = Settings.ACTION_NFC_SETTINGS; break;
+            default:
+                // 보안/잠금/개발자 옵션 등 위험 화면은 열지 않는다.
+                throw new SecurityException("settings_screen_not_allowed: " + screen);
+        }
+        try {
+            ctx.startActivity(new Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        } catch (Exception e) {
+            ctx.startActivity(new Intent(Settings.ACTION_SETTINGS)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        }
+        return ok("settings_screen", screen);
+    }
+
+    private static JSONObject settingsStatus(Context ctx) throws Exception {
+        WifiManager wm = (WifiManager) ctx.getApplicationContext()
+                .getSystemService(Context.WIFI_SERVICE);
+        android.bluetooth.BluetoothAdapter adapter =
+                android.bluetooth.BluetoothManager.class.cast(
+                        ctx.getSystemService(Context.BLUETOOTH_SERVICE)).getAdapter();
+        JSONObject o = ok(null, null);
+        o.put("wifi_on", wm.isWifiEnabled());
+        o.put("bluetooth_on", adapter != null && adapter.isEnabled());
+        o.put("airplane_on", secureState(ctx, "airplane"));
+        o.put("location_on", secureState(ctx, "location"));
+        o.put("mobile_data_on", secureState(ctx, "mobile_data"));
+        o.put("auto_rotate_on", Settings.System.getInt(ctx.getContentResolver(),
+                Settings.System.ACCELEROMETER_ROTATION, 0) == 1);
+        o.put("screen_timeout_seconds", Settings.System.getInt(
+                ctx.getContentResolver(), Settings.System.SCREEN_OFF_TIMEOUT, 0) / 1000);
+        o.put("brightness_percent", Math.round(Settings.System.getInt(
+                ctx.getContentResolver(), Settings.System.SCREEN_BRIGHTNESS, 0)
+                * 100f / 255f));
+        o.put("brightness_auto_on", Settings.System.getInt(ctx.getContentResolver(),
+                Settings.System.SCREEN_BRIGHTNESS_MODE, 0)
+                == Settings.System.SCREEN_BRIGHTNESS_MODE_AUTOMATIC);
+        o.put("write_settings_granted", Settings.System.canWrite(ctx));
+        return o;
     }
 
     private static JSONObject notify(Context ctx, String text) throws Exception {

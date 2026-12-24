@@ -97,8 +97,8 @@ class _NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
 
-VERSION = "0.10.23"
-BLUEPRINT_VERSION = "0.10.28"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
+VERSION = "0.10.24"
+BLUEPRINT_VERSION = "0.10.29"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
 SPACE_VERSION = BLUEPRINT_VERSION  # 같은 값의 별칭
 PROTOCOL_VERSION = "1.0"  # APK-릴레이 규약. 메이저가 다르면 호환 불가
 UPDATE_MANIFEST_URL = os.environ.get(
@@ -390,6 +390,11 @@ ALLOWED_ACTIONS = {"snapshot", "tap", "type", "search", "tap_best",
                    "wifi_on", "wifi_off", "bluetooth_on", "bluetooth_off",
                    "dnd_on", "dnd_off", "volume_set", "brightness_set",
                    "flashlight_on", "flashlight_off", "youtube_play", "notify",
+                   "screen_timeout_set", "auto_rotate_on", "auto_rotate_off",
+                   "brightness_auto_on", "brightness_auto_off",
+                   "airplane_on", "airplane_off", "location_on", "location_off",
+                   "mobile_data_on", "mobile_data_off", "hotspot_on",
+                   "hotspot_off", "settings_open", "settings_status",
                    "routine_create", "routine_list", "routine_delete",
                    "routine_set_enabled", "routine_run",
                    # page2 고급 부스터 (필요한 사람만, 앱 허용 게이트)
@@ -432,6 +437,17 @@ CAPABILITIES = {
         "flashlight_on/flashlight_off": "손전등",
         "youtube_play": {"payload": {"query": "검색어(최대 200자)|url|video_id"}, "note": "검색 결과 카드 뜨는 즉시 탭, 광고/로그인 판단은 checkpoint"},
         "notify": {"payload": {"text": "알림 문구"}},
+        "settings_status": {"returns": "wifi/bluetooth/airplane/location/mobile_data/auto_rotate/screen_timeout/brightness 현재 값+write_settings_granted"},
+        "screen_timeout_set": {"payload": {"seconds": "15~1800"}, "method": "직접 API(WRITE_SETTINGS 허용 필요, 없으면 허용 화면 열고 멈춤)"},
+        "auto_rotate_on/off": "직접 API(WRITE_SETTINGS 필요)",
+        "brightness_auto_on/off": "직접 API(WRITE_SETTINGS 필요)",
+        "airplane_on/off": "WRITE_SECURE_SETTINGS(page2 부스터 부여)면 직접, 아니면 비행기 모드 설정 화면+접근성 탭+상태 검증",
+        "location_on/off": "WRITE_SECURE_SETTINGS면 직접, 아니면 위치 설정 화면+탭+검증",
+        "mobile_data_on/off": "WRITE_SECURE_SETTINGS면 직접 시도, 아니면 데이터 설정 화면+탭+검증(기기별 화면 차이로 실패할 수 있음)",
+        "hotspot_on/off": "직접 API 없음. 테더링 설정 화면+탭 동선만, 상태 검증 API가 없어 verified=false로 보고",
+        "settings_open": {"payload": {"screen": "wifi|bluetooth|display|sound|location|airplane|data|hotspot|battery|apps|accessibility|date|language|nfc"},
+                          "note": "보안/잠금/개발자 옵션 화면은 허용 목록에서 제외(가드)"},
+        "wifi_on/off_note": "Android 10+ 앱 직접 토글 불가: 시스템 패널+접근성 탭+실제 상태 검증. 블루투스도 설정 화면+탭+검증",
     },
     "files": {
         "file_list": {"payload": {"path": "허용 폴더 안 상대 경로(선택, 비우면 최상위)"},
@@ -515,7 +531,10 @@ ROUTINE_STEP_ACTIONS = (ALLOWED_ACTIONS - {"batch", "routine_create", "routine_l
                         "booster_open",
                         # 파일 액션은 예약 실행하지 않는다(반복 유출/변경 방지).
                         "file_list", "file_read", "file_write", "file_mkdir",
-                        "file_rename", "file_delete", "file_stat"}) | {"checkpoint"}
+                        "file_rename", "file_delete", "file_stat",
+                        "airplane_on", "airplane_off", "mobile_data_on",
+                        "mobile_data_off", "hotspot_on", "hotspot_off",
+                        "location_on", "location_off", "settings_open"}) | {"checkpoint"}
 BLOCKED_SCHEMES = {"file", "content", "intent", "javascript", "data", "blob", "about"}
 # deep_link 허용 목록(99 검토 높음 4): 자기 스킴(nyangson)·전화/문자 자동 실행 차단.
 ALLOWED_LINK_SCHEMES = {"https", "http", "market", "geo", "maps", "youtube",
@@ -1387,6 +1406,19 @@ class Relay:
                 return "bad_percent"
             if not 0 <= pct <= 100:
                 return "bad_percent"
+        elif action == "screen_timeout_set":
+            try:
+                sec = int(payload.get("seconds"))
+            except (TypeError, ValueError):
+                return "bad_screen_timeout_seconds"
+            if not 15 <= sec <= 1800:
+                return "bad_screen_timeout_seconds"
+        elif action == "settings_open":
+            if str(payload.get("screen", "")) not in (
+                    "wifi", "bluetooth", "display", "sound", "location",
+                    "airplane", "data", "hotspot", "battery", "apps",
+                    "accessibility", "date", "language", "nfc"):
+                return "settings_screen_not_allowed"
         elif action == "youtube_play":
             if not any(str(payload.get(k, "")).strip() for k in ("query", "url", "video_id")):
                 return "youtube_needs_query_or_url"

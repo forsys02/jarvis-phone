@@ -73,12 +73,12 @@ class RelayTest(unittest.TestCase):
         status, body = call(self.base, "GET", "/health")
         self.assertEqual(status, 200)
         self.assertTrue(body["ok"])
-        self.assertEqual(body["version"], "0.10.23")
-        self.assertEqual(body["blueprint_version"], "0.10.28")
-        self.assertEqual(body["space_prompt_version"], "0.10.28")
+        self.assertEqual(body["version"], "0.10.24")
+        self.assertEqual(body["blueprint_version"], "0.10.29")
+        self.assertEqual(body["space_prompt_version"], "0.10.29")
         self.assertTrue(body["update_manifest_url"].endswith("/MANIFEST.json"))
         cap = body["capabilities"]
-        self.assertEqual(cap["catalog_version"], "0.10.28")
+        self.assertEqual(cap["catalog_version"], "0.10.29")
         for group in ("screen", "system", "routines"):
             self.assertIn(group, cap)
         self.assertIn("search", cap["screen"])
@@ -1423,6 +1423,33 @@ class FileActionTest(unittest.TestCase):
                   "file_rename", "file_delete"):
             self.assertIn(a, relay_mod.ALLOWED_ACTIONS)
             self.assertNotIn(a, relay_mod.ROUTINE_STEP_ACTIONS)
+
+
+class SettingsActionTest(unittest.TestCase):
+    def check(self, action, payload):
+        return relay_mod.Relay._danger_check(action, payload)
+
+    def test_allowed(self):
+        for a in ("wifi_on", "screen_timeout_set", "auto_rotate_on",
+                  "airplane_off", "location_on", "mobile_data_on",
+                  "hotspot_on", "settings_status"):
+            payload = {"seconds": 120} if a == "screen_timeout_set" else {}
+            self.assertIsNone(self.check(a, payload), a)
+        self.assertIsNone(self.check("settings_open", {"screen": "wifi"}))
+
+    def test_guards(self):
+        self.assertEqual(self.check("screen_timeout_set", {"seconds": 5}),
+                         "bad_screen_timeout_seconds")
+        for screen in ("security", "lock", "developer", "device_admin"):
+            self.assertEqual(self.check("settings_open", {"screen": screen}),
+                             "settings_screen_not_allowed", screen)
+
+    def test_routine_exclusions(self):
+        for a in ("airplane_on", "mobile_data_off", "hotspot_on",
+                  "location_off", "settings_open"):
+            self.assertIn(a, relay_mod.ALLOWED_ACTIONS)
+            self.assertNotIn(a, relay_mod.ROUTINE_STEP_ACTIONS)
+        self.assertIn("screen_timeout_set", relay_mod.ROUTINE_STEP_ACTIONS)
 
 
 if __name__ == "__main__":
