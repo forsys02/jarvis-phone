@@ -83,8 +83,8 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlparse, parse_qs, quote, urljoin, urlencode
 from urllib.request import ProxyHandler, Request, build_opener, urlopen
 
-VERSION = "0.10.11"
-BLUEPRINT_VERSION = "0.10.17"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
+VERSION = "0.10.12"
+BLUEPRINT_VERSION = "0.10.18"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
 SPACE_VERSION = BLUEPRINT_VERSION  # 같은 값의 별칭
 PROTOCOL_VERSION = "1.0"  # APK-릴레이 규약. 메이저가 다르면 호환 불가
 UPDATE_MANIFEST_URL = os.environ.get(
@@ -425,9 +425,9 @@ CAPABILITIES = {
     },
     "connection": {
         "pairing": "pairing_link 한 번 탭/복사로 자동 연결, URL·코드 따로 입력 없음",
-        "rendezvous": "기본 운용은 퀵터널+랑데부 게시판: VM 리셋·터널 주소 변경 시 폰이 제작자 운영 Firebase 게시판(nyangson-board)에서 자기 칸의 서명+AES-GCM 암호화 쪽지를 읽어 검증 후 재페어링·탭 없이 주소만 교체한다. 게시판은 쪽지만 중계하고 작업·결과 데이터는 폰↔릴레이 직접 가며, 쪽지는 암호문이라 게시판 운영자도 릴레이 주소를 못 본다. 페어링마다 익명 계정으로 자기 칸에만 쓰고 가입·도메인은 필요 없다. 내 서버/Cloudflare 네임드 터널 고정 주소와 내 도메인/GitHub Pages 포인터(v1)는 옵션이다. DDNS 이름만으로는 인바운드 길이 안 생긴다. health.board와 status devices[].rendezvous_url/board_published_at로 게시 상태를 확인하고, 주소가 바뀌면 POST /rendezvous/pointer(관리자)로 즉시 재게시, POST /rendezvous/publish(관리자)는 전체 재게시(keepalive용)다",
+        "rendezvous": "기본 운용은 퀵터널+랑데부 게시판: VM 리셋·터널 주소 변경 시 폰이 제작자 운영 Firebase 게시판(nyangson-board)에서 자기 칸의 서명+AES-GCM 암호화 쪽지를 읽어 검증 후 재페어링·탭 없이 주소만 교체한다. 게시판은 쪽지만 중계하고 작업·결과 데이터는 폰↔릴레이 직접 가며, 쪽지는 암호문이라 게시판 운영자도 릴레이 주소를 못 본다. 페어링마다 익명 계정으로 자기 칸에만 쓰고 가입·도메인은 필요 없다. health.board와 status devices[].rendezvous_url/board_published_at로 게시 상태를 확인하고, 주소가 바뀌면 POST /rendezvous/pointer(관리자)로 즉시 재게시, POST /rendezvous/publish(관리자)는 전체 재게시(keepalive용)다",
         "update_check": "구성요소별 대조: 앱 표시 버전 vs MANIFEST apk_version, health relay_version vs MANIFEST relay_version, 공간 안내 버전 vs MANIFEST space_version. 숫자 동일 여부는 보지 않는다. 관제는 열 때와 보이는 동안 30초마다 health+MANIFEST를 다시 읽어 저장 기록이 아니라 지금 값을 보여주고, 조회 실패 시 기록 시각을 붙여 흐리게 표시한다",
-        "autoupdate": "릴레이가 스스로 업데이트한다(Muse 신경 불필요): 부팅 20초 뒤와 6시간마다 MANIFEST 확인, relay_version이 더 새것이고 프로토콜 메이저가 같을 때만, relay_sha256 검증+구문/--check 통과+작업 큐·체크포인트가 비었을 때만 백업 후 원자 교체하고 재시작한다. 실패하면 옛 파일 그대로. RELAY_AUTOUPDATE=0으로 끌 수 있다. 자동 업데이트가 없는 옛 릴레이(0.10.3 이하)는 bootstrap_relay.py 한 줄 실행으로 끌어올린다(curl -fsSL https://forsys02.github.io/jarvis-phone/bootstrap_relay.py -o /tmp/bootstrap_relay.py && python3 /tmp/bootstrap_relay.py). 설치·업데이트 완료는 health relay_version이 MANIFEST와 일치하고 공개 주소가 고정 주소일 때만 선언한다",
+        "autoupdate": "릴레이가 스스로 업데이트한다(Muse 신경 불필요): 부팅 20초 뒤와 6시간마다 MANIFEST 확인, relay_version이 더 새것이고 프로토콜 메이저가 같을 때만, relay_sha256 검증+구문/--check 통과+작업 큐·체크포인트가 비었을 때만 백업 후 원자 교체하고 재시작한다. 실패하면 옛 파일 그대로. RELAY_AUTOUPDATE=0으로 끌 수 있다. 자동 업데이트가 없는 옛 릴레이(0.10.3 이하)는 bootstrap_relay.py 한 줄 실행으로 끌어올린다(curl -fsSL https://forsys02.github.io/jarvis-phone/bootstrap_relay.py -o /tmp/bootstrap_relay.py && python3 /tmp/bootstrap_relay.py). 설치·업데이트 완료는 health relay_version이 MANIFEST와 일치하고 게시판 쪽지가 현재 공개 주소로 게시됐을 때(health.board)만 선언한다",
         "hello": "냥손은 업데이트 후 실행·앱 열기·활성화 버튼 터치·접근성 켜짐/꺼짐·릴레이 서비스 시작 때 POST /hello 광고 패킷을 스스로 보낸다(apk_version/version_code/accessibility_enabled/desired_on/service_running). 폴링 헤더만 기다리지 않는다. 공개 프록시 허용목록에는 POST /hello(기기 토큰)를 health/pair claim/tasks와 함께 열고, pair/new·status는 열지 않는다",
         "status": "GET /status(관리자 전용: 루프백 또는 RELAY_ADMIN_TOKEN) = 폰별 마지막 접속·온라인·APK 보고 버전·접근성·hello 시각·자동 업데이트 상태. 폰 수는 정확히 나눈다: online_devices=최근 90초 안에 닿은 폰만(연결된 폰 수), paired_devices=페어링 완료 누적, offline_devices=페어링됐지만 지금 안 닿는 폰, pending_pairs=아직 claim 안 된 유효 코드, pairs=옛 호환용 전체 기록 수(연결 수로 표시 금지). 만료된 미claim 코드는 집계 때 정리한다. 공개 health에는 기기명 없이 device_summary(같은 개수+가장 최근 폰 상태)만 나간다. 관제는 열 때+30초마다 health device_summary를 읽고 '연결된 폰'은 online_devices만 쓴다",
         "onboarding": "접근성 마법사(제한된 설정 허용)→배터리 예외→페어링, 앱 화면 실제 버전 표시",

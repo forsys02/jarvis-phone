@@ -2,7 +2,7 @@
 
 기능 카탈로그: `GET /health`의 `capabilities`에 화면/시스템/루틴/page2 부스터 액션·payload·제한·속도 규칙·가드·미지원이 전부 들어 있다. 관제 Muse는 작업 전 이걸 읽는다.
 
-현재 릴레이 버전 — 릴레이 **0.10.11** · 관제 공간 안내 **0.10.17** · 프로토콜 **1.0** (`versions.json` 원본, `tools/sync_versions.py` 전파. health로 공간 업데이트 버튼에 제공)
+현재 릴레이 버전 — 릴레이 **0.10.12** · 관제 공간 안내 **0.10.18** · 프로토콜 **1.0** (`versions.json` 원본, `tools/sync_versions.py` 전파. health로 공간 업데이트 버튼에 제공)
 
 Muse ↔ 폰(APK) 사이 작업 큐. 폰이 밖으로 폴링하는 아웃바운드 방식이라
 폰에 인바운드 포트를 열지 않는다. Python 표준 라이브러리만 쓴다.
@@ -27,7 +27,7 @@ RELAY_PORT=8787 RELAY_DATA=./relay_data.json python3 relay.py
 | `RELAY_ADMIN_TOKEN` | (없음) | 설정 시 코드 발급에 이 Bearer 필요, 없으면 코드 발급은 루프백 전용 |
 | `RELAY_RESULT_TTL` | `3600` | 완료 결과 보관 상한(초). Muse가 읽으면 즉시 삭제 |
 | `RELAY_PUBLIC_URL` | (없음) | 공개 HTTPS 릴레이 주소 (pairing_link 기본값) |
-| `RELAY_RENDEZVOUS_URL` | (없음) | 명시 랑데부 포인터 URL(내 도메인/GitHub Pages v1 옵션). 없으면 게시판 칸 주소가 기본값 |
+| `RELAY_RENDEZVOUS_URL` | (없음) | 명시 랑데부 포인터 URL(구버전 호환). 없으면 게시판 칸 주소가 기본값 |
 | `RELAY_BOARD` | `1` | 랑데부 게시판(Firebase) 사용. `0`이면 끈다 |
 | `RELAY_BOARD_URL` | nyangson-board RTDB | 게시판 데이터베이스 주소 |
 | `RELAY_BOARD_API_KEY` | 내장 공개 키 | Firebase 웹 API 키(공개 식별자) |
@@ -88,9 +88,9 @@ RELAY_PORT=8787 RELAY_DATA=./relay_data.json python3 relay.py
 - 단계1은 내용 암호화(E2E) 전 단계다. 민감 정보·비밀번호·토큰을
   작업 payload에 넣지 않는다.
 
-- 주소 기본값은 퀵터널+랑데부 게시판이다(제작자 운영 Firebase, 서명·암호화 쪽지만 중계, 익명 계정 자기 칸만 쓰기). 내 서버 역터널/Cloudflare 네임드 터널 고정 주소는 도메인 있는 사람용 옵션(`tools/fixed_relay.py ensure` 부팅+1분), DDNS(DuckDNS)는 공인 인바운드+TLS 실측 시만. 설정·키는 홈 폴더에 둔다.
-- VM이 교체돼 퀵터널 주소가 바뀌어도 게시판 쪽지가 새 주소를 알려줘 폰이 스스로 갈아탄다. 고정 주소 옵션을 쓰면 첫 keepalive가 커넥터를 다시 띄워 같은 주소가 살아난다. 공간 상태 카드에 health·게시판 게시 상태를 보여준다.
-- E2E가 아니므로 릴레이 VM은 평문을 보고, 제3자 터널 제공자는 TLS 종료 지점에서 작업·결과를 볼 수 있다. 장기 사용은 VM에서 TLS가 종료되는 내 도메인 주소를 쓴다.
+- 주소 기본값은 퀵터널+랑데부 게시판이다(제작자 운영 Firebase, 서명·암호화 쪽지만 중계, 익명 계정 자기 칸만 쓰기). 설정·키는 홈 폴더에 둔다.
+- VM이 교체돼 퀵터널 주소가 바뀌어도 게시판 쪽지가 새 주소를 알려줘 폰이 스스로 갈아탄다. 공간 상태 카드에 health·게시판 게시 상태를 보여준다.
+- E2E가 아니므로 릴레이 VM은 평문을 보고, 제3자 터널 제공자는 TLS 종료 지점에서 작업·결과를 볼 수 있다. 민감 정보를 payload에 넣지 않는다.
 - 키워드 가드는 라벨 기반이라 아이콘·이미지 버튼과 다른 표현을 놓칠 수 있다. 승인 카드의 대상 앱·라벨 확인과 중지 버튼이 함께 있어야 한다.
 
 ## 테스트
@@ -109,41 +109,9 @@ python3 -m unittest test_relay -v
   (continue/branch/stop/ask_user)으로 답한다. 폰은 `GET /checkpoints/{id}`로
   판단을 받아 이어 실행한다. snapshot은 판단 후 릴레이에서 지운다.
 
-## 고정 주소 옵션 — 도메인 있는 사람용 (릴레이 0.10.3)
+## 주소 방식은 하나만 — 퀵터널+게시판
 
-기본값은 퀵터널+랑데부 게시판이라 고정 주소가 없어도 됩니다. 내 도메인이
-있으면 아래처럼 고정 HTTPS 주소를 옵션으로 쓸 수 있고, VM이 교체돼도
-홈 폴더에 남은 설정으로 첫 keepalive가 그 주소를 지금 VM에 다시 연결합니다.
-
-```bash
-# ① 내 서버가 있으면 (권장): 서버 nginx가 고정 도메인을 127.0.0.1:18787로 프록시
-python3 tools/fixed_relay.py init --mode ssh-reverse \
-    --fixed-url https://relay.example.com/phone-relay \
-    --ssh-host server.example.com --ssh-user me --remote-port 18787
-
-# ② 내 도메인+Cloudflare면: 네임드 터널 고정 호스트네임 (토큰은 파일로만)
-python3 tools/fixed_relay.py init --mode cloudflare-named \
-    --fixed-url https://relay.example.com \
-    --cloudflare-token-file ~/.config/nyangson/cloudflare-token
-
-# ③ DuckDNS는 공인 IP+포트포워딩+TLS가 실측될 때만
-python3 tools/fixed_relay.py init --mode duckdns \
-    --fixed-url https://me.duckdns.org \
-    --duckdns-domain me --duckdns-token-file ~/.config/nyangson/duckdns-token
-
-python3 tools/fixed_relay.py ensure   # 부팅 직후 + 1분 cron에서 반복
-python3 tools/fixed_relay.py status
-```
-
-- `ensure`는 로컬 릴레이와 고정 주소 health를 실제로 확인하고, 고정 주소가
-  안 닿을 때만 커넥터(역 SSH/네임드 터널)를 다시 띄우거나 DDNS 레코드를
-  갱신한 뒤 health가 돌아올 때까지 기다립니다. 실패하면 실패로 보고합니다.
-- DDNS 자체는 DNS 레코드만 바꿉니다. 인바운드 길이 없으면 이름만으로는
-  닿지 않으므로, 그 경우 ①/②가 정답입니다.
-- 설정(`~/.config/nyangson/fixed-relay.json`, 600)·SSH 키·토큰 파일은 홈
-  폴더에 둡니다. VM 교체에도 남아 재페어링·링크 탭 없이 같은 주소가 삽니다.
-- 퀵터널+게시판이 기본값입니다. 게시판 쪽지가 게시되지 않았으면
-  그걸 남은 작업으로 표시합니다.
+주소 방식은 퀵터널+랑데부 게시판 하나입니다. 자기 도메인·고정 주소·DDNS 전제 안내는 열외라 뺐습니다. `tools/fixed_relay.py`는 keepalive(릴레이 생존 확인·게시판 재게시·프록시 기록)용 내부 도구로만 남고, 사용자 대면 설치 흐름에서는 쓰지 않습니다.
 
 ## 랑데부 게시판 (0.7.0 포인터, 게시판 기본값) — VM 리셋·주소 변경 자동 재연결
 
@@ -164,17 +132,11 @@ VM 교체로 프로세스가 사라졌다 다시 떠도 `relay_data.json`(홈 �
 4. 게시 시점: 페어링 claim 후, 주소 변경 시 `POST /rendezvous/pointer`,
    릴레이 시작 시와 6시간마다 낡은 쪽지(하루 경과/주소 변경) 재게시,
    keepalive용 `POST /rendezvous/publish`·CLI `--publish-board`,
-   `tools/fixed_relay.py ensure` 연동.
 5. 폰은 폴링 연속 3회 실패 시(백오프 2→4→8→16→30초) 칸을 인증 헤더 없이
    읽어 서명·pair_id·seq 단조 증가·7일 신선도를 검증하고 복호화한 뒤,
    통과할 때만 주소만 교체합니다. 재페어링·탭 0번. 토큰 거부(401) 때도
    포인터로 주소가 실제로 바뀔 때만 계속합니다.
-6. 옵션: 내 도메인 정적 파일·자기 GitHub Pages에 v1 포인터(평문 서명 JSON)를
-   게시하는 기존 방식도 됩니다. `POST /pair/new {rendezvous_url}`나
-   `RELAY_RENDEZVOUS_URL`로 명시하면 그 주소가 우선하고,
-   `tools/rendezvous_pointer.py`로 파일을 발급해 올립니다. v1은 릴레이
-   주소가 공개로 보이므로 게시판(v2)이 기본값입니다.
-7. 데이터 파일 자체가 사라지면 재페어링이 필요합니다.
+6. 데이터 파일 자체가 사라지면 재페어링이 필요합니다.
 
 ## page2 고급 부스터 액션 (0.10.1)
 
@@ -216,8 +178,7 @@ python3 /tmp/bootstrap_relay.py --relay-url <현재 공개 릴레이 주소>
 같은 명령/환경으로 재시작하고, health `relay_version`이 MANIFEST와
 일치할 때만 성공한다(실패 시 롤백, `relay_data.json`은 안 건드림).
 설치·업데이트 완료 조건은 이 일치 실측 + 게시판 쪽지가 현재 공개 주소로
-게시된 것(health.board·status 확인)이다. 고정 주소 옵션을 쓰면
-`fixed_relay.py ensure`가 부팅+1분마다 도는 것까지 확인한다.
+게시된 것(health.board·status 확인)이다.
 
 폰 앱 버전·접근성 상태는 냥손이 실행/활성화 터치/접근성 변경 때
 `POST /hello` 광고 패킷으로 먼저 알리고, 폴링·결과·체크포인트·페어링

@@ -25,7 +25,7 @@
   --relay-path PATH   돌고 있는 프로세스를 못 찾을 때 교체할 파일 지정
   --pid PID           릴레이 프로세스가 여럿일 때 지정
   --health-url URL    health 주소 직접 지정 (기본: 프로세스 환경의 포트)
-  --relay-url URL     공개 릴레이 주소가 고정 주소인지 함께 판정
+  --relay-url URL     공개 릴레이 주소(게시판 쪽지 게시 확인용)
                       (퀵터널 임시 주소면 fixed_address=false로 보고)
   --no-restart        파일만 교체하고 재시작은 하지 않음
   --manifest-url URL  따를 MANIFEST (기본: 공식 Pages)
@@ -211,12 +211,11 @@ def main():
     result = {"ok": False, "proxy_file_written": proxy_written}
     if args.relay_url:
         result["relay_url"] = args.relay_url
-        result["fixed_address"] = not is_quick_tunnel(args.relay_url)
-        if not result["fixed_address"]:
-            result["fixed_address_note"] = (
-                "퀵터널 임시 주소다. 고정 주소(내 서버 리버스 프록시/Cloudflare "
-                "네임드 터널)로 옮기고 fixed_relay.py ensure를 부팅+1분마다 "
-                "돌리기 전에는 설치·업데이트 완료가 아니다.")
+        result["quick_tunnel"] = is_quick_tunnel(args.relay_url)
+        result["address_note"] = (
+            "주소 방식은 퀵터널+랑데부 게시판 하나다. 설치·업데이트 완료는 "
+            "health 버전 일치와 게시판 쪽지가 현재 공개 주소로 게시된 것"
+            "(health.board)으로 판정한다.")
 
     manifest = fetch_json(args.manifest_url)
     want = str(manifest["relay_version"])
