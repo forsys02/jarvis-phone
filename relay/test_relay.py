@@ -109,12 +109,12 @@ class RelayTest(unittest.TestCase):
             self.relay.admin_token = None
         self.assertEqual(status, 200)
         self.assertTrue(body["ok"])
-        self.assertEqual(body["version"], "0.10.36")
-        self.assertEqual(body["blueprint_version"], "0.10.43")
-        self.assertEqual(body["space_prompt_version"], "0.10.43")
+        self.assertEqual(body["version"], "0.10.37")
+        self.assertEqual(body["blueprint_version"], "0.10.44")
+        self.assertEqual(body["space_prompt_version"], "0.10.44")
         self.assertTrue(body["update_manifest_url"].endswith("/MANIFEST.json"))
         cap = body["capabilities"]
-        self.assertEqual(cap["catalog_version"], "0.10.43")
+        self.assertEqual(cap["catalog_version"], "0.10.44")
         for group in ("screen", "system", "routines"):
             self.assertIn(group, cap)
         self.assertIn("search", cap["screen"])
@@ -185,6 +185,12 @@ class RelayTest(unittest.TestCase):
             self.assertIn("__nyangsonControlReady", ui["html"])
             self.assertIn("페어링 코드 발급", ui["html"])
             self.assertIn("ev.source!==parent", ui["html"])
+            # 릴레이 사망 시 keepalive 설치 여부 질문 + 바로 복사 가능한
+            # 설치 문구·복사 버튼이 확인 실패 화면에 있어야 한다.
+            self.assertIn("keepalive 크론", ui["html"])
+            self.assertIn("설치했나요?", ui["html"])
+            self.assertIn("설치 문구 복사", ui["html"])
+            self.assertIn("copyKeepalive", ui["html"])
             self.assertNotIn("muse_token", ui["html"])
             status, state = call(self.base, "GET", "/control/state",
                                  token="control-admin")
