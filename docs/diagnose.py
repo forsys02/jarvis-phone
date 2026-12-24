@@ -240,24 +240,130 @@ def load_manifest(url, manifest_file, timeout, proxy_file):
 
 
 def cron_copies(home):
-    """keepalive 크론 정의 사본(읽기 전용) 존재·frontmatter 핵심 값."""
+    """keepalive 크론 정의 사본(읽기 전용) 존재·frontmatter 핵심 값.
+
+    런타임 사본은 주기별 하위 폴더(cron.d/minutely/ 등)와 목표별
+    goals/<slug>/crons/<주기>/ 아래에 놓인다(2026-12-25 실측: 최상위만
+    보면 1분마다 도는 크론이 0개로 보인다)."""
     patterns = ("workspace/cron.d/nyangson-keepalive__*.md",
+                "workspace/cron.d/*/nyangson-keepalive__*.md",
                 "workspace/goals/*/crons/nyangson-keepalive__*.md",
-                "workspace/system-cron.d/nyangson-keepalive__*.md")
+                "workspace/goals/*/crons/*/nyangson-keepalive__*.md",
+                "workspace/system-cron.d/nyangson-keepalive__*.md",
+                "workspace/system-cron.d/*/nyangson-keepalive__*.md")
     found = []
+    seen = set()
     for pattern in patterns:
         for path in sorted(home.glob(pattern)):
+            if str(path) in seen:
+                continue
+            seen.add(str(path))
             entry = {"path": str(path)}
             try:
                 head = path.read_text("utf-8", errors="replace")[:2000]
                 for key in ("id", "enabled", "every"):
-                    match = re.search(r"(?m)^%s:\s*(\S+)" % key, head)
+                    # every는 schedule: 아래 들여쓴 줄이다.
+                    match = re.search(r"(?m)^\s*%s:\s*(\S+)" % key, head)
                     if match:
                         entry[key] = match.group(1)
             except OSError:
                 entry["error"] = "unreadable"
             found.append(entry)
     return found
+
+
+def parse_relay_versions(path):
+    """릴레이 파일 안 VERSION/BLUEPRINT_VERSION 문자열(값만, 실행 없음)."""
+    versions = {"file_version": None, "file_blueprint_version": None}
+    try:
+        text = Path(path).read_text("utf-8", errors="replace")
+    except OSError:
+        return versions
+    for key, name in (("file_version", "VERSION"),
+                      ("file_blueprint_version", "BLUEPRINT_VERSION")):
+        match = re.search(r'(?m)^%s\s*=\s*"([^"]+)"' % name, text)
+        if match:
+            versions[key] = match.group(1)
+    return versions
+
+
+def hash_mismatch_reason(body, manifest):
+    """본문 해시가 MANIFEST와 다를 때 사유 구분. 일치하면 None.
+
+    껍데기(space)만 범프하면 relay.py의 BLUEPRINT_VERSION 문자열이
+    바뀌어 relay_sha256도 바뀌지만 relay_version은 그대로다. 자동
+    업데이트는 relay_version이 새것일 때만 도므로, 같은 릴레이 버전의
+    해시 불일치는 그 자체로 고장이 아니다."""
+    if not body.get("exists") or body.get("manifest_sha256_match"):
+        return None
+    if not manifest:
+        return "manifest_unavailable"
+    if body.get("file_version") != manifest.get("relay_version"):
+        return "different_relay_version"
+    if body.get("file_blueprint_version") != manifest.get("space_version"):
+        return "same_relay_version_blueprint_string_differs"
+    return "same_versions_content_differs"
+
+
+def find_admin_token(home, config_dir, relay_dir, env):
+    """관리자 토큰 파일 후보 탐색. (찾은 경로|None, 규격 경로, 존재 목록)
+
+    규격은 ~/.config/nyangson/admin-token이지만 설치본마다 다른 곳에
+    있을 수 있어 후보를 넓게 본다. 값은 여기서 읽지 않는다."""
+    spec = config_dir / "admin-token"
+    candidates = []
+    if env.get("RELAY_ADMIN_TOKEN_FILE"):
+        candidates.append(Path(env["RELAY_ADMIN_TOKEN_FILE"]).expanduser())
+    candidates += [spec, config_dir / "admin_token",
+                   relay_dir / "admin-token", relay_dir / "admin_token",
+                   home / "jarvis-phone-relay" / "admin-token",
+                   home / ".nyangson" / "admin-token"]
+    existing = []
+    for path in candidates:
+        if path.is_file() and str(path) not in existing:
+            existing.append(str(path))
+    found = Path(existing[0]) if existing else None
+    return found, spec, existing
+
+
+def admin_board(port, token_path, timeout=2.0):
+    """로컬 관리자 health에서 비콘(board) 요약만. 토큰 값은 출력 금지.
+
+    비콘 광고 상태(verified/address/failures)는 릴레이 메모리에만 있고
+    상태 파일에는 송출 결과(published/failed)만 남는다. 그래서 광고
+    상태는 루프백 관리자 조회로만 확인할 수 있다."""
+    if not token_path:
+        return None, "admin_token_file_not_found"
+    try:
+        token = Path(token_path).read_text("utf-8").strip()
+    except OSError:
+        return None, "admin_token_unreadable"
+    if not token:
+        return None, "admin_token_empty"
+    try:
+        req = urllib.request.Request(
+            "http://127.0.0.1:%d/health" % port,
+            headers={"User-Agent": "nyangson-diagnose",
+                     "Authorization": "Bearer " + token})
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with opener.open(req, timeout=timeout) as resp:
+            body = json.loads(resp.read().decode("utf-8"))
+    except Exception as exc:
+        return None, type(exc).__name__
+    board = body.get("board") if isinstance(body, dict) else None
+    if not isinstance(board, dict):
+        return None, "board_missing_in_health"
+    advertise = board.get("advertise") \
+        if isinstance(board.get("advertise"), dict) else {}
+    return {
+        "enabled": board.get("enabled"),
+        "pairs_with_board": board.get("pairs_with_board"),
+        "published_relay_url": board.get("published_relay_url"),
+        "last_published_at": board.get("last_published_at"),
+        "advertise": {k: advertise.get(k) for k in
+                      ("verified", "address", "failures",
+                       "last_advertised_at", "next_retry_at")},
+    }, None
 
 
 def log_tail(paths, lines=5):
@@ -292,13 +398,37 @@ def diagnose(home=None, env=None, port=None, manifest_url=DEFAULT_MANIFEST,
         if no_network and not manifest_file else load_manifest(
             manifest_url, manifest_file, timeout, config_dir / "proxy.env")
 
-    def hash_check(path, manifest_key):
+    warnings = []
+
+    def hash_check(path, manifest_key, label=None, alternatives=()):
         info = file_info(path)
         if info["exists"]:
             info["sha256"] = sha256_of(path)
             expected = (manifest or {}).get(manifest_key)
             info["manifest_sha256_match"] = \
                 bool(expected) and info["sha256"] == expected
+        if label is not None:
+            # 상주 규격: 해시 일치본이 규격 위치(또는 허용 후보)에
+            # 있어야 한다. 없으면 매번 내려받아 실행하는 구성인지
+            # 확인이 필요하다는 경고로 구분한다.
+            resident_path = str(path) if info["exists"] else None
+            if resident_path is None:
+                for alt in alternatives:
+                    if Path(alt).is_file():
+                        resident_path = str(alt)
+                        break
+            info["resident"] = resident_path is not None
+            info["resident_path"] = resident_path
+            if resident_path is None:
+                info["note"] = ("상주 없음 — 매번 내려받아 실행하는 "
+                                "구성인지 확인. 규격 위치 %s에 서명 "
+                                "MANIFEST 해시 일치본 상주 필요" % path)
+                warnings.append("%s 상주 없음(규격 위치 %s)"
+                                % (label, path))
+            elif resident_path != str(path):
+                info["note"] = "규격 위치가 아닌 %s에 상주" % resident_path
+                warnings.append("%s 상주 위치가 규격과 다름: %s"
+                                % (label, resident_path))
         return info
 
     state = {}
@@ -309,13 +439,35 @@ def diagnose(home=None, env=None, port=None, manifest_url=DEFAULT_MANIFEST,
             state = {}
     except Exception:
         state = {}
-    beacon = state.get("beacon") if isinstance(state.get("beacon"), dict) \
-        else {}
+    # 상태 파일 beacon은 감독자 송출 결과 {published, skipped, failed}
+    # 이고, 광고 상태(verified/address/failures)는 릴레이 메모리에만
+    # 있어 관리자 로컬 health(board.advertise)로만 보인다.
+    beacon_state = state.get("beacon") \
+        if isinstance(state.get("beacon"), dict) else {}
     trouble = state.get("trouble") if isinstance(state.get("trouble"), dict) \
         else {}
 
     health = lite_health(port)
     processes = relay_processes()
+    token_found, token_spec, token_existing = find_admin_token(
+        home, config_dir, relay_dir, env)
+    board, board_error = admin_board(port, token_found)
+    advertise = (board or {}).get("advertise") or {}
+    if token_found is None:
+        warnings.append("관리자 토큰 파일 후보에서 못 찾음(규격 위치 %s)"
+                        % token_spec)
+    elif str(token_found) != str(token_spec):
+        warnings.append("관리자 토큰 파일 위치가 규격과 다름: %s "
+                        "(규격 %s)" % (token_found, token_spec))
+    body = hash_check(relay_dir / "relay.py", "relay_sha256")
+    body.update(parse_relay_versions(relay_dir / "relay.py"))
+    body["hash_mismatch_reason"] = hash_mismatch_reason(body, manifest)
+    if body["hash_mismatch_reason"] == "same_versions_content_differs":
+        warnings.append("릴레이 본문 해시가 MANIFEST와 다르고 버전 "
+                        "문자열도 같음 — 내용 차이 확인 필요")
+    crons = cron_copies(home)
+    if not crons:
+        warnings.append("keepalive 크론 정의 사본 0개 — 크론 존재 확인 필요")
     manifest_versions = {
         key: (manifest or {}).get(key)
         for key in ("relay_version", "space_version", "apk_version",
@@ -329,7 +481,7 @@ def diagnose(home=None, env=None, port=None, manifest_url=DEFAULT_MANIFEST,
             "path": str(relay_path) if relay_path else None,
             "relay_path_source": source,
             "candidates_existing": [str(p) for p in candidates],
-            "body": hash_check(relay_dir / "relay.py", "relay_sha256"),
+            "body": body,
             "launcher": file_info(relay_dir / "run-relay.sh"),
             "data": file_info(relay_dir / "relay_data.json"),
             "secrets_file": file_info(
@@ -340,17 +492,29 @@ def diagnose(home=None, env=None, port=None, manifest_url=DEFAULT_MANIFEST,
         },
         "config": {
             "dir": str(config_dir),
-            "admin_token_file": file_info(config_dir / "admin-token"),
+            "admin_token_file": dict(
+                file_info(token_found or token_spec),
+                spec_path=str(token_spec),
+                found_path=str(token_found) if token_found else None,
+                matches_spec=bool(token_found)
+                and str(token_found) == str(token_spec),
+                candidates_existing=token_existing),
             "proxy_file": file_info(config_dir / "proxy.env"),
             "state_file": file_info(state_path),
-            "bootstrap": hash_check(config_dir / "bootstrap_relay.py",
-                                    "bootstrap_sha256"),
-            "keepalive": hash_check(config_dir / "keepalive.py",
-                                    "keepalive_sha256"),
-            "supervisor": hash_check(config_dir / "tunnel_supervisor.py",
-                                     "supervisor_sha256"),
-            "diagnose": hash_check(config_dir / "diagnose.py",
-                                   "diagnose_sha256"),
+            "bootstrap": hash_check(
+                config_dir / "bootstrap_relay.py", "bootstrap_sha256",
+                label="bootstrap",
+                alternatives=(relay_dir / "bootstrap_relay.py",)),
+            "keepalive": hash_check(
+                config_dir / "keepalive.py", "keepalive_sha256",
+                label="keepalive",
+                alternatives=(relay_dir / "keepalive.py",)),
+            "supervisor": hash_check(
+                config_dir / "tunnel_supervisor.py", "supervisor_sha256",
+                label="supervisor"),
+            "diagnose": hash_check(
+                config_dir / "diagnose.py", "diagnose_sha256",
+                label="diagnose"),
         },
         "public": {
             "public_url": state.get("public_url"),
@@ -358,11 +522,23 @@ def diagnose(home=None, env=None, port=None, manifest_url=DEFAULT_MANIFEST,
             "state_updated_at": state.get("updated_at"),
             "trouble": {k: trouble.get(k) for k in
                         ("reason", "failures", "since", "next_retry_at")},
-            "beacon": {k: beacon.get(k) for k in
-                       ("failures", "verified", "seq", "address",
-                        "last_advertised_at", "next_retry_at")},
+            "beacon": {
+                # 광고 상태는 관리자 health에서, 송출 결과는 상태 파일에서.
+                "failures": advertise.get("failures")
+                if advertise else beacon_state.get("failed"),
+                "verified": advertise.get("verified"),
+                "address": advertise.get("address"),
+                "last_advertised_at": advertise.get("last_advertised_at"),
+                "next_retry_at": advertise.get("next_retry_at"),
+                "state_publish": {k: beacon_state.get(k) for k in
+                                  ("published", "skipped", "failed",
+                                   "error")},
+                "board": board,
+                "board_error": board_error,
+            },
         },
-        "keepalive_cron_copies": cron_copies(home),
+        "keepalive_cron_copies": crons,
+        "warnings": warnings,
         "manifest": {
             "source": manifest_source,
             "error": manifest_error,
@@ -397,6 +573,8 @@ def summarize(report):
         "keepalive 크론 사본 %d개" % len(report["keepalive_cron_copies"]),
         "MANIFEST 릴레이 %s" % (versions.get("relay_version") or "확인불가"),
     ]
+    if report.get("warnings"):
+        parts.append("경고 %d건" % len(report["warnings"]))
     return " · ".join(parts)
 
 

@@ -22,7 +22,8 @@ def make_home(td):
     home = Path(td)
     relay_dir = home / "jarvis-phone-relay"
     relay_dir.mkdir(parents=True)
-    (relay_dir / "relay.py").write_text("# relay\n")
+    (relay_dir / "relay.py").write_text(
+        '# relay\nVERSION = "0.10.40"\nBLUEPRINT_VERSION = "0.10.47"\n')
     (relay_dir / "run-relay.sh").write_text("#!/bin/sh\n")
     (relay_dir / "relay_data.json").write_text("{}")
     secrets = relay_dir / "relay_data.json.secrets.json"
@@ -43,15 +44,18 @@ def make_home(td):
         "public_url": "https://example.invalid/relay",
         "ok": False, "updated_at": 123,
         "trouble": {"reason": "wait_backoff", "failures": 2},
-        "beacon": {"failures": 1, "verified": 3, "seq": 7},
+        # 상태 파일 beacon은 감독자 송출 결과 구조다(광고 상태 아님).
+        "beacon": {"published": 1, "skipped": 0, "failed": 0},
     }))
     for name in ("bootstrap_relay.py", "keepalive.py",
                  "tunnel_supervisor.py", "diagnose.py"):
         (config / name).write_text("# %s\n" % name)
-    cron = home / "workspace" / "cron.d"
+    # 실제 런타임 사본은 주기별 하위 폴더 아래에 놓인다.
+    cron = home / "workspace" / "cron.d" / "minutely"
     cron.mkdir(parents=True)
     (cron / "nyangson-keepalive__abc.md").write_text(
-        "---\nid: nyangson-keepalive\nenabled: true\nevery: 1m\n---\n")
+        "---\nid: nyangson-keepalive\nenabled: true\nschedule:\n"
+        "  kind: interval\n  every: 1m\n---\n")
     return home
 
 
@@ -65,10 +69,12 @@ class DiagnoseTest(unittest.TestCase):
     def test_dead_relay_still_json_and_no_secrets(self):
         with tempfile.TemporaryDirectory() as td:
             home = make_home(td)
+            relay_bytes = (home / "jarvis-phone-relay"
+                           / "relay.py").read_bytes()
             manifest = {
                 "relay_version": "0.10.40", "space_version": "0.10.48",
                 "apk_version": "0.11.2", "protocol_version": "1.0",
-                "relay_sha256": hashlib.sha256(b"# relay\n").hexdigest(),
+                "relay_sha256": hashlib.sha256(relay_bytes).hexdigest(),
             }
             mfile = home / "MANIFEST.json"
             mfile.write_text(json.dumps(manifest))
@@ -83,8 +89,23 @@ class DiagnoseTest(unittest.TestCase):
                 report["relay"]["body"]["manifest_sha256_match"])
             self.assertEqual(report["config"]["admin_token_file"]["mode"],
                              "0o600")
-            self.assertEqual(report["public"]["beacon"]["failures"], 1)
+            self.assertTrue(
+                report["config"]["admin_token_file"]["matches_spec"])
+            # 광고 상태는 관리자 health가 닿지 않으면 비고, 송출 결과는
+            # 상태 파일에서 온다.
+            self.assertEqual(report["public"]["beacon"]["failures"], 0)
+            self.assertEqual(
+                report["public"]["beacon"]["state_publish"]["published"], 1)
+            self.assertIsNone(report["public"]["beacon"]["verified"])
             self.assertEqual(len(report["keepalive_cron_copies"]), 1)
+            self.assertEqual(report["keepalive_cron_copies"][0]["every"],
+                             "1m")
+            self.assertEqual(report["relay"]["body"]["file_version"],
+                             "0.10.40")
+            self.assertIsNone(
+                report["relay"]["body"]["hash_mismatch_reason"])
+            self.assertTrue(report["config"]["bootstrap"]["resident"])
+            self.assertEqual(report["warnings"], [])
             self.assertIn("health 무응답", report["summary"])
             self.assertIn("***", dumped)  # 로그 마스킹 흔적
 
@@ -107,6 +128,63 @@ class DiagnoseTest(unittest.TestCase):
             report = json.loads(proc.stdout)
             self.assertNotIn(SECRET, proc.stdout + proc.stderr)
             self.assertEqual(report["summary"], proc.stderr.strip())
+
+    def test_same_version_blueprint_string_hash_mismatch(self):
+        # 껍데기만 범프된 MANIFEST: 릴레이 버전 같고 해시만 다름.
+        with tempfile.TemporaryDirectory() as td:
+            home = make_home(td)
+            manifest = {"relay_version": "0.10.40",
+                        "space_version": "0.10.49",
+                        "relay_sha256": "0" * 64}
+            mfile = home / "MANIFEST.json"
+            mfile.write_text(json.dumps(manifest))
+            report = _diag.diagnose(home=home, env={}, port=9,
+                                    manifest_file=str(mfile))
+            body = report["relay"]["body"]
+            self.assertFalse(body["manifest_sha256_match"])
+            self.assertEqual(body["file_blueprint_version"], "0.10.47")
+            self.assertEqual(
+                body["hash_mismatch_reason"],
+                "same_relay_version_blueprint_string_differs")
+            self.assertEqual(report["warnings"], [])
+
+    def test_admin_token_elsewhere_and_resident_missing(self):
+        with tempfile.TemporaryDirectory() as td:
+            home = make_home(td)
+            config = home / ".config" / "nyangson"
+            (config / "admin-token").unlink()
+            alt = home / "jarvis-phone-relay" / "admin-token"
+            alt.write_text(SECRET)
+            os.chmod(alt, 0o600)
+            (config / "bootstrap_relay.py").unlink()
+            (config / "keepalive.py").unlink()
+            report = _diag.diagnose(home=home, env={}, port=9,
+                                    no_network=True)
+            dumped = json.dumps(report, ensure_ascii=False)
+            self.assertNotIn(SECRET, dumped)
+            token = report["config"]["admin_token_file"]
+            self.assertEqual(token["found_path"], str(alt))
+            self.assertFalse(token["matches_spec"])
+            self.assertFalse(report["config"]["bootstrap"]["resident"])
+            self.assertIn("상주 없음",
+                          report["config"]["bootstrap"]["note"])
+            self.assertTrue(any("상주 없음" in w
+                                for w in report["warnings"]))
+            self.assertTrue(any("관리자 토큰" in w
+                                for w in report["warnings"]))
+            self.assertIn("경고", report["summary"])
+
+    def test_goals_cron_copy_found(self):
+        with tempfile.TemporaryDirectory() as td:
+            home = make_home(td)
+            goal_cron = (home / "workspace" / "goals" / "jarvis-phone"
+                         / "crons" / "minutely")
+            goal_cron.mkdir(parents=True)
+            (goal_cron / "nyangson-keepalive__def.md").write_text(
+                "---\nid: nyangson-keepalive\nenabled: true\n"
+                "schedule:\n  every: 1m\n---\n")
+            copies = _diag.cron_copies(home)
+            self.assertEqual(len(copies), 2)
 
     def test_mask_line(self):
         self.assertNotIn(SECRET, _diag.mask_line("token=%s" % SECRET))

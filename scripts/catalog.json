@@ -36,7 +36,7 @@
       "page_url": "https://github.com/forsys02/jarvis-phone/blob/main/tools/diagnose.py",
       "usage": "python3 diagnose.py (JSON 한 덩어리 출력, 문제·완료 보고에 첨부)",
       "safety": "읽기 전용, 비밀 값 출력 금지(존재·권한만), 릴레이가 죽어도 동작",
-      "sha256": "d3bbe65ca37dca2c57574c3aeba65d7263b03b2672c96beddbee99f5ba25a801"
+      "sha256": "7f14e5244693fd962bafe355751333d5cb04b11410984e1286e9f31ef161417b"
     },
     {
       "id": "hometax",
