@@ -1285,6 +1285,18 @@ public class HandService extends AccessibilityService {
         if (pkg == null || pkg.isEmpty()) throw new IllegalArgumentException("pkg required");
         Intent intent = getPackageManager().getLaunchIntentForPackage(pkg);
         if (intent == null) throw new IllegalStateException("app_not_found: " + pkg);
+        // 화면이 꺼져 있으면 먼저 깨운다. 잠금 해제는 본인 몫이다.
+        try {
+            android.os.PowerManager pm = (android.os.PowerManager) getSystemService(POWER_SERVICE);
+            if (pm != null && !pm.isInteractive()) {
+                android.os.PowerManager.WakeLock wl = pm.newWakeLock(
+                        android.os.PowerManager.SCREEN_BRIGHT_WAKE_LOCK
+                                | android.os.PowerManager.ACQUIRE_CAUSES_WAKEUP,
+                        "nyangson:open_app");
+                wl.acquire(3000);
+                Thread.sleep(600);
+            }
+        } catch (Exception ignored) {}
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
         startActivity(intent);
         // startActivity 성공이 전경 전환 성공은 아니다(백그라운드 실행 제한·잠금·느린 전환).
