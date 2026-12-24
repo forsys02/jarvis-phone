@@ -3,6 +3,7 @@
   "min_android": "8",
   "name": "냥손 자비스",
   "notes": [
+    "릴레이 0.10.21: 감독자·광고 루프 공개 health 프록시 수정 — 공개 주소 lite health(토큰 없음)는 프록시 파일(~/.config/nyangson/proxy.env)→/etc/environment→환경→직접 순으로 시도한다. egress 프록시 필수 VM에서 직접 연결만 하면 공개 health가 항상 실패해 pending 누적·public_url/advertise 옛 주소 잔류(2026-12-24 척척이 실측). 루프백 조회와 관리자 토큰 실리는 POST /rendezvous/publish는 프록시 금지·직접 연결만. 감독자 파일(tunnel_supervisor.py)도 함께 갱신해야 적용된다.",
     "릴레이 0.10.20·안내 0.10.27: 감독자 new_tunnel_health_pending 정체 수정 — ensure 전체 50초 예산 상한(단계 타임아웃 남은 예산 배분, 진행 상태 중간 기록으로 호출자 타임아웃에 죽어도 상태 전진), health 대기 후보 터널 재사용(새 터널 중복 기동·주소 회전 churn 방지, 백오프 중에도 재확인, 3분 무응답 시 교체), 동시 ensure 잠금(내장 스레드+CLI 공통), 응답 본문 총 시간 마감. 감독자 파일(tunnel_supervisor.py)도 함께 갱신해야 적용된다. 미아 찾기 게시판 원칙: 감독자와 분리된 광고 루프가 10분마다 비콘을 확실히 재송출·읽기 확인하고, 감독자 pending 중에도 상태 파일 새 주소가 닿으면 광고하며, 폰/관제는 내부 기록보다 게시판 광고를 진실 원본으로 삼아 관제는 기록 주소 실패 시 광고에서 서명 검증 후 새 주소를 찾는다.",
     "릴레이 0.10.19·안내 0.10.26: 관제판 확인 실패/느린 열림 수정 — 상태 카드는 GET /health?lite=1(capabilities 제외)을 쓰고 타임아웃 최소 15초, 실패 시 상태 파일 public_url 재확인 후 1회 재시도한 뒤에만 확인 실패 표시, 조회 루프 가드(in-flight 1개). 감독자 health도 lite+15초+프록시 금지로 바꿔 정상 터널 오판 churn 방지. 전체 health는 기능 카탈로그용 유지.",
     "APK 0.10.12·릴레이 0.10.17·안내 0.10.24: 랑데부 탈취 점검 — 폰이 토큰 전송 전 GET /identity HMAC 신원 증명 확인(터널 주소 재활용 가짜 릴레이에 토큰 미전송), 비콘 v3 페어링별 비밀 분리(relay_data와 별도 0600 비밀 파일, refresh token 이동), secret 있으면 v1/v2 다운그레이드 거부, 리다이렉트 금지, 페어링 코드 8자리, hello 응답으로 기존 랑데부 주소 교체 금지.",
@@ -14,11 +15,11 @@
   "version": "0.10.12",
   "apk_version": "0.10.12",
   "apk_version_code": 25,
-  "relay_version": "0.10.20",
+  "relay_version": "0.10.21",
   "space_version": "0.10.27",
   "protocol_version": "1.0",
   "relay_url": "relay.py",
-  "relay_sha256": "d34dda3a26368c85bd7dc1d088aa0e1a6c6d12ff890dca9f288fa3d223de8cb6",
+  "relay_sha256": "2c964409d2479e0832264e84b6399106865549a92e90b3d656af1fb59b7f585e",
   "bootstrap_url": "bootstrap_relay.py",
   "supervisor_url": "tunnel_supervisor.py"
 }

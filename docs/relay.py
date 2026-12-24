@@ -97,7 +97,7 @@ class _NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
 
-VERSION = "0.10.20"
+VERSION = "0.10.21"
 BLUEPRINT_VERSION = "0.10.27"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
 SPACE_VERSION = BLUEPRINT_VERSION  # 같은 값의 별칭
 PROTOCOL_VERSION = "1.0"  # APK-릴레이 규약. 메이저가 다르면 호환 불가
@@ -588,18 +588,36 @@ class Store:
 
 
 
-def _public_health_ok(base_url, timeout=10):
-    """공개 주소 lite health 확인(프록시 금지, 리다이렉트 금지)."""
-    try:
-        req = Request(base_url.rstrip("/") + "/health?lite=1",
-                      headers={"User-Agent": "nyangson-advertise"})
-        opener = build_opener(ProxyHandler({}), _NoRedirect())
-        with opener.open(req, timeout=timeout) as resp:
-            body = json.loads(resp.read(65536).decode("utf-8", "replace"))
-        return bool(body.get("ok"))
-    except Exception:
-        return False
+def _public_health_ok(base_url, timeout=10, proxy_file=None,
+                      etc_path="/etc/environment"):
+    """공개 주소 lite health 확인(리다이렉트 금지).
 
+    토큰이 실리지 않는 조회라 프록시 파일 경유를 허용한다. Muse VM은
+    egress 프록시가 필수라 직접 연결만 하면 광고 루프가 새 주소를
+    영원히 검증 못 해 옛 주소를 광고한다(2026-12-24 척척이 실측).
+    후보 순서는 비콘/자동업데이트와 같은 프록시 파일 →
+    /etc/environment → 직접이며, 전체 시도는 timeout 안에 묶는다.
+    루프백 주소는 직접 연결만 한다."""
+    host = urlparse(base_url or "").hostname
+    if host in ("127.0.0.1", "localhost", "::1"):
+        candidates = [{}]
+    else:
+        candidates = _proxy_candidates(proxy_file, etc_path)
+    deadline = time.monotonic() + max(0.1, timeout)
+    for proxies in candidates:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0.05:
+            break
+        try:
+            req = Request(base_url.rstrip("/") + "/health?lite=1",
+                          headers={"User-Agent": "nyangson-advertise"})
+            opener = build_opener(ProxyHandler(proxies), _NoRedirect())
+            with opener.open(req, timeout=remaining) as resp:
+                body = json.loads(resp.read(65536).decode("utf-8", "replace"))
+            return bool(body.get("ok"))
+        except Exception:
+            continue
+    return False
 
 class Relay:
     def __init__(self, data_path: str, pair_ttl: int = 600, task_ttl: int = 600,

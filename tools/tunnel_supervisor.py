@@ -141,33 +141,103 @@ def _read_json_deadline(resp, timeout):
     return json.loads(b"".join(chunks).decode("utf-8", "replace"))
 
 
-def health(base_url, timeout=15):
+def _is_loopback_url(base_url):
+    host = urllib.parse.urlparse(base_url or "").hostname
+    return host in ("127.0.0.1", "localhost", "::1")
+
+
+def _proxies_from_file(path):
+    """KEY=VALUE 프록시 파일에서 http/https/all 프록시만 읽는다(값 비공개)."""
+    proxies = {}
+    try:
+        for line in Path(path).read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, value = line.split("=", 1)
+            key = key.strip().lower()
+            if key in ("http_proxy", "https_proxy", "all_proxy"):
+                proxies[key[:-6]] = value.strip().strip('"').strip("'")
+    except OSError:
+        pass
+    return proxies
+
+
+def _proxies_from_env(env=None):
+    env = os.environ if env is None else env
+    proxies = {}
+    for key in ("http_proxy", "https_proxy", "all_proxy"):
+        value = env.get(key) or env.get(key.upper())
+        if value:
+            proxies[key[:-6]] = value
+    return proxies
+
+
+def _public_proxy_candidates(proxy_file=None, etc_path="/etc/environment",
+                             env=None):
+    """공개 주소 조회 후보: 프록시 파일 → /etc/environment → 환경 → 직접.
+
+    Muse VM은 egress 프록시가 필수라 공개 주소 직접 연결은 항상
+    실패할 수 있다(2026-12-24 척척이 실측: curl 프록시 경유는 정상,
+    감독자 직접 health만 실패해 pending 누적·옛 주소 잔류). 릴레이
+    비콘/자동업데이트와 같은 순서로 프록시를 먼저 쓰고, 프록시가
+    없거나 일찍 실패하면 직접 연결로 폴백한다. 빈/중복 후보 제외."""
+    env = os.environ if env is None else env
+    if proxy_file is None:
+        proxy_file = env.get("RELAY_PROXY_FILE") or CONFIG_DIR / "proxy.env"
+    candidates = []
+    for proxies in (_proxies_from_file(proxy_file),
+                    _proxies_from_file(etc_path),
+                    _proxies_from_env(env)):
+        if proxies and proxies not in candidates:
+            candidates.append(proxies)
+    candidates.append({})
+    return candidates
+
+
+def health(base_url, timeout=15, proxy_file=None,
+           etc_path="/etc/environment", env=None):
     """(ok, detail) — lite health의 ok와 relay_version/public_url을 본다.
 
     전체 /health(capabilities 약 13KB)를 퀵터널 너머로 5초 타임아웃으로
     찌르면 터널 지연(약 10초 실측)과 겹쳐 정상 터널을 죽은 것으로
     오판하고 감독자가 터널을 계속 갈아타는 churn이 생긴다(2026-12-24).
     lite health+15초로 그 오판을 막는다. 옛 릴레이는 lite 파라미터를
-    무시하고 전체 health를 주므로 호환된다."""
+    무시하고 전체 health를 주므로 호환된다.
+
+    연결 경로: 루프백은 직접 연결만(프록시 금지). 공개 주소는 토큰이
+    실리지 않는 조회라 프록시 파일 경유를 허용하고, 프록시가 없거나
+    일찍 실패하면 직접 연결로 폴백한다. 전체 시도는 timeout 안에
+    묶는다(ensure 예산을 넘기지 않는다)."""
     if not base_url:
         return False, {"error": "no_url"}
-    try:
-        req = urllib.request.Request(base_url.rstrip("/") + "/health?lite=1",
-                                     headers={"User-Agent": "nyangson-supervisor"})
-        # 환경 프록시를 타면 루프백/터널 health가 프록시 경유로 느려지거나
-        # 실패한다. 감독자 점검은 직접 연결이 원칙이다.
-        opener = urllib.request.build_opener(
-            urllib.request.ProxyHandler({}))
-        with opener.open(req, timeout=timeout) as resp:
-            body = _read_json_deadline(resp, timeout)
-        return bool(body.get("ok")), {
-            "relay_version": body.get("relay_version") or body.get("version"),
-            "public_url": body.get("public_url"),
-            "board": body.get("board") or {},
-        }
-    except Exception as e:
-        return False, {"error": type(e).__name__}
-
+    if _is_loopback_url(base_url):
+        candidates = [{}]
+    else:
+        candidates = _public_proxy_candidates(proxy_file, etc_path, env)
+    deadline = time.monotonic() + max(0.1, timeout)
+    last_error = None
+    for proxies in candidates:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0.05:
+            break
+        try:
+            req = urllib.request.Request(
+                base_url.rstrip("/") + "/health?lite=1",
+                headers={"User-Agent": "nyangson-supervisor"})
+            opener = urllib.request.build_opener(
+                urllib.request.ProxyHandler(proxies))
+            with opener.open(req, timeout=remaining) as resp:
+                body = _read_json_deadline(resp, remaining)
+            return bool(body.get("ok")), {
+                "relay_version": body.get("relay_version") or body.get("version"),
+                "public_url": body.get("public_url"),
+                "board": body.get("board") or {},
+                "via": "proxy" if proxies else "direct",
+            }
+        except Exception as e:
+            last_error = type(e).__name__
+    return False, {"error": last_error or "health_timeout"}
 
 def pid_alive(pid):
     try:

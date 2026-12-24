@@ -73,7 +73,7 @@ class RelayTest(unittest.TestCase):
         status, body = call(self.base, "GET", "/health")
         self.assertEqual(status, 200)
         self.assertTrue(body["ok"])
-        self.assertEqual(body["version"], "0.10.20")
+        self.assertEqual(body["version"], "0.10.21")
         self.assertEqual(body["blueprint_version"], "0.10.27")
         self.assertEqual(body["space_prompt_version"], "0.10.27")
         self.assertTrue(body["update_manifest_url"].endswith("/MANIFEST.json"))
@@ -639,6 +639,58 @@ class FetchProxyTest(unittest.TestCase):
             self.assertEqual(
                 relay_mod._proxy_candidates(proxy_file, etc),
                 [{"https": "http://file.test:3128"}, {}])
+
+    def test_public_health_ok_via_proxy_file_and_loopback_direct(self):
+        # 광고 루프 주소 판정: 공개 주소는 프록시 파일 경유, 루프백은
+        # 직접만. 프록시 필수 VM에서 직접만 하면 새 주소 검증이 영원히
+        # 실패해 옛 주소를 광고한다(2026-12-24 척척이 실측).
+        attempts = []
+
+        class Resp:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            def read(self, n=-1):
+                return b'{"ok": true}'
+
+        class Opener:
+            def __init__(self, proxies):
+                self.proxies = proxies
+
+            def open(self, req, timeout=None):
+                attempts.append((req.full_url, self.proxies,
+                                 req.get_header("Authorization")))
+                return Resp()
+
+        orig = relay_mod.build_opener
+
+        def fake_build_opener(*handlers):
+            proxies = {}
+            for h in handlers:
+                proxies = getattr(h, "proxies", proxies)
+            return Opener(proxies)
+
+        relay_mod.build_opener = fake_build_opener
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                proxy_file = os.path.join(tmp, "proxy.env")
+                with open(proxy_file, "w", encoding="utf-8") as f:
+                    f.write("https_proxy=http://proxy.test:3128\n")
+                self.assertTrue(relay_mod._public_health_ok(
+                    "https://x.lhr.life", proxy_file=proxy_file,
+                    etc_path=os.path.join(tmp, "none")))
+                self.assertTrue(relay_mod._public_health_ok(
+                    "http://127.0.0.1:8787", proxy_file=proxy_file,
+                    etc_path=os.path.join(tmp, "none")))
+        finally:
+            relay_mod.build_opener = orig
+        self.assertEqual(attempts[0][1],
+                         {"https": "http://proxy.test:3128"})
+        self.assertEqual(attempts[1][1], {})
+        self.assertTrue(all(a[2] is None for a in attempts))
 
 
 class LiveStatusTest(unittest.TestCase):

@@ -28,11 +28,7 @@ class SupervisorTest(unittest.TestCase):
         self.assertEqual(ts.backoff_seconds(1), 60)
         self.assertEqual(ts.backoff_seconds(99), 600)
 
-    def test_health_uses_lite_and_no_proxy(self):
-        # 전체 health+5초 타임아웃이면 터널 지연에 정상 터널을 죽은 것으로
-        # 오판해 감독자가 터널을 계속 갈아탄다. lite+15초+프록시 금지 고정.
-        seen = {}
-
+    def _fake_health_opener(self, seen, fail_first=0):
         class Resp:
             def __enter__(self):
                 return self
@@ -44,27 +40,113 @@ class SupervisorTest(unittest.TestCase):
                 if getattr(self, "_done", False):
                     return b""
                 self._done = True
-                return json.dumps({"ok": True, "relay_version": "0.10.18",
+                return json.dumps({"ok": True, "relay_version": "0.10.21",
                                    "public_url": "https://x.lhr.life",
                                    "board": {}}).encode()
 
         class Opener:
+            def __init__(self, proxies):
+                self.proxies = proxies
+
             def open(self, req, timeout=None):
-                seen["url"] = req.full_url
-                seen["timeout"] = timeout
+                seen.setdefault("attempts", []).append(
+                    {"url": req.full_url, "timeout": timeout,
+                     "proxies": self.proxies,
+                     "auth": req.get_header("Authorization")})
+                if len(seen["attempts"]) <= fail_first:
+                    raise OSError("connect failed")
                 return Resp()
 
         orig = ts.urllib.request.build_opener
-        ts.urllib.request.build_opener = lambda *a: (
-            seen.update(handlers=a) or Opener())
+
+        def fake_build_opener(*handlers):
+            proxies = {}
+            for h in handlers:
+                proxies = getattr(h, "proxies", proxies)
+            return Opener(proxies)
+
+        ts.urllib.request.build_opener = fake_build_opener
+        self.addCleanup(setattr, ts.urllib.request, "build_opener", orig)
+        return seen
+
+    def test_health_uses_lite_public_via_proxy_file(self):
+        # 공개 health는 토큰 없는 조회라 프록시 파일 경유 허용.
+        # VM egress 프록시 필수 환경에서 직접 연결만 하면 항상 실패해
+        # pending 누적·옛 주소 잔류(2026-12-24 척척이 실측).
+        with tempfile.TemporaryDirectory() as td:
+            proxy_file = Path(td) / "proxy.env"
+            proxy_file.write_text(
+                "https_proxy=http://proxy.test:3128\n", encoding="utf-8")
+            seen = self._fake_health_opener({})
+            ok, detail = ts.health(
+                "https://x.lhr.life", proxy_file=str(proxy_file),
+                etc_path=str(Path(td) / "none"), env={})
+            self.assertTrue(ok)
+            self.assertEqual(detail["via"], "proxy")
+            attempt = seen["attempts"][0]
+            self.assertTrue(attempt["url"].endswith("/health?lite=1"))
+            self.assertGreaterEqual(attempt["timeout"], 14)
+            self.assertEqual(attempt["proxies"],
+                             {"https": "http://proxy.test:3128"})
+            self.assertIsNone(attempt["auth"])
+
+    def test_health_loopback_direct_only(self):
+        # 루프백은 프록시 파일이 있어도 직접 연결만.
+        with tempfile.TemporaryDirectory() as td:
+            proxy_file = Path(td) / "proxy.env"
+            proxy_file.write_text(
+                "https_proxy=http://proxy.test:3128\n", encoding="utf-8")
+            seen = self._fake_health_opener({})
+            ok, detail = ts.health(
+                "http://127.0.0.1:8787", proxy_file=str(proxy_file),
+                etc_path=str(Path(td) / "none"), env={})
+            self.assertTrue(ok)
+            self.assertEqual(detail["via"], "direct")
+            self.assertEqual(seen["attempts"][0]["proxies"], {})
+
+    def test_health_public_direct_fallback_without_proxy(self):
+        with tempfile.TemporaryDirectory() as td:
+            seen = self._fake_health_opener({})
+            ok, detail = ts.health(
+                "https://x.lhr.life",
+                proxy_file=str(Path(td) / "none"),
+                etc_path=str(Path(td) / "none2"), env={})
+            self.assertTrue(ok)
+            self.assertEqual(detail["via"], "direct")
+            self.assertEqual([a["proxies"] for a in seen["attempts"]], [{}])
+
+    def test_health_public_proxy_fail_falls_back_direct(self):
+        with tempfile.TemporaryDirectory() as td:
+            proxy_file = Path(td) / "proxy.env"
+            proxy_file.write_text(
+                "https_proxy=http://proxy.test:3128\n", encoding="utf-8")
+            seen = self._fake_health_opener({}, fail_first=1)
+            ok, detail = ts.health(
+                "https://x.lhr.life", proxy_file=str(proxy_file),
+                etc_path=str(Path(td) / "none"), env={})
+            self.assertTrue(ok)
+            self.assertEqual(detail["via"], "direct")
+            self.assertEqual([a["proxies"] for a in seen["attempts"]],
+                             [{"https": "http://proxy.test:3128"}, {}])
+
+    def test_publish_beacon_token_never_via_proxy(self):
+        # 관리자 토큰 실리는 루프백 호출은 프록시 금지 고정.
+        import os
+        seen = self._fake_health_opener({})
+        cfg = {"local_url": "http://127.0.0.1:8787",
+               "admin_token_env": "NYANGSON_TEST_ADMIN_TOKEN"}
+        old = os.environ.get("NYANGSON_TEST_ADMIN_TOKEN")
+        os.environ["NYANGSON_TEST_ADMIN_TOKEN"] = "test-token"
         try:
-            ok, detail = ts.health("https://x.lhr.life")
+            ts.publish_beacon(cfg, "https://x.lhr.life")
         finally:
-            ts.urllib.request.build_opener = orig
-        self.assertTrue(ok)
-        self.assertTrue(seen["url"].endswith("/health?lite=1"))
-        self.assertGreaterEqual(seen["timeout"], 15)
-        self.assertEqual(detail["relay_version"], "0.10.18")
+            if old is None:
+                os.environ.pop("NYANGSON_TEST_ADMIN_TOKEN", None)
+            else:
+                os.environ["NYANGSON_TEST_ADMIN_TOKEN"] = old
+        attempt = seen["attempts"][0]
+        self.assertEqual(attempt["proxies"], {})
+        self.assertEqual(attempt["auth"], "Bearer test-token")
 
     def test_parse_tunnel_url(self):
         cfg = {"provider": "localhost-run"}
