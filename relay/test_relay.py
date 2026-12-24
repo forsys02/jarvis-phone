@@ -109,12 +109,12 @@ class RelayTest(unittest.TestCase):
             self.relay.admin_token = None
         self.assertEqual(status, 200)
         self.assertTrue(body["ok"])
-        self.assertEqual(body["version"], "0.10.35")
-        self.assertEqual(body["blueprint_version"], "0.10.42")
-        self.assertEqual(body["space_prompt_version"], "0.10.42")
+        self.assertEqual(body["version"], "0.10.36")
+        self.assertEqual(body["blueprint_version"], "0.10.43")
+        self.assertEqual(body["space_prompt_version"], "0.10.43")
         self.assertTrue(body["update_manifest_url"].endswith("/MANIFEST.json"))
         cap = body["capabilities"]
-        self.assertEqual(cap["catalog_version"], "0.10.42")
+        self.assertEqual(cap["catalog_version"], "0.10.43")
         for group in ("screen", "system", "routines"):
             self.assertIn(group, cap)
         self.assertIn("search", cap["screen"])
@@ -178,6 +178,12 @@ class RelayTest(unittest.TestCase):
             self.assertEqual(ui["ui_version"], ui["relay_version"])
             self.assertIn("냥손 자비스 관제판", ui["html"])
             self.assertIn("nyangson-control", ui["html"])
+            # 직접 렌더링 껍데기 계약: 정적 카드 + 브리지 함수 + 준비 신호.
+            # (blob iframe 빈 화면 버그 재발 방지)
+            self.assertIn("nyangsonControlRoot", ui["html"])
+            self.assertIn("__nyangsonControlBridge", ui["html"])
+            self.assertIn("__nyangsonControlReady", ui["html"])
+            self.assertIn("페어링 코드 발급", ui["html"])
             self.assertIn("ev.source!==parent", ui["html"])
             self.assertNotIn("muse_token", ui["html"])
             status, state = call(self.base, "GET", "/control/state",
