@@ -13,6 +13,7 @@ raw 링크로 내려받아 `catalog.json`의 sha256과 대조한 뒤 쓴다. 없
 |---|---|---|---|---|
 | `coupang` | 쿠팡 원큐 | 구름이 | [raw](https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/coupang.py) · [보기](https://github.com/forsys02/jarvis-phone/blob/main/scripts/coupang.py) | `dd5c06c4c9224b1c…` |
 | `coupang-cart-template` | 쿠팡 장바구니 연습 템플릿 | 구름이 | [raw](https://raw.githubusercontent.com/forsys02/jarvis-phone/main/examples/coupang-cart-template.py) · [보기](https://github.com/forsys02/jarvis-phone/blob/main/examples/coupang-cart-template.py) | `636d23faccca6490…` |
+| `diagnose` | 냥손 진단 보고 | 구름이 | [raw](https://raw.githubusercontent.com/forsys02/jarvis-phone/main/tools/diagnose.py) · [보기](https://github.com/forsys02/jarvis-phone/blob/main/tools/diagnose.py) | `d3bbe65ca37dca2c…` |
 | `hometax` | 홈택스 원큐 | 구름이 | [raw](https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/hometax.py) · [보기](https://github.com/forsys02/jarvis-phone/blob/main/scripts/hometax.py) | `b25f7fedf1a553be…` |
 | `hometax-tax-invoice-template` | 홈택스 전자세금계산서 연습 템플릿 | 구름이 | [raw](https://raw.githubusercontent.com/forsys02/jarvis-phone/main/examples/hometax-tax-invoice-template.py) · [보기](https://github.com/forsys02/jarvis-phone/blob/main/examples/hometax-tax-invoice-template.py) | `071a8f34db9ee456…` |
 | `kakao_notify` | 카카오톡 자기계정 알림/요약/끝말잇기 | 구름이 | [raw](https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/kakao_notify.py) · [보기](https://github.com/forsys02/jarvis-phone/blob/main/scripts/kakao_notify.py) | `ca5eae30c9a60710…` |
@@ -24,6 +25,7 @@ raw 링크로 내려받아 `catalog.json`의 sha256과 대조한 뒤 쓴다. 없
 
 - `coupang`: python3 coupang.py --query '<검색어>' — 담기까지만, 결제 금지
 - `coupang-cart-template`: 템플릿을 읽고 자기 값은 인자/환경변수로만 넣어 실행 — 담기/확인까지만, 실제 결제 금지
+- `diagnose`: python3 diagnose.py (JSON 한 덩어리 출력, 문제·완료 보고에 첨부) — 읽기 전용, 비밀 값 출력 금지(존재·권한만), 릴레이가 죽어도 동작
 - `hometax`: python3 hometax.py --supply-amount '<금액>' — 최종 비밀번호 화면까지만
 - `hometax-tax-invoice-template`: 템플릿을 읽고 자기 값은 인자/환경변수로만 넣어 실행 — 최종 비밀번호 화면까지만 준비, 발행·비밀번호는 사람 직접
 - `kakao_notify`: python3 kakao_notify.py --dry-run --friend-name '<방 제목>' --message '<문구>' — 방 제목 정확 일치 게이트 후에만 전송, 전송 말풍선 검증, IME 무변경. 친구·방·기기 값은 인자로만 넣고 하드코딩 금지

@@ -209,6 +209,15 @@ class Sync:
             self.changed.append("docs/keepalive.py")
             if not self.check:
                 keep_dist.write_bytes(keep_bytes)
+        # 진단 보고 배포본: 릴레이가 죽어도 도는 독립 스크립트.
+        # tools/diagnose.py가 원본, docs/ 복사본은 생성 파일.
+        diag_bytes = (ROOT / "tools/diagnose.py").read_bytes()
+        diag_sha = hashlib.sha256(diag_bytes).hexdigest()
+        diag_dist = ROOT / "docs/diagnose.py"
+        if not diag_dist.exists() or diag_dist.read_bytes() != diag_bytes:
+            self.changed.append("docs/diagnose.py")
+            if not self.check:
+                diag_dist.write_bytes(diag_bytes)
         # 퀵터널 감독자 배포본: 설치 시 한 줄로 내려받아 1분 cron에 건다.
         sup_bytes = (ROOT / "tools/tunnel_supervisor.py").read_bytes()
         sup_sha = hashlib.sha256(sup_bytes).hexdigest()
@@ -235,6 +244,8 @@ class Sync:
             "bootstrap_sha256": boot_sha,
             "keepalive_url": "keepalive.py",
             "keepalive_sha256": keep_sha,
+            "diagnose_url": "diagnose.py",
+            "diagnose_sha256": diag_sha,
             "supervisor_url": "tunnel_supervisor.py",
             "supervisor_sha256": sup_sha,
         })

@@ -1,0 +1,1 @@
+{"author":"구름이","id":"diagnose","name":"냥손 진단 보고","path":"tools/diagnose.py","safety":"읽기 전용, 비밀 값 출력 금지(존재·권한만), 릴레이가 죽어도 동작","usage":"python3 diagnose.py (JSON 한 덩어리 출력, 문제·완료 보고에 첨부)"}

@@ -28,6 +28,17 @@
       "sha256": "636d23faccca6490a13f1d50e6022d30d531c39a108ada25eee6bc185dd02c3a"
     },
     {
+      "id": "diagnose",
+      "name": "냥손 진단 보고",
+      "author": "구름이",
+      "path": "tools/diagnose.py",
+      "raw_url": "https://raw.githubusercontent.com/forsys02/jarvis-phone/main/tools/diagnose.py",
+      "page_url": "https://github.com/forsys02/jarvis-phone/blob/main/tools/diagnose.py",
+      "usage": "python3 diagnose.py (JSON 한 덩어리 출력, 문제·완료 보고에 첨부)",
+      "safety": "읽기 전용, 비밀 값 출력 금지(존재·권한만), 릴레이가 죽어도 동작",
+      "sha256": "d3bbe65ca37dca2c57574c3aeba65d7263b03b2672c96beddbee99f5ba25a801"
+    },
+    {
       "id": "hometax",
       "name": "홈택스 원큐",
       "author": "구름이",
