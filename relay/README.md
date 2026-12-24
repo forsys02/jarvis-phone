@@ -2,7 +2,7 @@
 
 기능 카탈로그: 관리자 토큰 Bearer로 조회한 `GET /health`의 `capabilities`에 화면/시스템/루틴/page2 부스터 액션·payload·제한·속도 규칙·가드·미지원이 전부 들어 있다. 관제 Muse는 작업 전 이걸 읽는다.
 
-현재 릴레이 버전 — 릴레이 **0.10.37** · 관제 공간 안내 **0.10.44** · 프로토콜 **1.0** (`versions.json` 원본, `tools/sync_versions.py` 전파. health로 공간 업데이트 버튼에 제공)
+현재 릴레이 버전 — 릴레이 **0.10.38** · 관제 공간 안내 **0.10.45** · 프로토콜 **1.0** (`versions.json` 원본, `tools/sync_versions.py` 전파. health로 공간 업데이트 버튼에 제공)
 
 Muse ↔ 폰(APK) 사이 작업 큐. 폰이 밖으로 폴링하는 아웃바운드 방식이라
 폰에 인바운드 포트를 열지 않는다. Python 표준 라이브러리만 쓴다.
@@ -266,6 +266,11 @@ python3 /tmp/bootstrap_relay.py --relay-url <현재 공개 릴레이 주소>
 돌고 있는 relay.py를 찾아 해시·`--check` 검증 후 백업·교체·
 같은 명령/환경으로 재시작하고, health `relay_version`이 MANIFEST와
 일치할 때만 성공한다(실패 시 롤백, `relay_data.json`은 안 건드림).
+릴레이가 죽어 프로세스가 없어도 기본 설치 후보 경로에서 relay.py를
+찾아, 파일이 최신이면 교체 없이 relay.py 옆 `run-relay.sh`(없으면
+`python3 relay.py`)로 기동해 health까지 확인하므로 keepalive 한 줄로
+죽은 릴레이가 복구된다(2026-12-25 실측 기반). 기동 실패 시 사유·
+new_pid·로그 경로가 JSON 출력에 남는다.
 설치·업데이트 완료 조건은 이 일치 실측 + 랑데부 비콘이 현재 공개 주소로
 송출된 것(관리자 health/status의 board 확인)이다. 무인증 health는
 버전만 나오므로 board 확인은 로컬 주소+관리자 토큰으로 한다.

@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""옛 릴레이를 최신으로 끌어올리는 부트스트랩 (한 줄 실행).
+"""옛 릴레이를 최신으로 끌어올리고 죽은 릴레이를 되살리는 부트스트랩.
 
-자동 업데이트가 없는 옛 릴레이(0.10.3 이하)나 자동 업데이트가 실패한
-릴레이를, Muse가 설치·업데이트할 때 이 스크립트 한 번으로 최신
-`relay.py`로 교체·재시작하고 health 버전 일치를 실측한다.
+자동 업데이트가 없는 옛 릴레이(0.10.3 이하), 자동 업데이트가 실패한
+릴레이, 그리고 프로세스 자체가 죽어 health가 무응답인 릴레이를
+Muse가 설치·업데이트·keepalive 복구할 때 이 스크립트 한 번으로
+최신 `relay.py`로 교체·기동하고 health 버전 일치를 실측한다.
+keepalive 한 줄(인자 없이 실행)이 죽은 릴레이 복구까지 맡는다.
 
 사용 (자기 VM에서):
   curl -fsSL https://forsys02.github.io/jarvis-phone/bootstrap_relay.py -o /tmp/bootstrap_relay.py
@@ -14,13 +16,20 @@
      실패/누락이면 교체하지 않는다(payload 안 값만 신뢰).
      최신 relay_version·relay_sha256은 서명된 payload에서 읽는다.
   2. 지금 돌고 있는 relay.py 프로세스를 찾아(파일 경로·작업 폴더·환경
-     그대로) health 버전을 실측한다.
+     그대로) health 버전을 실측한다. 프로세스가 없으면(릴레이 사망)
+     기본 설치 후보 경로에서 relay.py를 찾는다.
   3. 이미 최신(health 버전 일치 + 파일 해시 일치)이면 아무것도 안 한다.
+     파일은 최신인데 health만 무응답이면 교체 없이 바로 기동한다
+     (keepalive 복구: relay.py 옆 run-relay.sh가 있으면 그걸로,
+     없으면 python3 relay.py로).
   4. 옛것이면 새 relay.py를 내려받아 SHA-256과 `--check` 실행 검사를
      통과할 때만 백업 후 원자 교체하고, 같은 명령·환경으로 재시작한다.
-  5. 재시작 후 health relay_version이 MANIFEST와 일치할 때만 성공(exit 0).
-     실패하면 옛 파일로 롤백하고 exit 1. relay_data.json(페어링)은
-     건드리지 않는다.
+     프로세스가 없어도 교체 후 기동까지 한다(restart_needed로 끝내지
+     않는다).
+  5. 기동 후 health relay_version이 MANIFEST와 일치할 때만 성공(exit 0).
+     교체 후 기동 실패면 옛 파일로 롤백하고 exit 1, 사유·new_pid·
+     로그 경로를 JSON에 남긴다. relay_data.json(페어링)은 건드리지
+     않는다.
 
 옵션:
   --check-only        교체 없이 최신 여부만 보고 (옛것이면 exit 2)
@@ -48,6 +57,7 @@ import hashlib
 import json
 import os
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
@@ -243,12 +253,108 @@ def wait_health(url, want_version, timeout=30):
     return last
 
 
-def relaunch(proc_info):
-    log = open(Path(proc_info["cwd"]) / "relay-bootstrap.log", "ab")
-    p = subprocess.Popen(proc_info["argv"], cwd=proc_info["cwd"],
-                         env=proc_info["env"], stdout=log, stderr=log,
+# 프로세스가 없을 때(릴레이 사망) 찾는 기본 설치 후보. 설치 Muse마다
+# 위치가 조금씩 달라 규격 경로들을 순서대로 본다. 환경변수
+# NYANGSON_RELAY_PATH/RELAY_PATH가 있으면 그걸 최우선으로 쓴다.
+DEFAULT_RELAY_CANDIDATES = (
+    ".config/nyangson/relay.py",
+    "workspace/nyangson/relay.py",
+    "workspace/jarvis-phone/relay/relay.py",
+    "nyangson/relay.py",
+    "jarvis-phone/relay/relay.py",
+    "relay.py",
+)
+
+
+def default_relay_candidates(env=None, home=None):
+    env = os.environ if env is None else env
+    home = Path(home) if home else Path.home()
+    out = []
+    for key in ("NYANGSON_RELAY_PATH", "RELAY_PATH"):
+        if env.get(key):
+            out.append(Path(env[key]).expanduser())
+    out.extend(home / rel for rel in DEFAULT_RELAY_CANDIDATES)
+    seen, uniq = set(), []
+    for path in out:
+        key = str(path)
+        if key not in seen:
+            seen.add(key)
+            uniq.append(path)
+    return uniq
+
+
+def find_default_relay(env=None, home=None):
+    """기본 후보 중 실제 설치본으로 보이는 relay.py 하나. 옆에
+    relay_data.json(페어링)이나 run-relay.sh(실제 런처)가 있는 쪽을
+    우선하고, 없으면 후보 순서대로 첫 파일을 쓴다."""
+    existing = [p for p in default_relay_candidates(env, home) if p.is_file()]
+    if not existing:
+        return None
+    for path in existing:
+        if (path.parent / "relay_data.json").exists() or \
+                (path.parent / "run-relay.sh").exists():
+            return path
+    return existing[0]
+
+
+def prepare_relay_env(proc_info):
+    """run-relay.sh 없는 설치본도 같은 환경으로 뜨게 기본값을 채운다.
+    이미 있는 값은 건드리지 않는다(실행 중이던 환경 보존)."""
+    env = dict(proc_info.get("env") or os.environ)
+    relay_dir = Path(proc_info["path"]).parent
+    env.setdefault("RELAY_PORT", "8787")
+    env.setdefault("RELAY_HOST", "127.0.0.1")
+    # 데이터 파일은 relay.py 옆이 규격이다. cwd가 달라도 페어링이
+    # 갈라지지 않게 절대 경로로 고정한다.
+    env.setdefault("RELAY_DATA", str(relay_dir / "relay_data.json"))
+    config_dir = Path.home() / ".config" / "nyangson"
+    env.setdefault("RELAY_PROXY_FILE", str(config_dir / "proxy.env"))
+    env.setdefault("RELAY_ADMIN_TOKEN_FILE", str(config_dir / "admin-token"))
+    env.setdefault("PYTHONUNBUFFERED", "1")
+    return env
+
+
+def port_listening(host, port, timeout=1.0):
+    try:
+        with socket.create_connection((host, int(port)), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
+def launch_relay(proc_info):
+    """릴레이 기동. 실행 중이던 argv가 있으면 그대로, 없으면 relay.py
+    옆 run-relay.sh(실제 런처), 그것도 없으면 python3 relay.py.
+    반환: (pid, log_path, launch_method)."""
+    relay_path = Path(proc_info["path"])
+    cwd = proc_info.get("cwd") or str(relay_path.parent)
+    log_path = Path(cwd) / "relay-bootstrap.log"
+    log = open(log_path, "ab")
+    env = prepare_relay_env(proc_info)
+    if proc_info.get("argv"):
+        argv, method = proc_info["argv"], "argv"
+    elif (relay_path.parent / "run-relay.sh").is_file():
+        argv = ["bash", str(relay_path.parent / "run-relay.sh")]
+        method = "run-relay.sh"
+        cwd = str(relay_path.parent)
+        log_path = Path(cwd) / "relay-bootstrap.log"
+        log.close()
+        log = open(log_path, "ab")
+    else:
+        argv = [sys.executable, str(relay_path)]
+        method = "python3"
+        cwd = str(relay_path.parent)
+        log_path = Path(cwd) / "relay-bootstrap.log"
+        log.close()
+        log = open(log_path, "ab")
+    p = subprocess.Popen(argv, cwd=cwd, env=env, stdout=log, stderr=log,
                          stdin=subprocess.DEVNULL, start_new_session=True)
-    return p.pid
+    log.close()
+    return p.pid, str(log_path), method
+
+
+def relaunch(proc_info):
+    return launch_relay(proc_info)[0]
 
 
 def stop(pid, timeout=10):
@@ -267,6 +373,70 @@ def stop(pid, timeout=10):
         os.kill(pid, signal.SIGKILL)
     except ProcessLookupError:
         pass
+
+
+def revive(result, proc, health_url, want, replaced=False, backup=None,
+           relay_path=None):
+    """죽은 릴레이 기동 + health 버전 일치 확인. 중복 기동 가드 포함.
+    replaced면 기동 실패 시 옛 파일로 롤백까지 한다."""
+    result["action"] = "replaced+revived" if replaced else "revived"
+    parsed = urllib.parse.urlparse(health_url)
+    host = parsed.hostname or "127.0.0.1"
+    port = parsed.port or int(prepare_relay_env(proc)["RELAY_PORT"])
+    # 이미 누가 health로 답하고 있으면 중복 기동하지 않는다.
+    now = health(health_url)
+    if now and str(now.get("relay_version") or now.get("version")) == want:
+        result["ok"] = True
+        result["action"] = "none"
+        result["health_relay_version_after"] = want
+        print(json.dumps(result, ensure_ascii=False))
+        return 0
+    if now is None and port_listening(host, port):
+        result["error"] = ("포트는 점유돼 있는데 health가 응답하지 않는다. "
+                           "다른 프로세스가 잡고 있을 수 있어 중복 기동"
+                           "하지 않는다.")
+        result["error_code"] = "port_occupied_health_dead"
+        result["log_path"] = str(Path(proc["cwd"]) / "relay-bootstrap.log")
+        print(json.dumps(result, ensure_ascii=False))
+        return 1
+    try:
+        new_pid, log_path, method = launch_relay(proc)
+    except OSError as e:
+        result["error"] = "릴레이 기동 실패: %s" % e
+        result["error_code"] = "launch_failed"
+        print(json.dumps(result, ensure_ascii=False))
+        return 1
+    result["new_pid"] = new_pid
+    result["log_path"] = log_path
+    result["launch_method"] = method
+    after = wait_health(health_url, want, timeout=30)
+    after_version = None
+    if after:
+        after_version = str(after.get("relay_version") or after.get("version"))
+    result["health_relay_version_after"] = after_version
+    if after_version == want:
+        result["ok"] = True
+        print(json.dumps(result, ensure_ascii=False))
+        return 0
+    result["error"] = ("기동 후 health 버전이 MANIFEST와 일치하지 않는다"
+                       "(기대 %s, 실제 %s). 로그를 확인해라."
+                       % (want, after_version))
+    result["error_code"] = "health_after_launch_failed"
+    if replaced and backup is not None and backup.exists() \
+            and relay_path is not None:
+        relay_path.write_bytes(backup.read_bytes())
+        result["rolled_back"] = True
+        for p in discover_relays():
+            if p["path"] == str(relay_path):
+                stop(p["pid"])
+        try:
+            launch_relay(proc)
+            wait_health(health_url, result.get(
+                "health_relay_version_before") or "", timeout=15)
+        except Exception:
+            pass
+    print(json.dumps(result, ensure_ascii=False))
+    return 1
 
 
 def main():
@@ -328,9 +498,22 @@ def main():
             ", ".join("%d:%s" % (p["pid"], p["path"]) for p in procs)
         print(json.dumps(result, ensure_ascii=False))
         return 1
+    if not procs and not args.pid:
+        # 릴레이가 죽어 프로세스가 없는 경우(keepalive 복구): 기본
+        # 설치 후보에서 relay.py를 찾아 기동 대상으로 삼는다.
+        found = find_default_relay()
+        if found is not None:
+            rp = str(found.resolve())
+            procs = [{"pid": None, "argv": None,
+                      "cwd": str(Path(rp).parent),
+                      "env": dict(os.environ), "path": rp}]
+            result["relay_path_source"] = "default_candidate"
     if not procs:
-        result["error"] = ("돌고 있는 relay.py를 못 찾았다. --relay-path로 "
-                           "설치된 relay.py 경로를 지정해라.")
+        result["error"] = ("돌고 있는 relay.py도, 기본 후보 경로의 "
+                           "relay.py도 못 찾았다. --relay-path로 설치된 "
+                           "relay.py 경로를 지정해라.")
+        result["searched_relay_candidates"] = [
+            str(p) for p in default_relay_candidates()]
         print(json.dumps(result, ensure_ascii=False))
         return 1
     proc = procs[0]
@@ -360,9 +543,15 @@ def main():
         print(json.dumps(result, ensure_ascii=False))
         return 0
     if args.check_only:
-        result["action"] = "update_needed"
+        result["action"] = ("revive_needed" if before is None
+                            and file_sha == manifest.get("relay_sha256")
+                            else "update_needed")
         print(json.dumps(result, ensure_ascii=False))
         return 2
+    if before is None and file_sha == manifest.get("relay_sha256") \
+            and not args.no_restart:
+        # 파일은 최신인데 health만 무응답: 교체 없이 바로 기동한다.
+        return revive(result, proc, health_url, want)
 
     relay_url = urllib.parse.urljoin(args.manifest_url, manifest.get("relay_url", "relay.py"))
     data = fetch(relay_url)
@@ -396,41 +585,27 @@ def main():
     os.replace(tmp_name, relay_path)
     result["action"] = "replaced"
 
-    if args.no_restart or not proc["pid"]:
+    if args.no_restart:
         result["restart_needed"] = True
         result["ok"] = before_version == want  # 파일만 최신, 실행본은 재시작 후
         print(json.dumps(result, ensure_ascii=False))
         return 0 if result["ok"] else 2
 
-    stop(proc["pid"])
-    # 워치독이 새 파일로 먼저 되살렸으면 그걸로 충분하다.
-    after = wait_health(health_url, want, timeout=8)
-    if not (after and str(after.get("relay_version") or after.get("version")) == want):
-        result["new_pid"] = relaunch(proc)
-        after = wait_health(health_url, want, timeout=30)
-    after_version = None
-    if after:
-        after_version = str(after.get("relay_version") or after.get("version"))
-    result["health_relay_version_after"] = after_version
-    if after_version == want:
-        result["ok"] = True
-        print(json.dumps(result, ensure_ascii=False))
-        return 0
-
-    # 롤백: 옛 파일로 되돌리고 다시 띄운다.
-    result["error"] = "재시작 후 health 버전이 MANIFEST와 일치하지 않아 롤백했다."
-    if backup and backup.exists():
-        relay_path.write_bytes(backup.read_bytes())
-    for p in discover_relays():
-        if p["path"] == str(relay_path):
-            stop(p["pid"])
-    try:
-        relaunch(proc)
-        wait_health(health_url, before_version or "", timeout=15)
-    except Exception:
-        pass
-    print(json.dumps(result, ensure_ascii=False))
-    return 1
+    if proc["pid"]:
+        stop(proc["pid"])
+        # 워치독이 새 파일로 먼저 되살렸으면 그걸로 충분하다.
+        after = wait_health(health_url, want, timeout=8)
+        if after and str(after.get("relay_version")
+                         or after.get("version")) == want:
+            result["ok"] = True
+            result["action"] = "replaced"
+            result["health_relay_version_after"] = want
+            print(json.dumps(result, ensure_ascii=False))
+            return 0
+    # pid가 없어도(죽은 릴레이 교체) restart_needed로 끝내지 않고
+    # run-relay.sh/python3로 기동해 health까지 확인한다.
+    return revive(result, proc, health_url, want, replaced=True,
+                  backup=backup, relay_path=relay_path)
 
 
 if __name__ == "__main__":

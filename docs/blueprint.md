@@ -1,6 +1,6 @@
-# 냥손 자비스 — 설계도 (단계1, 관제 안내 0.10.44)
+# 냥손 자비스 — 설계도 (단계1, 관제 안내 0.10.45)
 
-구성요소 버전 — APK **0.11.2** · 릴레이 **0.10.37** · 관제 공간 안내 **0.10.44** · 프로토콜 **1.0**. 숫자는 서로 같을 필요가 없고 바뀐 것만 올린다. 관제 메뉴 안내는 안내 버전이 바뀔 때만 공간을 갱신한다.
+구성요소 버전 — APK **0.11.2** · 릴레이 **0.10.38** · 관제 공간 안내 **0.10.45** · 프로토콜 **1.0**. 숫자는 서로 같을 필요가 없고 바뀐 것만 올린다. 관제 메뉴 안내는 안내 버전이 바뀔 때만 공간을 갱신한다.
 버전 원본은 루트 `versions.json`, 전파는 `tools/sync_versions.py`다. 최신 대조는 서명 검증된 `docs/MANIFEST.json`의 구성요소별 필드와 관리자 토큰으로 로컬 조회한 릴레이 상태로 한다(공개 health는 최소 정보만). 표시가 뒤처져 보여도 APK 해시가 일치하면 그 APK로 진행하고, 멈추는 경우는 MANIFEST와 APK 해시가 서로 다를 때만이다.
 
 폰+Muse만으로 폰을 맡기는 하이브리드 구조의 단계1 설계도.
@@ -236,7 +236,7 @@
 - **keepalive 크론(필수 게이트, 2026-12-24 크론 없음으로 릴레이 사망 실측)**: 감독자 스레드는 릴레이 프로세스 안에서만 돈다. 릴레이 자체가 죽으면 되살릴 층이 Muse 런타임 예약 작업(크론)뿐이므로, 설치·업데이트·공간 갱신 때 설치 Muse는 반드시 아래 크론을 만들고 존재를 확인한다. id·주기·본문이 설계도에 없어 설치 Muse가 안 만든 것이 사고 원인이었다.
   - **id**: `nyangson-keepalive` (이 id 그대로. 이미 있으면 새로 만들지 말고 본문·주기가 아래와 같은지 확인해 다르면 고친다)
   - **주기**: 1분마다
-  - **본문(그대로 넣는다)**: `냥손 keepalive: 관리자 토큰으로 로컬 릴레이 http://127.0.0.1:8787 상태 조회(공개 health 아님, 토큰 값 표시·로그 금지) 을 타임아웃 5초로 확인한다. ok면 아무것도 하지 말고 조용히 끝낸다(사용자 알림 금지). 무응답·실패면 bootstrap_relay.py(고정 출처 다운로드 후 서명 검증된 MANIFEST bootstrap_sha256와 SHA-256 일치 시에만 실행, 실패 시 실행 금지)(고정 출처 https://forsys02.github.io/jarvis-phone/bootstrap_relay.py 에서 /tmp/bootstrap_relay.py로 내려받은 뒤 서명 검증된 MANIFEST의 bootstrap_sha256와 SHA-256이 일치할 때만 python3 /tmp/bootstrap_relay.py --write-proxy-only && python3 /tmp/bootstrap_relay.py)을 실행해 복구하고 health를 다시 확인한다. 릴레이 프로세스 자체가 없어 bootstrap이 못 찾으면 알려진 relay.py 경로로 재시작한 뒤 health를 확인한다. 복구 성공이면 조용히 끝내고, 그래도 실패면 사용자에게 사유 한 줄만 보고한다.`
+  - **본문(그대로 넣는다)**: `냥손 keepalive: 관리자 토큰으로 로컬 릴레이 http://127.0.0.1:8787 상태 조회(공개 health 아님, 토큰 값 표시·로그 금지) 을 타임아웃 5초로 확인한다. ok면 아무것도 하지 말고 조용히 끝낸다(사용자 알림 금지). 무응답·실패면 bootstrap_relay.py(고정 출처 다운로드 후 서명 검증된 MANIFEST bootstrap_sha256와 SHA-256 일치 시에만 실행, 실패 시 실행 금지)(고정 출처 https://forsys02.github.io/jarvis-phone/bootstrap_relay.py 에서 /tmp/bootstrap_relay.py로 내려받은 뒤 서명 검증된 MANIFEST의 bootstrap_sha256와 SHA-256이 일치할 때만 python3 /tmp/bootstrap_relay.py --write-proxy-only && python3 /tmp/bootstrap_relay.py)을 실행해 복구하고 health를 다시 확인한다. 릴레이 프로세스 자체가 없어도 bootstrap이 기본 설치 후보 경로(~/.config/nyangson/relay.py 등)에서 relay.py를 찾아, 파일이 최신이면 교체 없이 relay.py 옆 run-relay.sh(없으면 python3 relay.py)로 기동해 health 버전 일치까지 확인한다(2026-12-25 00:15 KST 릴레이 사망 실측: 옛 bootstrap은 프로세스를 못 찾거나 restart_needed로 끝나 keepalive 한 줄이 복구하지 못했다). 복구 성공이면 조용히 끝내고, 그래도 실패면 사용자에게 사유 한 줄만 보고한다.`
   - **혼동 금지**: 이 크론은 Muse 런타임 예약 작업이다. OS crontab이 아니며, `tunnel_supervisor.py install-cron`(OS crontab 등록 시도)은 Muse VM에 crontab이 없어 이 크론을 대신하지 못한다. install-cron을 실행했으니 크론이 있다고 판단하면 안 된다.
   - **크론이 날아갔을 때 대처**: 크론 목록에 `nyangson-keepalive`가 없으면 위 id·1분·본문 그대로 즉시 재생성하고, 로컬 health를 확인해 릴레이가 죽어 있으면 bootstrap 복구(다운로드 파일은 서명 MANIFEST bootstrap_sha256 검증 후에만 실행)까지 한 번에 한다. 재생성·복구 후 health ok와 크론 존재를 값으로 보고한다. 크론 없음은 "나중에"가 아니라 발견 즉시 고치는 상태다.
   - **관제 열 때 크론 체크(2026-12-24 사용자 지시)**: 관제 페이지를 열 때마다(상태 카드 조회와 같은 한큐, 30초 새로고침마다 재확인) 공간 백엔드가 크론 존재를 직접 확인한다. 값으로 확인한 구조: Muse 런타임 크론 정의 사본이 `~/workspace/cron.d/<주기>/`, `~/workspace/goals/<slug>/crons/<주기>/`, `~/workspace/system-cron.d/<주기>/` 아래 `<id>__*.md`로 남고 frontmatter에 id·enabled·every가 있다. 백엔드는 이 세 곳에서 `nyangson-keepalive__*.md`를 찾아 frontmatter id 일치+enabled=true+every=1m인지 읽어 상태 카드에 `keepalive 크론 ✓` 칩으로 표시한다. 단 정의 파일은 읽기 전용 사본이라 파일을 써도 크론이 생기지 않는다. 크론 생성·수정은 Muse만 할 수 있으므로, 파일이 없거나 disabled이거나 주기가 다르면 관제는 `keepalive 크론 없음 — 재생성 필요` 경고와 아래 복사 문구·복사 버튼을 바로 펼치고, 뮤즈가 그 문구를 받으면 크론 목록으로 실제 존재를 대조해 없으면 설계도 본문 그대로 재생성한다. 공간을 갱신·점검하는 뮤즈도 열 때마다 크론 목록에서 `nyangson-keepalive`를 확인하는 것을 규칙으로 한다. 크론이 정상이고 로컬 health도 ok면 경고 안내는 공간을 차지하지 않고 사라진다.
@@ -282,7 +282,7 @@
 - E2E 봉투 암호화는 터널 구간 평문을 막지만 릴레이 VM은 복호화 위치라 VM 운영자/Muse는 내용을 본다. 비밀번호·토큰을 작업 payload에 넣지 않는다.
 
 
-## 기능 카탈로그 — 관제 Muse는 여기서 확인 (0.10.44)
+## 기능 카탈로그 — 관제 Muse는 여기서 확인 (0.10.45)
 
 관제 공간/Muse는 기억이나 옛 프롬프트로 기능을 추측하지 않는다. 작업 전
 관리자 토큰으로 로컬 릴레이(127.0.0.1)를 조회하면 `capabilities`에(공개 health에는 상세 없음) 실제 제공 기능이 전부 들어 있다:
