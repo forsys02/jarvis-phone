@@ -10,7 +10,9 @@
   python3 /tmp/bootstrap_relay.py
 
 하는 일:
-  1. MANIFEST를 읽어 최신 relay_version·relay_sha256을 확인한다.
+  1. MANIFEST를 읽고 RSA-3072 서명(RS256)을 검증한다. 서명 검증
+     실패/누락이면 교체하지 않는다(payload 안 값만 신뢰).
+     최신 relay_version·relay_sha256은 서명된 payload에서 읽는다.
   2. 지금 돌고 있는 relay.py 프로세스를 찾아(파일 경로·작업 폴더·환경
      그대로) health 버전을 실측한다.
   3. 이미 최신(health 버전 일치 + 파일 해시 일치)이면 아무것도 안 한다.
@@ -40,6 +42,8 @@
 돌리면 프록시 자격 교체에도 따라간다. 값은 출력·로그에 남기지 않는다.
 """
 import argparse
+import base64
+import hmac
 import hashlib
 import json
 import os
@@ -57,6 +61,73 @@ QUICK_TUNNEL_SUFFIXES = (
     ".lhr.life", ".localhost.run", ".pinggy.io", ".serveo.net",
     ".trycloudflare.com", ".loca.lt", ".ngrok-free.app", ".ngrok.io",
 )
+
+
+# ---- MANIFEST 서명 검증 (relay.py/tools/sign_manifest.py와 같은 규격) --
+SIGNING_KEY_FINGERPRINT = \
+    "25528c1463c93d5620cc378aa59ec54338780c44fd97060206018412a1dcdb1e"
+SIGNING_PUBLIC_EXPONENT = 65537
+SIGNING_PUBLIC_MODULUS = int(
+    "d16096c69f208787d028c0786a35f7bf0fcb5a614f15b10fcc49f0eb3f095a15774a658bd5331eee5e4669ba95c18f9c4bd35e0372e18e8b4b1ee391ae0574461a248c8898a32198cff244844d0638b498f8616a6815fac6c29c2314b402c3b1463f2da718040499945a67de09e1e28cb1bf5d8c6da6adf01266feb0d9966f5fc70ba7d3446318c786e0cba8b46c1ebce5e683eaff710d40517baf66382ecf1c54a785182d743c8a4a3da2cdec7e9caf00659122a122899e87030bf32e114318a1563c9e9335cfa5b8634e82b243fe91c11712917c0e20fb16411ea0b1d64b4a6e9c170e54db0f7858ee2a32c6b6895f6c3e63c9863f7e6f3f33663c4f717ca3226c175bc29f387600f1c96dc7f66bd7cdff7fe078eeb3f94a17e2f6833ed2df51e579f89fd9fbb20b9ea630cd414fc41bec1d6a1527d6c30865acfab2a6e6ba0412303bd1ff4fc5154c8c7debb58111a7fdd85fe84e5d559aad09e3bd655abf7d744a936c014de5a316fd9f268a1b9ea31c8c50f82adf6d05de99cd42d4b883",
+    16)
+_SIGNATURE_FIELDS = ("signature", "signature_b64", "signed_payload_b64")
+_SHA256_DIGEST_INFO_PREFIX = bytes.fromhex(
+    "3031300d060960864801650304020105000420")
+
+
+def manifest_payload_bytes(manifest):
+    payload = {k: v for k, v in manifest.items()
+               if k not in _SIGNATURE_FIELDS}
+    return json.dumps(payload, sort_keys=True, separators=(",", ":"),
+                      ensure_ascii=False).encode("utf-8")
+
+
+def verify_manifest_signature(manifest, modulus=None, exponent=None,
+                              fingerprint=None):
+    """서명이 맞으면 payload dict, 아니면 None. 서명 없는 옛 MANIFEST도
+    거부한다. modulus 등 인자는 테스트 임시 키 전용이다."""
+    if not isinstance(manifest, dict):
+        return None
+    modulus = SIGNING_PUBLIC_MODULUS if modulus is None else modulus
+    exponent = SIGNING_PUBLIC_EXPONENT if exponent is None else exponent
+    fingerprint = (SIGNING_KEY_FINGERPRINT if fingerprint is None
+                   else fingerprint)
+    if manifest.get("signature_alg") != "RS256":
+        return None
+    if fingerprint and manifest.get("signing_key_fingerprint") != fingerprint:
+        return None
+    try:
+        payload_bytes = base64.b64decode(
+            manifest["signed_payload_b64"], validate=True)
+        signature = base64.b64decode(manifest["signature_b64"],
+                                     validate=True)
+        payload = json.loads(payload_bytes.decode("utf-8"))
+    except Exception:
+        return None
+    if not isinstance(payload, dict):
+        return None
+    if manifest_payload_bytes(manifest) != payload_bytes:
+        return None
+    if payload.get("signature_alg") != "RS256":
+        return None
+    if fingerprint and payload.get("signing_key_fingerprint") != fingerprint:
+        return None
+    key_len = (modulus.bit_length() + 7) // 8
+    if len(signature) != key_len:
+        return None
+    sig_int = int.from_bytes(signature, "big")
+    if sig_int >= modulus:
+        return None
+    encoded = pow(sig_int, exponent, modulus).to_bytes(key_len, "big")
+    digest_info = (_SHA256_DIGEST_INFO_PREFIX
+                   + hashlib.sha256(payload_bytes).digest())
+    if len(encoded) < len(digest_info) + 11:
+        return None
+    padding_len = len(encoded) - len(digest_info) - 3
+    expected = b"\x00\x01" + b"\xff" * padding_len + b"\x00" + digest_info
+    if not hmac.compare_digest(encoded, expected):
+        return None
+    return payload
 
 
 PROXY_KEYS = ("http_proxy", "https_proxy", "all_proxy", "no_proxy")
@@ -227,9 +298,20 @@ def main():
         result["address_note"] = (
             "주소 방식은 퀵터널+랑데부 비콘 하나다. 설치·업데이트 완료는 "
             "health 버전 일치와 랑데부 비콘이 현재 공개 주소로 송출된 것"
-            "(health.board)으로 판정한다.")
+            "(관리자 health/status의 board)으로 판정한다. 무인증 health는 "
+            "버전만 나온다.")
 
-    manifest = fetch_json(args.manifest_url)
+    raw_manifest = fetch_json(args.manifest_url)
+    manifest = verify_manifest_signature(raw_manifest)
+    if manifest is None:
+        result["error"] = ("MANIFEST 서명 검증 실패. 교체하지 않는다. "
+                           "서명된 MANIFEST인지 확인해라.")
+        result["error_code"] = "manifest_signature_invalid"
+        print(json.dumps(result, ensure_ascii=False))
+        return 1
+    result["manifest_signature"] = "verified"
+    result["signing_key_fingerprint"] = manifest.get(
+        "signing_key_fingerprint")
     want = str(manifest["relay_version"])
     result["manifest_relay_version"] = want
 

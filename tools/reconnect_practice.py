@@ -468,6 +468,10 @@ def autoupdate_exec(env, r):
     updater = relay_mod.SelfUpdater(
         env.relay, manifest_url="https://example.com/MANIFEST.json",
         target_path=str(target),
+        # 연습 픽스처는 릴리스 개인키로 서명할 수 없다. 서명 검증 자체는
+        # test_relay/test_sign_manifest가 위조 거부까지 검증하므로, 이
+        # 시나리오는 교체·재기동 복구만 본다.
+        manifest_verifier=lambda m: m,
         fetch=lambda u, n: (json.dumps(manifest).encode()
                             if u.endswith("MANIFEST.json")
                             else source.encode()),

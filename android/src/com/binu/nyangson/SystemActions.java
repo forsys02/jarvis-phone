@@ -38,35 +38,14 @@ final class SystemActions {
             case "flashlight_off": return flashlight(ctx, false);
             case "youtube_play": return youtube(ctx, step);
             case "notify": return notify(ctx, step.optString("text", ""));
-            // page2 고급 부스터 (필요한 사람만, 앱에서 허용을 켠 경우에만)
-            case "booster_status": return Booster.status(ctx);
-            case "booster_open":
-                Booster.requireConsent(ctx, action);
-                return Booster.openScreen(ctx, step.optString("screen", ""));
-            case "adb_pair":
-                Booster.requireConsent(ctx, action);
-                return AdbManager.get(ctx).pairWithCode(step.optString("code", ""));
-            case "adb_connect":
-                Booster.requireConsent(ctx, action);
-                return AdbManager.get(ctx).connectInternal();
-            case "adb_shell":
-                Booster.requireConsent(ctx, action);
-                return AdbManager.get(ctx).shell(step.optString("command", ""));
+            // page2 고급 부스터: 기본 빌드에는 코드가 없어 booster_not_included,
+            // 부스터 빌드에서는 앱 허용 토글(기본 OFF) 게이트를 거친다.
+            case "booster_status": case "booster_open":
+            case "adb_pair": case "adb_connect": case "adb_shell":
             case "adb_grant_self":
-                Booster.requireConsent(ctx, action);
-                return AdbManager.get(ctx).grantSelf();
-            case "wireless_debug_on":
-                Booster.requireConsent(ctx, action);
-                return Booster.wirelessDebug(ctx, true);
-            case "wireless_debug_off":
-                Booster.requireConsent(ctx, action);
-                return Booster.wirelessDebug(ctx, false);
-            case "tailscale_on":
-                Booster.requireConsent(ctx, action);
-                return Booster.tailscale(ctx, true);
-            case "tailscale_off":
-                Booster.requireConsent(ctx, action);
-                return Booster.tailscale(ctx, false);
+            case "wireless_debug_on": case "wireless_debug_off":
+            case "tailscale_on": case "tailscale_off":
+                return BoosterBridge.run(ctx, action, step);
             case "file_list": return FileAccess.list(ctx, step);
             case "file_read": return FileAccess.read(ctx, step);
             case "file_write": return FileAccess.write(ctx, step);
@@ -252,12 +231,70 @@ final class SystemActions {
      * 검색어가 든 첫 영상을 탭 시도. 실패하면 체크포인트가 판단한다.
      * 예: {"query":"오늘자 뉴스공장"} 아침 9시 뉴스공장 틀기.
      */
+    private static final java.util.regex.Pattern YOUTUBE_ID =
+            java.util.regex.Pattern.compile("[A-Za-z0-9_-]{11}");
+
+    /**
+     * youtube_play 입력 검증. 허용 호스트의 영상 URL/11자 영상 ID만
+     * 받아 표준 watch URL로 재구성한다. 임의 URL 주입(다른 호스트,
+     * userinfo 눈속임, 플레이리스트/채널/리다이렉트 파라미터)은 거부.
+     * 반환: 표준 URL, url/video_id가 둘 다 없으면 null(query 경로).
+     */
+    static String validatedYoutubeUrl(String url, String videoId) {
+        String id = videoId == null ? "" : videoId.trim();
+        if (!id.isEmpty()) {
+            if (!YOUTUBE_ID.matcher(id).matches()) {
+                throw new SecurityException("youtube_bad_video_id");
+            }
+            return "https://www.youtube.com/watch?v=" + id;
+        }
+        String u = url == null ? "" : url.trim();
+        if (u.isEmpty()) return null;
+        java.net.URI uri;
+        try {
+            uri = new java.net.URI(u);
+        } catch (Exception e) {
+            throw new SecurityException("youtube_bad_url");
+        }
+        String host = uri.getHost() == null ? ""
+                : uri.getHost().toLowerCase(java.util.Locale.ROOT);
+        boolean hostOk = host.equals("youtube.com")
+                || host.equals("www.youtube.com")
+                || host.equals("m.youtube.com")
+                || host.equals("music.youtube.com")
+                || host.equals("youtu.be")
+                || host.equals("www.youtu.be");
+        if (!"https".equalsIgnoreCase(uri.getScheme()) || !hostOk
+                || uri.getUserInfo() != null) {
+            throw new SecurityException("youtube_host_not_allowed: " + host);
+        }
+        String path = uri.getPath() == null ? "" : uri.getPath();
+        String found = null;
+        if (host.endsWith("youtu.be")) {
+            found = path.startsWith("/") ? path.substring(1) : "";
+        } else if (path.equals("/watch")) {
+            String query = uri.getRawQuery() == null ? "" : uri.getRawQuery();
+            for (String pair : query.split("&")) {
+                int eq = pair.indexOf('=');
+                if (eq > 0 && pair.substring(0, eq).equals("v")) {
+                    found = pair.substring(eq + 1);
+                }
+            }
+        } else if (path.startsWith("/shorts/") || path.startsWith("/live/")
+                || path.startsWith("/embed/")) {
+            found = path.substring(path.lastIndexOf('/') + 1);
+        }
+        if (found == null || !YOUTUBE_ID.matcher(found).matches()) {
+            throw new SecurityException("youtube_bad_video_id");
+        }
+        return "https://www.youtube.com/watch?v=" + found;
+    }
+
     private static JSONObject youtube(Context ctx, JSONObject step) throws Exception {
-        String url = step.optString("url", "").trim();
-        String videoId = step.optString("video_id", "").trim();
+        String url = validatedYoutubeUrl(step.optString("url", ""),
+                step.optString("video_id", ""));
         String query = step.optString("query", "").trim();
-        if (!videoId.isEmpty()) url = "https://www.youtube.com/watch?v=" + videoId;
-        if (!url.isEmpty()) {
+        if (url != null) {
             open(ctx, url);
             return ok("youtube", "watch").put("url", url);
         }

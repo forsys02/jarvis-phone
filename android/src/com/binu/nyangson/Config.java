@@ -25,6 +25,9 @@ final class Config {
      *  유출만으로는 비콘을 위조할 수 없다. claim/hello로만 받는다. */
     static final String KEY_RENDEZVOUS_SECRET = "rendezvous_secret";
     static final String KEY_LAST_STATUS = "last_status";
+    /** 마지막 토큰 회전(또는 페어링) 시각 epoch ms. 30일 지나면 hello 때 자동 회전. */
+    static final String KEY_LAST_ROTATE_AT = "last_rotate_at";
+    static final String KEY_LAST_ROTATE_ATTEMPT = "last_rotate_attempt";
 
     private Config() {}
 
@@ -98,6 +101,9 @@ final class Config {
         String secret = normalizeSecret(rendezvousSecret);
         if (secret == null) e.remove(KEY_RENDEZVOUS_SECRET);
         else e.putString(KEY_RENDEZVOUS_SECRET, secret);
+        // 새 페어링 = 새 토큰이므로 회전 기준 시각도 지금으로 맞춘다.
+        e.putLong(KEY_LAST_ROTATE_AT, System.currentTimeMillis());
+        e.remove(KEY_LAST_ROTATE_ATTEMPT);
         e.apply();
     }
 
@@ -203,6 +209,55 @@ final class Config {
         } catch (Exception e) {
             return 0;
         }
+    }
+
+    static long lastRotateAt(Context c) {
+        return prefs(c).getLong(KEY_LAST_ROTATE_AT, 0);
+    }
+
+    static long lastRotateAttempt(Context c) {
+        return prefs(c).getLong(KEY_LAST_ROTATE_ATTEMPT, 0);
+    }
+
+    static void markRotateAttempt(Context c) {
+        prefs(c).edit().putLong(KEY_LAST_ROTATE_ATTEMPT,
+                System.currentTimeMillis()).apply();
+    }
+
+    /**
+     * 토큰 회전 성공 시 새 device_token + rendezvous_secret 저장.
+     * pair_id·릴레이 주소·랑데부 포인터는 그대로다. 비밀이 비어 오면
+     * 기존 비밀을 유지한다(회전 응답이 비밀을 안 주는 옛 릴레이 대비).
+     */
+    static void saveRotation(Context c, String deviceToken,
+                             String rendezvousSecret) {
+        android.content.SharedPreferences.Editor e = prefs(c).edit()
+                .putString(KEY_DEVICE_TOKEN, deviceToken.trim())
+                .putLong(KEY_LAST_ROTATE_AT, System.currentTimeMillis())
+                .remove(KEY_LAST_ROTATE_ATTEMPT)
+                .remove(KEY_LEGACY_CODE);
+        String secret = normalizeSecret(rendezvousSecret);
+        if (secret != null) e.putString(KEY_RENDEZVOUS_SECRET, secret);
+        e.apply();
+    }
+
+    /**
+     * 연결 폐기: 토큰·랑데부 비밀·페어링 정보를 로컬에서 전부 지운다.
+     * 보안 토글·감사 로그·루틴은 남긴다(루틴은 킬 스위치가 따로 끈다).
+     */
+    static void clearPairing(Context c) {
+        prefs(c).edit()
+                .remove(KEY_URL)
+                .remove(KEY_DEVICE_TOKEN)
+                .remove(KEY_LEGACY_CODE)
+                .remove(KEY_PAIR_ID)
+                .remove(KEY_RENDEZVOUS_URL)
+                .remove(KEY_RENDEZVOUS_SEQ)
+                .remove(KEY_RENDEZVOUS_SECRET)
+                .remove(KEY_LAST_ROTATE_AT)
+                .remove(KEY_LAST_ROTATE_ATTEMPT)
+                .putBoolean(KEY_DESIRED_ON, false)
+                .apply();
     }
 
     static String lastStatus(Context c) {

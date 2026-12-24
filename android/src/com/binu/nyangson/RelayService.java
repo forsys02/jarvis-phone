@@ -103,20 +103,26 @@ public class RelayService extends Service {
                     }
                     RelayClient client = new RelayClient(
                             Config.relayUrl(this), Config.deviceToken(this),
-                            Config.pairId(this), Config.appVersion(this));
+                            Config.pairId(this), Config.appVersion(this),
+                            Config.rendezvousSecret(this));
                     setStatus("대기 중 (릴레이 폴링)");
-                    JSONObject task = client.pollTask();
+                    RelayClient.PollResult polled = client.pollTask();
                     failures = 0;
-                    if (task == null) {
+                    if (polled == null) {
                         sleep(POLL_IDLE_MS);
                         continue;
                     }
+                    JSONObject task = polled.task;
                     String taskId = task.optString("id", "");
                     setStatus("작업 중: " + taskId);
                     updateNotification("작업 중…");
                     JSONObject result = task.optString("action", "").startsWith("routine_")
                             ? RoutineManager.handleTask(this, task)
                             : JobExecutor.executeRelayTask(this, task, () -> stopRequested);
+                    // 감사 로그: 액션 종류·결과·평문/E2E 여부만. 내용은 안 남긴다.
+                    Security.audit(this, taskActions(task),
+                            auditResult(result), polled.e2e,
+                            polled.e2e ? "" : "plaintext_task_received");
                     client.postResult(taskId, result);
                     setStatus(result.optBoolean("ok", false)
                             ? "작업 완료: " + taskId
@@ -158,6 +164,37 @@ public class RelayService extends Service {
         } finally {
             running = false;
         }
+    }
+
+    /** 감사 로그용 액션 이름 목록 (batch는 단계 액션까지, 값은 제외). */
+    private static String taskActions(JSONObject task) {
+        String action = task.optString("action", "");
+        if (!"batch".equals(action)) return action;
+        java.util.List<String> names = new java.util.ArrayList<>();
+        org.json.JSONObject payload = task.optJSONObject("payload");
+        org.json.JSONArray steps = payload == null
+                ? null : payload.optJSONArray("steps");
+        if (steps != null) {
+            for (int i = 0; i < steps.length(); i++) {
+                org.json.JSONObject step = steps.optJSONObject(i);
+                if (step != null) names.add(step.optString("action", ""));
+            }
+        }
+        return "batch(" + Security.joinActions(names) + ")";
+    }
+
+    private static String auditResult(JSONObject result) {
+        if (result.optBoolean("ok", false)) return "ok";
+        String error = result.optString("error", "");
+        if (error.contains("sensitive_confirmation_rejected")
+                || error.contains("blocked_sensitive_app")
+                || error.contains("feature_disabled")
+                || error.contains("booster_not_included")
+                || error.contains("danger_guard")
+                || error.contains("install_mode")) {
+            return "rejected";
+        }
+        return "failed";
     }
 
     /**

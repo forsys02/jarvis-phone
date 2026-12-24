@@ -24,6 +24,7 @@ android/README·relay/README의 현재 버전 줄과 APK 파일명.
 과거 이력에 적힌 옛 버전 표기는 건드리지 않는다.
 """
 import argparse
+import base64
 import hashlib
 import json
 import re
@@ -33,6 +34,38 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 VERSIONS = ROOT / "versions.json"
 COMPONENTS = ("apk", "relay", "space", "protocol")
+SIGNATURE_FIELDS = ("signature", "signature_b64", "signed_payload_b64",
+                    "signature_alg", "signing_key_fingerprint")
+
+
+def manifest_payload_bytes(manifest):
+    """서명 대상 바이트(sign_manifest.py와 같은 규격)."""
+    payload = {k: v for k, v in manifest.items()
+               if k not in ("signature", "signature_b64",
+                            "signed_payload_b64")}
+    return json.dumps(payload, sort_keys=True, separators=(",", ":"),
+                      ensure_ascii=False).encode("utf-8")
+
+
+def strip_stale_signature(manifest):
+    """payload와 어긋난 낡은 서명을 제거한다. 제거했으면 True.
+
+    MANIFEST 필드가 바뀌면 기존 서명은 더 이상 payload와 맞지 않으므로
+    남겨 두면 릴레이가 거부한다. sync 뒤 tools/sign_manifest.py로
+    재서명해야 한다."""
+    if not any(k in manifest for k in SIGNATURE_FIELDS):
+        return False
+    try:
+        signed_payload = base64.b64decode(
+            manifest.get("signed_payload_b64") or "", validate=True)
+    except Exception:
+        signed_payload = None
+    if signed_payload == manifest_payload_bytes(manifest) \
+            and manifest.get("signature_b64"):
+        return False
+    for key in SIGNATURE_FIELDS:
+        manifest.pop(key, None)
+    return True
 
 
 def load():
@@ -73,6 +106,7 @@ class Sync:
         self.check = check
         self.changed = []
         self.drift = []
+        self.manifest_needs_resign = False
 
     def edit(self, rel, subs):
         """subs: [(regex, replacement)] — 매치가 없으면 어긋남으로 기록."""
@@ -160,6 +194,7 @@ class Sync:
         # 부트스트랩 배포본: 옛 릴레이를 한 줄로 끌어올리는 도구도 Pages로
         # 서빙한다. tools/bootstrap_relay.py가 원본, docs/ 복사본은 생성 파일.
         boot_bytes = (ROOT / "tools/bootstrap_relay.py").read_bytes()
+        boot_sha = hashlib.sha256(boot_bytes).hexdigest()
         boot_dist = ROOT / "docs/bootstrap_relay.py"
         if not boot_dist.exists() or boot_dist.read_bytes() != boot_bytes:
             self.changed.append("docs/bootstrap_relay.py")
@@ -188,9 +223,13 @@ class Sync:
             "relay_url": "relay.py",
             "relay_sha256": relay_sha,
             "bootstrap_url": "bootstrap_relay.py",
+            "bootstrap_sha256": boot_sha,
             "supervisor_url": "tunnel_supervisor.py",
             "supervisor_sha256": sup_sha,
         })
+        # 필드가 바뀌었거나 서명이 낡았으면 서명을 제거해 재서명을 강제한다.
+        if strip_stale_signature(manifest):
+            self.manifest_needs_resign = True
         if json.dumps(manifest, sort_keys=True) != before:
             self.changed.append("docs/MANIFEST.json")
             if not self.check:
@@ -229,13 +268,17 @@ def main():
         else:
             print("관제 안내(space)는 그대로다. 공간 갱신은 필요 없다.")
     check = args.check or args.cmd == "check"
-    changed, drift = Sync(data, check=check).run()
+    sync = Sync(data, check=check)
+    changed, drift = sync.run()
     for rel in changed:
         print("%s %s" % ("어긋남" if check else "전파", rel))
     for d in drift:
         print("주의:", d)
     if check and (changed or drift):
         return 1
+    if sync.manifest_needs_resign:
+        print("MANIFEST 서명이 제거됐다(낡은 서명 방지). "
+              "tools/sign_manifest.py로 재서명해야 릴레이가 받는다.")
     print("동기화 완료: apk=%s relay=%s space=%s protocol=%s" % (
         data["apk"]["version"], data["relay"]["version"],
         data["space"]["version"], data["protocol"]["version"]))

@@ -53,6 +53,8 @@ final class RelayClient {
     private final String deviceToken;
     private final String pairId;
     private final String appVersion;
+    /** E2E 키. rendezvous_secret이 있을 때만 non-null. */
+    private final byte[] e2eKey;
 
     /** 신원 검증 성공 캐시 (base+pair_id+토큰 해시 -> 만료 시각).
      *  클라이언트는 폴링마다 새로 만들어지므로 static이어야 한다. */
@@ -62,10 +64,37 @@ final class RelayClient {
 
     RelayClient(String relayUrl, String deviceToken, String pairId,
                 String appVersion) {
+        this(relayUrl, deviceToken, pairId, appVersion, null);
+    }
+
+    RelayClient(String relayUrl, String deviceToken, String pairId,
+                String appVersion, String rendezvousSecret) {
         this.base = normalize(relayUrl);
         this.deviceToken = deviceToken == null ? "" : deviceToken.trim();
         this.pairId = pairId == null ? "" : pairId.trim();
         this.appVersion = appVersion == null ? "" : appVersion.trim();
+        this.e2eKey = E2e.keyFromSecretHex(rendezvousSecret);
+    }
+
+    boolean e2eEnabled() { return e2eKey != null; }
+
+    private String aad(String direction) {
+        return pairId + "|" + direction;
+    }
+
+    /** 봉투면 복호화, 평문이면 그대로(마이그레이션). 복호화 실패는 예외. */
+    private JSONObject maybeOpen(JSONObject json, String direction)
+            throws Exception {
+        if (!E2e.isEnvelope(json)) return json;
+        if (e2eKey == null) {
+            throw new SecurityException("e2e_envelope_but_no_secret");
+        }
+        return E2e.open(e2eKey, aad(direction), json);
+    }
+
+    private JSONObject maybeSeal(JSONObject payload, String direction)
+            throws Exception {
+        return e2eKey == null ? payload : E2e.seal(e2eKey, aad(direction), payload);
     }
 
     private static String normalize(String relayUrl) {
@@ -107,13 +136,27 @@ final class RelayClient {
      */
     static ClaimResult claim(String relayUrl, String code, String device,
                              String appVersion) throws Exception {
+        return claim(relayUrl, code, device, appVersion, null);
+    }
+
+    /**
+     * claimSecret(&s= 일회성 비밀)이 있으면 e2e_claim:1을 보내고 응답
+     * 봉투를 그 비밀로 복호화한다. s 자체는 릴레이에 보내지 않는다.
+     * s가 있는데 평문 응답이 오면 다운그레이드로 거부한다.
+     * s가 없는 옛 링크는 기존 평문 claim을 허용한다.
+     */
+    static ClaimResult claim(String relayUrl, String code, String device,
+                             String appVersion, String claimSecret)
+            throws Exception {
         // 페어링 코드는 https 릴레이에만 보낸다. http면 코드가 평문으로 샌다.
         if (!PairingLink.isHttpsUrl(relayUrl)) {
             throw new IllegalArgumentException("relay_url_must_be_https");
         }
+        boolean e2eClaim = claimSecret != null && !claimSecret.trim().isEmpty();
         JSONObject payload = new JSONObject();
         payload.put("code", code.trim());
         payload.put("device", device);
+        if (e2eClaim) payload.put("e2e_claim", 1);
         HttpURLConnection conn = openRaw(normalize(relayUrl) + "/pair/claim",
                 "POST", null, appVersion);
         writeJson(conn, payload);
@@ -124,6 +167,14 @@ final class RelayClient {
             throw new IllegalStateException("pair_claim_http_" + status + errorSuffix(body));
         }
         JSONObject json = new JSONObject(body);
+        if (E2e.isEnvelope(json)) {
+            if (!e2eClaim) {
+                throw new SecurityException("e2e_claim_envelope_without_secret");
+            }
+            json = E2e.openClaim(claimSecret, code, json);
+        } else if (e2eClaim) {
+            throw new SecurityException("e2e_claim_downgrade_rejected");
+        }
         String token = json.optString("device_token", "").trim();
         if (token.isEmpty()) throw new IllegalStateException("pair_claim_no_device_token");
         String rendezvous = json.optString("rendezvous_url", "").trim();
@@ -420,7 +471,7 @@ final class RelayClient {
     JSONObject hello(JSONObject payload) throws Exception {
         verifyIdentity();
         HttpURLConnection conn = open(base + "/hello", "POST");
-        writeJson(conn, payload);
+        writeJson(conn, maybeSeal(payload, "hello"));
         int status = conn.getResponseCode();
         String body = readBody(conn, status);
         conn.disconnect();
@@ -435,11 +486,93 @@ final class RelayClient {
         if (status < 200 || status >= 300) {
             throw new IllegalStateException("hello_http_" + status + errorSuffix(body));
         }
-        return body.trim().isEmpty() ? new JSONObject() : new JSONObject(body);
+        JSONObject json = body.trim().isEmpty()
+                ? new JSONObject() : new JSONObject(body);
+        // 응답 봉투(비밀 포함 가능)는 hello 방향 AAD로 연다. 평문은 마이그레이션 허용.
+        return maybeOpen(json, "hello");
     }
 
-    /** 작업이 있으면 릴레이 task JSONObject 그대로, 없으면 null. */
-    JSONObject pollTask() throws Exception {
+    /** 연결 폐기. 기기 토큰 인증으로 자기 페어링을 릴레이에서 지운다. */
+    void revoke() throws Exception {
+        verifyIdentity();
+        HttpURLConnection conn = open(base + "/pair/revoke", "POST");
+        writeJson(conn, new JSONObject());
+        int status = conn.getResponseCode();
+        String body = readBody(conn, status);
+        conn.disconnect();
+        if (status == 401) {
+            invalidateIdentityCache();
+            throw new UnauthorizedException("bad_device_token");
+        }
+        if (status < 200 || status >= 300) {
+            throw new IllegalStateException("revoke_http_" + status + errorSuffix(body));
+        }
+    }
+
+    /**
+     * 토큰 회전. 새 device_token + rendezvous_secret을 받는다.
+     * 응답이 봉투면 옛 비밀로 연다(AAD hello 우선, claim/result 후보도
+     * 태그가 맞는 것만 통과). 평문 응답은 마이그레이션으로 허용한다.
+     */
+    ClaimResult rotate() throws Exception {
+        verifyIdentity();
+        HttpURLConnection conn = open(base + "/pair/rotate", "POST");
+        // 요청은 내용 없는 평문, 응답(새 토큰·비밀)만 hello 방향 봉투다.
+        writeJson(conn, new JSONObject());
+        int status = conn.getResponseCode();
+        String body = readBody(conn, status);
+        conn.disconnect();
+        if (status == 401) {
+            invalidateIdentityCache();
+            throw new UnauthorizedException("bad_device_token");
+        }
+        if (status < 200 || status >= 300) {
+            throw new IllegalStateException("rotate_http_" + status + errorSuffix(body));
+        }
+        JSONObject json = body.trim().isEmpty()
+                ? new JSONObject() : new JSONObject(body);
+        if (E2e.isEnvelope(json)) {
+            if (e2eKey == null) {
+                throw new SecurityException("e2e_envelope_but_no_secret");
+            }
+            Exception last = null;
+            JSONObject opened = null;
+            for (String direction : new String[]{"hello", "claim", "result"}) {
+                try {
+                    opened = E2e.open(e2eKey, aad(direction), json);
+                    break;
+                } catch (Exception e) {
+                    last = e;
+                }
+            }
+            if (opened == null) {
+                throw new SecurityException("e2e_rotate_decrypt_failed"
+                        + (last == null ? "" : ": " + last.getMessage()));
+            }
+            json = opened;
+        }
+        String token = json.optString("device_token", "").trim();
+        if (token.isEmpty()) {
+            throw new IllegalStateException("rotate_no_device_token");
+        }
+        String secret = json.optString("rendezvous_secret", "").trim();
+        return new ClaimResult(token,
+                json.optString("pair_id", pairId).trim(), null,
+                secret.isEmpty() ? null : secret);
+    }
+
+    /** 폴링 결과. e2e=false면 평문 수신(마이그레이션)이라 감사 로그에 남긴다. */
+    static final class PollResult {
+        final JSONObject task;
+        final boolean e2e;
+        PollResult(JSONObject task, boolean e2e) {
+            this.task = task;
+            this.e2e = e2e;
+        }
+    }
+
+    /** 작업이 있으면 PollResult, 없으면 null. 봉투 응답은 복호화해서 준다. */
+    PollResult pollTask() throws Exception {
         verifyIdentity();
         HttpURLConnection conn = open(base + "/tasks/next?timeout=10", "GET");
         int status = conn.getResponseCode();
@@ -457,7 +590,14 @@ final class RelayClient {
             throw new IllegalStateException("tasks_next_http_" + status + errorSuffix(body));
         }
         if (body.trim().isEmpty()) return null;
-        return new JSONObject(body);
+        JSONObject json = new JSONObject(body);
+        if (E2e.isEnvelope(json)) {
+            if (e2eKey == null) {
+                throw new SecurityException("e2e_envelope_but_no_secret");
+            }
+            return new PollResult(E2e.open(e2eKey, aad("task"), json), true);
+        }
+        return new PollResult(json, false);
     }
 
     void postResult(String taskId, JSONObject result) throws Exception {
@@ -473,7 +613,7 @@ final class RelayClient {
         String path = "/tasks/" + URLEncoder.encode(taskId, "UTF-8") + "/result";
         verifyIdentity();
         HttpURLConnection conn = open(base + path, "POST");
-        writeJson(conn, payload);
+        writeJson(conn, maybeSeal(payload, "result"));
         int status = conn.getResponseCode();
         String body = readBody(conn, status);
         conn.disconnect();
@@ -529,7 +669,12 @@ final class RelayClient {
     }
 
     private HttpURLConnection open(String url, String method) throws Exception {
-        return openRaw(url, method, deviceToken, appVersion);
+        HttpURLConnection conn = openRaw(url, method, deviceToken, appVersion);
+        if (e2eKey != null) {
+            // 릴레이가 작업 응답을 봉투로 감싸도록 알린다.
+            conn.setRequestProperty("X-Nyangson-E2E", "1");
+        }
+        return conn;
     }
 
     private static HttpURLConnection openRaw(String url, String method, String bearer,

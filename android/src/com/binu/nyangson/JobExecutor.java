@@ -126,6 +126,10 @@ final class JobExecutor {
 
     /** 릴레이 액션 1개를 내부 step으로 변환하며 위험 가드를 적용한다. */
     static JSONObject stepFor(String action, JSONObject payload) throws Exception {
+        // 기본 빌드에는 부스터 코드가 없다. 변환 단계에서 바로 거부한다.
+        if (Security.isBoosterAction(action) && !BoosterBridge.INCLUDED) {
+            throw new SecurityException("booster_not_included: " + action);
+        }
         JSONObject step = new JSONObject();
         switch (action) {
             case "snapshot": {
@@ -294,8 +298,12 @@ final class JobExecutor {
             }
             case "youtube_play": {
                 String query = payload.optString("query", "").trim();
-                String url = payload.optString("url", "").trim();
-                String videoId = payload.optString("video_id", "").trim();
+                // 허용 호스트/영상 ID만. 임의 URL 주입은 변환 단계에서 거부.
+                String url = SystemActions.validatedYoutubeUrl(
+                        payload.optString("url", ""),
+                        payload.optString("video_id", ""));
+                if (url == null) url = "";
+                String videoId = "";
                 if (query.isEmpty() && url.isEmpty() && videoId.isEmpty()) {
                     throw new IllegalArgumentException("youtube_needs_query_or_url");
                 }
@@ -341,7 +349,7 @@ final class JobExecutor {
                 break;
             case "adb_shell": {
                 String command = payload.optString("command", "").trim();
-                if (!AdbManager.shellAllowed(command)) {
+                if (!BoosterBridge.shellAllowed(command)) {
                     throw new SecurityException("adb_shell_not_allowed: " + command);
                 }
                 step.put("action", action);
@@ -514,6 +522,21 @@ final class JobExecutor {
             String targetPkg = job.optString("target_pkg", "").trim();
 
             HandService hand = HandService.instance;
+            // ctx를 안 넘긴 호출자도 설치 모드/보안 게이트를 우회하지 못하게
+            // 접근성 서비스를 컨텍스트로 쓴다.
+            if (ctx == null) ctx = hand;
+            enforceFeatureGates(ctx, steps);
+            // 민감 액션이 하나라도 있으면 실행 전에 한 번에 폰 확인을 받는다.
+            // 일상 액션만인 작업은 확인 없이 기존 속도로 간다.
+            java.util.List<String> sensitive = Security.sensitiveActionsIn(steps);
+            if (!sensitive.isEmpty()
+                    && !Security.confirmSensitive(ctx, sensitive,
+                            job.optString("routine_id", "").isEmpty()
+                                    ? "릴레이 작업"
+                                    : "루틴 " + job.optString("routine_id", ""))) {
+                throw new SecurityException("sensitive_confirmation_rejected: "
+                        + Security.joinActions(sensitive));
+            }
             // 시스템 액션만인 고정 루틴은 접근성 없이도 돈다.
             boolean needsHand = false;
             for (int i = 0; i < steps.length(); i++) {
@@ -620,6 +643,29 @@ final class JobExecutor {
         return result;
     }
 
+    /**
+     * 기능별 토글 게이트. 꺼진 기능 액션은 feature_disabled로 거부한다.
+     * 부스터는 기본 빌드 booster_not_included, 부스터 빌드는 허용
+     * 토글(기본 OFF) 게이트가 SystemActions/BoosterBridge에서 걸린다.
+     */
+    private static void enforceFeatureGates(Context ctx, JSONArray steps) {
+        for (int i = 0; i < steps.length(); i++) {
+            String action = steps.optJSONObject(i) == null ? ""
+                    : steps.optJSONObject(i).optString("action", "");
+            if (Security.isBoosterAction(action) && !BoosterBridge.INCLUDED) {
+                throw new SecurityException("booster_not_included: " + action);
+            }
+            if (action.startsWith("file_")
+                    && !Security.fileFeatureEnabled(ctx)) {
+                throw new SecurityException("feature_disabled: file_access");
+            }
+            if (Security.isSettingsAction(action)
+                    && !Security.settingsFeatureEnabled(ctx)) {
+                throw new SecurityException("feature_disabled: settings_change");
+            }
+        }
+    }
+
     /** 액션 뒤 이벤트 안정화 상한. 이벤트가 오면 조용해지는 즉시 끝난다. */
     private static long quietMaxMs(String action) {
         switch (action) {
@@ -701,22 +747,28 @@ final class JobExecutor {
     }
 
     private static void guard(Context ctx, HandService hand, String targetPkg, String action, JSONObject step) {
-        if (hand != null && InstallMode.active(ctx)) {
-            // 설치 모드: 입력/좌표 탭 금지, 탭은 정확한 허용 라벨만.
-            if (action.startsWith("file_")
-                    || (action.endsWith("_on") || action.endsWith("_off")
-                            || action.equals("screen_timeout_set")
-                            || action.equals("settings_open"))
-                            && !action.equals("settings_status")
-                    || "type_text".equals(action) || "tap_xy".equals(action)
-                    || "search_text".equals(action) || "tap_best".equals(action)
-                    || "scroll_find_tap".equals(action)) {
-                throw new SecurityException("install_mode_action_blocked: " + action);
+        if (InstallMode.active(ctx)) {
+            // 설치 모드 허용 액션 화이트리스트. 여기 없는 액션은 전부
+            // 거부한다 — 접미사(_on/_off) 블랙리스트로는 adb_shell,
+            // youtube_play, notify, volume_set, deep_link, routine_*
+            // 같은 우회로가 남았다. hand가 없어도(접근성 꺼짐) 막는다:
+            // 시스템 액션은 접근성 없이도 실행되기 때문이다.
+            switch (action) {
+                case "snapshot": case "tap_text": case "scroll":
+                case "back": case "home": case "open_app":
+                case "wait": case "wait_text": case "wait_package":
+                case "checkpoint":
+                    break;
+                default:
+                    throw new SecurityException(
+                            "install_mode_action_blocked: " + action);
             }
-            if ("tap_text".equals(action) && !InstallMode.tapLabelAllowed(step.optString("text", ""))) {
-                throw new SecurityException("install_mode_tap_not_allowed: " + step.optString("text", ""));
+            if ("tap_text".equals(action)
+                    && !InstallMode.tapLabelAllowed(step.optString("text", ""))) {
+                throw new SecurityException("install_mode_tap_not_allowed: "
+                        + step.optString("text", ""));
             }
-            String cur = hand.currentPackage();
+            String cur = hand == null ? null : hand.currentPackage();
             if (("snapshot".equals(action) || "wait_text".equals(action)
                     || "tap_text".equals(action) || "back".equals(action)
                     || "scroll".equals(action))
@@ -727,8 +779,8 @@ final class JobExecutor {
                 return;  // installModeSnapshot에서 패키지만 보고하고 멈춘다
             }
             // 허용 패키지 밖 화면은 읽지도(wait_text 오라클), 누르지도,
-            // 스크롤하지도 않는다. back/home 탈출과 deep_link(스킴
-            // 허용목록 통과분), 허용 패키지 open_app만 예외다.
+            // 스크롤하지도 않는다. back/home 탈출과 허용 패키지
+            // open_app만 예외다. deep_link는 화이트리스트 밖이라 막힌다.
             if (("wait_text".equals(action) || "tap_text".equals(action)
                     || "scroll".equals(action))
                     && !InstallMode.packageAllowed(cur)) {
@@ -743,6 +795,27 @@ final class JobExecutor {
             if ("open_app".equals(action) || "back".equals(action)
                     || "home".equals(action)) {
                 return;  // 허용 패키지 열기/탈출은 창 가드 완화 대상
+            }
+        }
+        // 민감 앱 하드 차단: snapshot은 패키지만 반환(hand.snapshot),
+        // 탭/입력/검색/스크롤/wait_text 오라클은 여기서 거부한다.
+        if (hand != null && ctx != null) {
+            String cur = hand.currentPackage();
+            if (Security.isSensitivePackage(ctx, cur)) {
+                switch (action) {
+                    case "tap_text": case "tap_xy": case "type_text":
+                    case "search_text": case "tap_best":
+                    case "scroll_find_tap": case "scroll":
+                    case "wait_text":
+                        throw new SecurityException("blocked_sensitive_app");
+                    default:
+                        break;
+                }
+            }
+            if ("open_app".equals(action)
+                    && Security.isSensitivePackage(ctx, step.optString("pkg", ""))) {
+                throw new SecurityException("blocked_sensitive_app: "
+                        + step.optString("pkg", ""));
             }
         }
         if (targetPkg.isEmpty() || hand == null) return;
@@ -811,9 +884,33 @@ final class JobExecutor {
                 return hand.snapshot(step.optString("mode", "full"),
                         step.optInt("max_nodes", 0));
             case "tap_text":
-                return hand.tapText(step.optString("text", ""), step.optBoolean("exact", false));
-            case "tap_xy":
-                return hand.tapXy(step.getInt("x"), step.getInt("y"));
+                // 설치 모드에서는 허용 라벨과 정확히 일치하는 노드만 누른다
+                // (부분 일치로 "다음"이 긴 라벨의 일부를 누르는 우회 방지).
+                return hand.tapText(step.optString("text", ""),
+                        InstallMode.active(ctx) || step.optBoolean("exact", false));
+            case "tap_xy": {
+                int x = step.getInt("x");
+                int y = step.getInt("y");
+                String verdict = hand.coordinateVerdict(x, y);
+                if (verdict.startsWith("danger:")) {
+                    throw new SecurityException("danger_guard: "
+                            + verdict.substring("danger:".length()));
+                }
+                boolean confirmed = false;
+                if ("unknown".equals(verdict)) {
+                    // 라벨 조회 불가 좌표 탭은 민감 액션으로 분류해 폰 확인.
+                    if (!Security.confirmSensitive(ctx,
+                            java.util.Collections.singletonList(
+                                    "tap_xy_unverifiable"),
+                            routineId == null || routineId.isEmpty()
+                                    ? "릴레이 작업" : "루틴 " + routineId)) {
+                        throw new SecurityException(
+                                "sensitive_confirmation_rejected: tap_xy_unverifiable");
+                    }
+                    confirmed = true;
+                }
+                return hand.tapXy(x, y, confirmed);
+            }
             case "type_text":
                 return hand.typeText(step.optString("value", ""),
                         step.optString("target", ""), step.optBoolean("clear", false),
@@ -891,6 +988,8 @@ final class JobExecutor {
             if ("continue".equals(onTimeout)) return out.put("ok", true);
             throw new IllegalStateException("checkpoint_no_relay_stop");
         }
+        // 체크포인트는 아직 E2E 봉투 규약 밖이라 평문으로 보낸다
+        // (snapshot은 요약/마스킹·민감 앱 차단이 적용된 것만 올라간다).
         RelayClient client = new RelayClient(Config.relayUrl(ctx), Config.deviceToken(ctx),
                 Config.pairId(ctx), Config.appVersion(ctx));
         JSONObject snapshot = hand == null ? null : (InstallMode.active(ctx)

@@ -9,11 +9,51 @@ import org.json.JSONObject;
 final class RoutineManager {
     private RoutineManager() {}
 
+    /** 루틴 단계 중 민감 액션 이름 목록 (생성 시 알림·확인용). */
+    static java.util.List<String> sensitiveActionsOf(JSONObject routine) {
+        java.util.List<String> out = new java.util.ArrayList<>();
+        JSONArray steps = routine == null ? null : routine.optJSONArray("steps");
+        if (steps == null) return out;
+        for (int i = 0; i < steps.length(); i++) {
+            JSONObject st = steps.optJSONObject(i);
+            if (st == null) continue;
+            String a = st.optString("action", "");
+            if (Security.isSensitiveAction(a)) out.add(a);
+        }
+        return out;
+    }
+
     static JSONObject handleTask(Context ctx, JSONObject task) {
         JSONObject result = new JSONObject();
         try {
             result.put("job_id", task.optString("id", ""));
             String action = task.optString("action", "");
+            // 설치 모드 중에는 루틴을 만들거나 지우거나 실행할 수 없다
+            // (허가증 만료 뒤 예약 실행으로 우회하는 경로 차단).
+            if (InstallMode.active(ctx)) {
+                throw new SecurityException(
+                        "install_mode_action_blocked: " + action);
+            }
+            if (!Security.routineFeatureEnabled(ctx)
+                    && !"routine_list".equals(action)) {
+                throw new SecurityException("feature_disabled: routine");
+            }
+            // routine_create/routine_delete는 민감 액션: 폰 확인 후에만.
+            if ("routine_create".equals(action)
+                    || "routine_delete".equals(action)) {
+                java.util.List<String> confirm = new java.util.ArrayList<>();
+                confirm.add(action);
+                if ("routine_create".equals(action)) {
+                    JSONObject payload0 = task.optJSONObject("payload");
+                    JSONObject routine0 = payload0 == null ? null
+                            : payload0.optJSONObject("routine");
+                    confirm.addAll(sensitiveActionsOf(routine0));
+                }
+                if (!Security.confirmSensitive(ctx, confirm, "릴레이 작업")) {
+                    throw new SecurityException(
+                            "sensitive_confirmation_rejected: " + action);
+                }
+            }
             JSONObject payload = task.optJSONObject("payload");
             if (payload == null) payload = new JSONObject();
             switch (action) {
@@ -26,6 +66,17 @@ final class RoutineManager {
                     RoutineScheduler.schedule(ctx, routine);
                     JSONObject stored = RoutineStore.find(ctx, routine.optString("id", ""));
                     result.put("routine", stored == null ? routine : stored);
+                    // 생성 시점에 민감 액션 포함 여부를 알린다. 예약 실행
+                    // 때도 같은 폰 확인을 거치고 무응답이면 거부된다.
+                    java.util.List<String> sensitive = sensitiveActionsOf(routine);
+                    result.put("contains_sensitive_actions", !sensitive.isEmpty());
+                    JSONArray sensitiveArr = new JSONArray();
+                    for (String a : sensitive) sensitiveArr.put(a);
+                    result.put("sensitive_actions", sensitiveArr);
+                    if (!sensitive.isEmpty()) {
+                        result.put("sensitive_note",
+                                "예약 실행 시 폰 확인을 거치며 30초 무응답이면 거부됩니다");
+                    }
                     break;
                 }
                 case "routine_list":
@@ -41,6 +92,17 @@ final class RoutineManager {
                 case "routine_set_enabled": {
                     String id = payload.optString("id", "");
                     boolean enabled = payload.optBoolean("enabled", true);
+                    if (enabled) {
+                        JSONObject existing = RoutineStore.find(ctx, id);
+                        java.util.List<String> sensitive =
+                                sensitiveActionsOf(existing);
+                        if (!sensitive.isEmpty()
+                                && !Security.confirmSensitive(ctx, sensitive,
+                                        "루틴 켜기 " + id)) {
+                            throw new SecurityException(
+                                    "sensitive_confirmation_rejected: routine_set_enabled");
+                        }
+                    }
                     boolean found = RoutineStore.setEnabled(ctx, id, enabled);
                     if (found) {
                         JSONObject r = RoutineStore.find(ctx, id);
@@ -114,6 +176,11 @@ final class RoutineManager {
         String id = routine.optString("id", "");
         JSONObject result;
         try {
+            if (!Security.routineFeatureEnabled(ctx)) {
+                throw new SecurityException("feature_disabled: routine");
+            }
+            // 예약 실행도 JobExecutor 사전 스캔에서 민감 액션 폰 확인을
+            // 거친다(무응답=거부). 일상 액션 루틴은 확인 없이 돈다.
             JSONArray rawSteps = routine.optJSONArray("steps");
             JSONArray steps = new JSONArray();
             for (int i = 0; i < rawSteps.length(); i++) {
@@ -138,6 +205,22 @@ final class RoutineManager {
         }
         RoutineStore.markRun(ctx, id, result.optBoolean("ok", false),
                 result.optBoolean("ok", false) ? "ok" : result.optString("error", ""));
+        java.util.List<String> names = new java.util.ArrayList<>();
+        JSONArray raw = routine.optJSONArray("steps");
+        if (raw != null) {
+            for (int i = 0; i < raw.length(); i++) {
+                JSONObject st = raw.optJSONObject(i);
+                if (st != null) names.add(st.optString("action", ""));
+            }
+        }
+        String error = result.optString("error", "");
+        Security.audit(ctx, "routine_run(" + Security.joinActions(names) + ")",
+                result.optBoolean("ok", false) ? "ok"
+                        : error.contains("sensitive_confirmation_rejected")
+                                || error.contains("blocked_sensitive_app")
+                                || error.contains("feature_disabled")
+                                ? "rejected" : "failed",
+                null, "routine:" + id);
         return result;
     }
 

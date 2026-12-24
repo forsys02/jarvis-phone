@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.binu.nyangson"
-    android:versionCode="37"
-    android:versionName="0.10.24">
+    android:versionCode="38"
+    android:versionName="0.11.0">
 
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35" />
 
@@ -22,11 +22,9 @@
     <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
     <uses-permission android:name="android.permission.WRITE_SETTINGS" />
     <uses-permission android:name="android.permission.FLASHLIGHT" />
-    <!-- page2 고급 부스터: 무선디버깅 mDNS 발견 + Tailscale/VPN 상태 감지.
-         WRITE_SECURE_SETTINGS는 선언만 하고, 페어링 후 내장 ADB가 자기에게 부여한다. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
-    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
-    <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" />
+    <!-- page2 부스터 권한(CHANGE_WIFI_MULTICAST_STATE/WRITE_SECURE_SETTINGS)은
+         기본 빌드에 넣지 않는다. 부스터 빌드 매니페스트를 build.sh가 생성한다. -->
     <!-- 고정 주소에서 새 APK를 가져와 설치 화면 열기 (설치 확인은 본인) -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
@@ -85,9 +83,11 @@
                 android:resource="@xml/accessibility_service_config" />
         </service>
 
+        <!-- 시스템 브로드캐스트(BOOT_COMPLETED 등)는 exported=false로도
+             수신된다. 다른 앱이 루틴 복구를 위조로 깨우지 못하게 막는다. -->
         <receiver
             android:name=".RoutineReceiver"
-            android:exported="true">
+            android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.TIMEZONE_CHANGED" />
@@ -95,14 +95,13 @@
             </intent-filter>
         </receiver>
 
-        <receiver
-            android:name=".BoosterReceiver"
-            android:exported="false">
-            <intent-filter>
-                <action android:name="com.binu.nyangson.BOOSTER_PAIR_REPLY" />
-                <action android:name="com.binu.nyangson.BOOSTER_BOOT_RETRY" />
-            </intent-filter>
-        </receiver>
+        <!-- BoosterReceiver 선언은 부스터 빌드 매니페스트에만 들어간다. -->
+
+        <activity
+            android:name=".ConfirmActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:theme="@android:style/Theme.Material.Light.Dialog.NoActionBar" />
 
         <service
             android:name=".RelayService"

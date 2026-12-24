@@ -29,6 +29,12 @@
 터널 제공자: localhost-run(기본, ssh -R 80:... nokey@localhost.run),
 cloudflared(cloudflared tunnel --url ...), custom(tunnel_command+url_regex).
 설정·상태는 홈 폴더(~/.config/nyangson/)에 둬 VM 교체에도 남는다.
+공개 주소의 단일 원본은 상태 파일 relay-state.json이다. 옛
+tunnel-url.txt는 ensure/init 때 제거한다(두 원본이 어긋나는 것 방지).
+무인증 health는 {ok,version,relay_version,protocol_version,lite}만
+나오므로 감독자는 공개 주소에서 ok/버전만 보고, 상세(public_url/board)는
+루프백 주소+관리자 토큰 파일로만 조회한다. 관리자 토큰을 터널 너머
+공개 주소로 보내지 않는다.
 """
 import argparse
 import fcntl
@@ -210,8 +216,28 @@ def _public_proxy_candidates(proxy_file=None, etc_path="/etc/environment",
     return candidates
 
 
+def _loopback_admin_token(admin_token=None, admin_token_file=None,
+                          env=None):
+    """루프백 상세 health용 관리자 토큰. 환경변수 → 토큰 파일 순.
+    env를 명시로 넘긴 호출(테스트)은 파일까지 읽지 않는다."""
+    if admin_token:
+        return admin_token
+    env_map = os.environ if env is None else env
+    token = env_map.get("RELAY_ADMIN_TOKEN")
+    if token:
+        return token
+    if admin_token_file is None and env is not None:
+        return None
+    path = expand(admin_token_file or CONFIG_DIR / "admin-token")
+    try:
+        return path.read_text(encoding="utf-8").strip() or None
+    except OSError:
+        return None
+
+
 def health(base_url, timeout=15, proxy_file=None,
-           etc_path="/etc/environment", env=None):
+           etc_path="/etc/environment", env=None,
+           admin_token=None, admin_token_file=None):
     """(ok, detail) — lite health의 ok와 relay_version/public_url을 본다.
 
     전체 /health(capabilities 약 13KB)를 퀵터널 너머로 5초 타임아웃으로
@@ -220,10 +246,12 @@ def health(base_url, timeout=15, proxy_file=None,
     lite health+15초로 그 오판을 막는다. 옛 릴레이는 lite 파라미터를
     무시하고 전체 health를 주므로 호환된다.
 
-    연결 경로: 루프백은 직접 연결만(프록시 금지). 공개 주소는 토큰이
-    실리지 않는 조회라 프록시 파일 경유를 허용하고, 프록시가 없거나
-    일찍 실패하면 직접 연결로 폴백한다. 전체 시도는 timeout 안에
-    묶는다(ensure 예산을 넘기지 않는다)."""
+    연결 경로: 루프백은 직접 연결만(프록시 금지)이고, 상세 health가
+    필요하면 관리자 토큰 파일의 토큰을 루프백에만 실어 보낸다. 공개
+    주소에는 관리자 토큰을 절대 보내지 않는다(ok/버전만으로 판정).
+    공개 조회는 토큰이 실리지 않으므로 프록시 파일 경유를 허용하고,
+    프록시가 없거나 일찍 실패하면 직접 연결로 폴백한다. 전체 시도는
+    timeout 안에 묶는다(ensure 예산을 넘기지 않는다)."""
     if not base_url or is_placeholder_url(base_url):
         return False, {"error": "placeholder_url" if base_url else "no_url"}
     if _is_loopback_url(base_url):
@@ -237,9 +265,14 @@ def health(base_url, timeout=15, proxy_file=None,
         if remaining <= 0.05:
             break
         try:
+            headers = {"User-Agent": "nyangson-supervisor"}
+            if _is_loopback_url(base_url):
+                token = _loopback_admin_token(admin_token,
+                                              admin_token_file, env)
+                if token:
+                    headers["Authorization"] = "Bearer " + token
             req = urllib.request.Request(
-                base_url.rstrip("/") + "/health?lite=1",
-                headers={"User-Agent": "nyangson-supervisor"})
+                base_url.rstrip("/") + "/health?lite=1", headers=headers)
             opener = urllib.request.build_opener(
                 urllib.request.ProxyHandler(proxies))
             with opener.open(req, timeout=remaining) as resp:
@@ -366,6 +399,25 @@ def state_paths(cfg):
     }
 
 
+def cleanup_legacy_tunnel_url_files(paths=None, config_dir=None):
+    """옛 tunnel-url.txt 제거. 공개 주소 단일 원본은 상태 파일
+    (relay-state.json)이다. 지운 경로 목록을 반환한다."""
+    candidates = []
+    if config_dir is not None:
+        candidates.append(Path(config_dir) / "tunnel-url.txt")
+    if paths is not None:
+        candidates.append(Path(paths["dir"]) / "tunnel-url.txt")
+        candidates.append(Path(paths["record"]).parent / "tunnel-url.txt")
+    removed = []
+    for candidate in dict.fromkeys(candidates):
+        try:
+            candidate.unlink()
+            removed.append(str(candidate))
+        except OSError:
+            pass
+    return removed
+
+
 def load_json(path, default=None):
     try:
         return json.loads(Path(path).read_text(encoding="utf-8"))
@@ -420,6 +472,12 @@ def ensure(cfg, wait_seconds=None, health_fn=health, spawn_fn=spawn_detached,
     상태 기록을 덮었다."""
     validate_config(cfg)
     paths = state_paths(cfg)
+    # 옛 tunnel-url.txt 정리: 상태 파일이 단일 원본이다. 기본 경로를
+    # 쓰는 경우에만 ~/.config/nyangson 쪽도 함께 지운다(테스트 등
+    # 사용자 지정 경로에서는 그 폴더들만 지운다).
+    custom_paths = bool(cfg.get("state_dir") or cfg.get("state_file"))
+    cleanup_legacy_tunnel_url_files(
+        paths, config_dir=None if custom_paths else CONFIG_DIR)
     budget = float(wait_seconds) if wait_seconds else float(
         cfg.get("ensure_budget_seconds") or ENSURE_BUDGET_SECONDS)
     budget = max(1.0, budget)
@@ -790,6 +848,7 @@ def cmd_init(args):
     if args.relay_command:
         cfg["relay_command"] = args.relay_command
     validate_config(cfg)
+    cleanup_legacy_tunnel_url_files(config_dir=CONFIG_DIR)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(cfg, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     os.chmod(path, 0o600)

@@ -35,10 +35,14 @@ Env:
   RELAY_BOARD_API_KEY   Firebase web API key (public identifier)
 
 API (JSON, Authorization: Bearer <token>):
-  GET  /health                     -> {ok, version, capabilities, ...counts}
-  GET  /health?lite=1              -> 상태 카드용 가벼운 health(capabilities
-                                      제외: 버전·온라인·앱·접근성·public_url·
-                                      board·supervisor trouble만)
+  GET  /health                     -> 무인증: {ok, version, relay_version,
+                                      protocol_version, lite}만. 관리자 토큰
+                                      Bearer가 맞을 때만 전체 상세
+                                      (capabilities·counts·device_summary·
+                                      board·supervisor·autoupdate 등)
+  GET  /health?lite=1              -> 무인증: 위 최소 필드(lite=true)만.
+                                      관리자 토큰이 맞을 때만 lite 상세
+                                      (capabilities 제외)
   GET  /identity?pair_id=&nonce=   -> {ok, pair_id, proof} 릴레이 신원 증명
                                       (폰이 새 주소에 토큰 보내기 전 검증)
   GET  /status                     -> device last-seen/online + autoupdate
@@ -47,8 +51,18 @@ API (JSON, Authorization: Bearer <token>):
   POST /pair/new {relay_url?, rendezvous_url?}
                                    -> {pair_id, code, muse_token, expires_at,
                                        pairing_link, pairing_text}  (one-tap pairing)
-  POST /pair/claim {code, device}  -> {pair_id, device_token, device,
-                                       rendezvous_url}
+  POST /pair/claim {code, device, e2e_claim?}
+                                   -> {pair_id, device_token, device,
+                                       rendezvous_url}. e2e_claim=1이면
+                                       pairing_link의 일회성 s 비밀로
+                                       암호화한 봉투로 응답(README 규격)
+  POST /pair/revoke                -> 기기 토큰: 자기 페어링 폐기.
+                                      관리자 토큰+{pair_id}: 해당 페어링 폐기
+  POST /pair/rotate        (device)-> 새 device_token+rendezvous_secret 발급,
+                                      옛 토큰·비밀 즉시 무효
+  GET  /pairs              (admin) -> 페어링 목록(pair_id/device/claimed_at/
+                                      last_seen/online)
+  POST /pairs/cleanup      (admin) -> 만료 미claim+90일 무접속 페어링 정리
   POST /rendezvous/pointer {relay_url, pair_id?}   (admin only)
                                    -> signed pointer JSON to publish at the
                                       fixed rendezvous URL. The phone verifies
@@ -97,8 +111,8 @@ class _NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
 
-VERSION = "0.10.30"
-BLUEPRINT_VERSION = "0.10.37"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
+VERSION = "0.10.31"
+BLUEPRINT_VERSION = "0.10.38"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
 SPACE_VERSION = BLUEPRINT_VERSION  # 같은 값의 별칭
 PROTOCOL_VERSION = "1.0"  # APK-릴레이 규약. 메이저가 다르면 호환 불가
 UPDATE_MANIFEST_URL = os.environ.get(
@@ -152,6 +166,255 @@ def _is_placeholder_url(url):
 def _clean_public_url(url):
     url = (url or "").strip().rstrip("/") if isinstance(url, str) else ""
     return None if not url or _is_placeholder_url(url) else url
+
+# ---- MANIFEST 서명 검증 (RSA-3072 PKCS#1 v1.5 + SHA-256, RS256) ------
+# 공개키 모듈러스는 공개값이라 상수로 고정한다. 개인키는 제작자만 가진다.
+# 서명 대상 payload = MANIFEST top-level에서 서명 계열 필드
+# (signature/signature_b64/signed_payload_b64)를 뺀 전체를 sort_keys,
+# separators=(",", ":"), ensure_ascii=False로 직렬화한 바이트다.
+# signature_alg/signing_key_fingerprint는 payload 안에 포함된다.
+# 검증자는 payload 안 값만 신뢰하고, top-level 값이 payload와 다르면
+# 거부한다. 서명 필드가 없는 옛 MANIFEST도 거부한다(마이그레이션은
+# bootstrap 경로로만).
+SIGNING_KEY_FINGERPRINT = \
+    "25528c1463c93d5620cc378aa59ec54338780c44fd97060206018412a1dcdb1e"
+SIGNING_PUBLIC_EXPONENT = 65537
+SIGNING_PUBLIC_MODULUS = int(
+    "d16096c69f208787d028c0786a35f7bf0fcb5a614f15b10fcc49f0eb3f095a15774a658bd5331eee5e4669ba95c18f9c4bd35e0372e18e8b4b1ee391ae0574461a248c8898a32198cff244844d0638b498f8616a6815fac6c29c2314b402c3b1463f2da718040499945a67de09e1e28cb1bf5d8c6da6adf01266feb0d9966f5fc70ba7d3446318c786e0cba8b46c1ebce5e683eaff710d40517baf66382ecf1c54a785182d743c8a4a3da2cdec7e9caf00659122a122899e87030bf32e114318a1563c9e9335cfa5b8634e82b243fe91c11712917c0e20fb16411ea0b1d64b4a6e9c170e54db0f7858ee2a32c6b6895f6c3e63c9863f7e6f3f33663c4f717ca3226c175bc29f387600f1c96dc7f66bd7cdff7fe078eeb3f94a17e2f6833ed2df51e579f89fd9fbb20b9ea630cd414fc41bec1d6a1527d6c30865acfab2a6e6ba0412303bd1ff4fc5154c8c7debb58111a7fdd85fe84e5d559aad09e3bd655abf7d744a936c014de5a316fd9f268a1b9ea31c8c50f82adf6d05de99cd42d4b883", 16)
+_SIGNATURE_FIELDS = ("signature", "signature_b64", "signed_payload_b64")
+_SHA256_DIGEST_INFO_PREFIX = bytes.fromhex(
+    "3031300d060960864801650304020105000420")
+
+
+def manifest_payload_bytes(manifest):
+    """서명 대상 바이트: 서명 계열 필드를 뺀 top-level 전체의 정규 JSON."""
+    payload = {k: v for k, v in manifest.items()
+               if k not in _SIGNATURE_FIELDS}
+    return json.dumps(payload, sort_keys=True, separators=(",", ":"),
+                      ensure_ascii=False).encode("utf-8")
+
+
+def verify_manifest_signature(manifest, modulus=None, exponent=None,
+                              fingerprint=None):
+    """서명이 맞으면 payload dict, 아니면 None. 표준 라이브러리만 쓴다.
+
+    modulus/exponent/fingerprint 인자는 테스트에서 임시 키로 검증할 때만
+    바꾼다. 기본값은 고정된 제작자 공개키다."""
+    if not isinstance(manifest, dict):
+        return None
+    modulus = SIGNING_PUBLIC_MODULUS if modulus is None else modulus
+    exponent = SIGNING_PUBLIC_EXPONENT if exponent is None else exponent
+    fingerprint = (SIGNING_KEY_FINGERPRINT if fingerprint is None
+                   else fingerprint)
+    if manifest.get("signature_alg") != "RS256":
+        return None
+    if fingerprint and manifest.get("signing_key_fingerprint") != fingerprint:
+        return None
+    try:
+        payload_bytes = base64.b64decode(
+            manifest["signed_payload_b64"], validate=True)
+        signature = base64.b64decode(manifest["signature_b64"], validate=True)
+        payload = json.loads(payload_bytes.decode("utf-8"))
+    except Exception:
+        return None
+    if not isinstance(payload, dict):
+        return None
+    # payload 바이트가 정규 직렬화와 정확히 같아야 하고, top-level의
+    # 비서명 필드가 payload와 하나라도 다르면 거부한다.
+    if manifest_payload_bytes(manifest) != payload_bytes:
+        return None
+    if payload.get("signature_alg") != "RS256":
+        return None
+    if fingerprint and payload.get("signing_key_fingerprint") != fingerprint:
+        return None
+    key_len = (modulus.bit_length() + 7) // 8
+    if len(signature) != key_len:
+        return None
+    sig_int = int.from_bytes(signature, "big")
+    if sig_int >= modulus:
+        return None
+    encoded = pow(sig_int, exponent, modulus).to_bytes(key_len, "big")
+    digest_info = (_SHA256_DIGEST_INFO_PREFIX
+                   + hashlib.sha256(payload_bytes).digest())
+    if len(encoded) < len(digest_info) + 11:
+        return None
+    padding_len = len(encoded) - len(digest_info) - 3
+    expected = (b"\x00\x01" + b"\xff" * padding_len + b"\x00"
+                + digest_info)
+    if not hmac.compare_digest(encoded, expected):
+        return None
+    return payload
+
+
+# ---- ChaCha20-Poly1305 (RFC 8439, 순수 Python) -------------------------
+def _rotl32(value, shift):
+    return ((value << shift) | (value >> (32 - shift))) & 0xFFFFFFFF
+
+
+def _quarter_round(state, a, b, c, d):
+    state[a] = (state[a] + state[b]) & 0xFFFFFFFF
+    state[d] = _rotl32(state[d] ^ state[a], 16)
+    state[c] = (state[c] + state[d]) & 0xFFFFFFFF
+    state[b] = _rotl32(state[b] ^ state[c], 12)
+    state[a] = (state[a] + state[b]) & 0xFFFFFFFF
+    state[d] = _rotl32(state[d] ^ state[a], 8)
+    state[c] = (state[c] + state[d]) & 0xFFFFFFFF
+    state[b] = _rotl32(state[b] ^ state[c], 7)
+
+
+def _chacha20_block(key, counter, nonce):
+    constants = b"expand 32-byte k"
+    state = [int.from_bytes(constants[i:i + 4], "little")
+             for i in range(0, 16, 4)]
+    state += [int.from_bytes(key[i:i + 4], "little")
+              for i in range(0, 32, 4)]
+    state.append(counter & 0xFFFFFFFF)
+    state += [int.from_bytes(nonce[i:i + 4], "little")
+              for i in range(0, 12, 4)]
+    working = list(state)
+    for _ in range(10):
+        _quarter_round(working, 0, 4, 8, 12)
+        _quarter_round(working, 1, 5, 9, 13)
+        _quarter_round(working, 2, 6, 10, 14)
+        _quarter_round(working, 3, 7, 11, 15)
+        _quarter_round(working, 0, 5, 10, 15)
+        _quarter_round(working, 1, 6, 11, 12)
+        _quarter_round(working, 2, 7, 8, 13)
+        _quarter_round(working, 3, 4, 9, 14)
+    return b"".join(((working[i] + state[i]) & 0xFFFFFFFF).to_bytes(4, "little")
+                    for i in range(16))
+
+
+def _chacha20_xor(key, nonce, data, counter=1):
+    out = bytearray()
+    for offset in range(0, len(data), 64):
+        keystream = _chacha20_block(key, counter, nonce)
+        chunk = data[offset:offset + 64]
+        out.extend(b ^ k for b, k in zip(chunk, keystream))
+        counter += 1
+    return bytes(out)
+
+
+def _poly1305_mac(message, key):
+    r = int.from_bytes(key[:16], "little") & 0x0ffffffc0ffffffc0ffffffc0fffffff
+    s = int.from_bytes(key[16:], "little")
+    prime = (1 << 130) - 5
+    acc = 0
+    for offset in range(0, len(message), 16):
+        chunk = message[offset:offset + 16]
+        acc += int.from_bytes(chunk, "little") + (1 << (8 * len(chunk)))
+        acc = (r * acc) % prime
+    return ((acc + s) % (1 << 128)).to_bytes(16, "little")
+
+
+def _pad16(data):
+    return b"" if len(data) % 16 == 0 else b"\x00" * (16 - len(data) % 16)
+
+
+def chacha20_poly1305_encrypt(key, nonce, plaintext, aad=b""):
+    """RFC 8439 AEAD. 반환: ciphertext + 16바이트 태그."""
+    if len(key) != 32 or len(nonce) != 12:
+        raise ValueError("bad_key_or_nonce")
+    one_time_key = _chacha20_block(key, 0, nonce)[:32]
+    ciphertext = _chacha20_xor(key, nonce, plaintext, counter=1)
+    mac_data = (aad + _pad16(aad) + ciphertext + _pad16(ciphertext)
+                + len(aad).to_bytes(8, "little")
+                + len(ciphertext).to_bytes(8, "little"))
+    return ciphertext + _poly1305_mac(mac_data, one_time_key)
+
+
+def chacha20_poly1305_decrypt(key, nonce, ciphertext_and_tag, aad=b""):
+    if len(key) != 32 or len(nonce) != 12 or len(ciphertext_and_tag) < 16:
+        raise ValueError("bad_ciphertext")
+    ciphertext, tag = ciphertext_and_tag[:-16], ciphertext_and_tag[-16:]
+    one_time_key = _chacha20_block(key, 0, nonce)[:32]
+    mac_data = (aad + _pad16(aad) + ciphertext + _pad16(ciphertext)
+                + len(aad).to_bytes(8, "little")
+                + len(ciphertext).to_bytes(8, "little"))
+    if not hmac.compare_digest(_poly1305_mac(mac_data, one_time_key), tag):
+        raise ValueError("e2e_decrypt_failed")
+    return _chacha20_xor(key, nonce, ciphertext, counter=1)
+
+
+# ---- E2E 봉투 (터널 구간 평문 방지) -------------------------------------
+# 키 = SHA256(secret_bytes + b"nyangson-e2e-v1").
+#  - task/result/hello: secret_bytes = rendezvous_secret hex 디코드.
+#  - claim: secret_bytes = SHA256(pairing_secret utf8) 원본 바이트
+#    (릴레이는 pairing_secret 해시만 저장하므로 해시 바이트가 키 재료다.
+#     폰은 pairing_link의 s 값에서 같은 해시를 계산한다).
+# 봉투 = {"e2e": 1, "nonce": b64(12바이트), "ct": b64(암호문+태그16)}.
+# 평문 = JSON(ensure_ascii=False, separators=(",", ":")) utf8.
+# AAD = (pair_id + "|" + direction) utf8. direction은
+# task/result/hello/claim 중 하나(rotate 응답은 hello 방향을 쓴다).
+# claim 봉투만 pair_id 필드를
+# 함께 실어 폰이 AAD를 만들 수 있게 한다(pair_id는 비밀이 아니다).
+def e2e_key(secret_bytes):
+    return hashlib.sha256(secret_bytes + b"nyangson-e2e-v1").digest()
+
+
+def e2e_encrypt_envelope(pair_id, secret_bytes, obj, direction,
+                         include_pair_id=False):
+    nonce = secrets.token_bytes(12)
+    plaintext = json.dumps(obj, ensure_ascii=False,
+                           separators=(",", ":")).encode("utf-8")
+    aad = ("%s|%s" % (pair_id, direction)).encode("utf-8")
+    ct = chacha20_poly1305_encrypt(e2e_key(secret_bytes), nonce,
+                                   plaintext, aad)
+    envelope = {"e2e": 1,
+                "nonce": base64.b64encode(nonce).decode("ascii"),
+                "ct": base64.b64encode(ct).decode("ascii")}
+    if include_pair_id:
+        envelope["pair_id"] = pair_id
+    return envelope
+
+
+def e2e_decrypt_envelope(pair_id, secret_bytes, envelope, direction):
+    """봉투 복호화. 실패하면 ValueError(평문 폴백 금지)."""
+    if not isinstance(envelope, dict) or envelope.get("e2e") != 1:
+        raise ValueError("e2e_envelope_required")
+    try:
+        nonce = base64.b64decode(envelope["nonce"], validate=True)
+        ct = base64.b64decode(envelope["ct"], validate=True)
+    except Exception:
+        raise ValueError("e2e_decrypt_failed")
+    if len(nonce) != 12:
+        raise ValueError("e2e_decrypt_failed")
+    aad = ("%s|%s" % (pair_id, direction)).encode("utf-8")
+    plaintext = chacha20_poly1305_decrypt(e2e_key(secret_bytes), nonce,
+                                          ct, aad)
+    try:
+        obj = json.loads(plaintext.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        raise ValueError("e2e_decrypt_failed")
+    if not isinstance(obj, dict):
+        raise ValueError("e2e_decrypt_failed")
+    return obj
+
+
+# ---- snapshot 결과 마스킹 (저장 전) --------------------------------------
+_RRN_RE = re.compile(r"(?<!\d)(\d{6})-[1-4]\d{6}(?!\d)")
+_CARD_RE = re.compile(r"(?<!\d)(?:\d[ -]?){12,18}\d(?!\d)")
+
+
+def _mask_card_match(match):
+    digits = re.sub(r"\D", "", match.group(0))
+    if not 13 <= len(digits) <= 19:
+        return match.group(0)
+    return "*" * (len(digits) - 4) + digits[-4:]
+
+
+def mask_sensitive(value):
+    """카드번호(13~19자리 연속 숫자, 공백/하이픈 구분 포함)와 주민번호
+    패턴(6자리-7자리)을 재귀적으로 마스킹한다. 마지막 4자리만 남긴다."""
+    if isinstance(value, str):
+        value = _RRN_RE.sub(r"\1-*******", value)
+        return _CARD_RE.sub(_mask_card_match, value)
+    if isinstance(value, dict):
+        return {mask_sensitive(k) if isinstance(k, str) else k:
+                mask_sensitive(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [mask_sensitive(v) for v in value]
+    return value
 
 
 # ---- AES-256-GCM (stdlib에 없어 최소 구현; 암호화 전용 경로) ----------
@@ -424,7 +687,7 @@ CAPABILITIES = {
     "script_catalog": {"catalog_url": "https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/catalog.json", "page_url": "https://github.com/forsys02/jarvis-phone/tree/main/scripts",
                        "rule": "스크립트/스킬은 파일로 주고받지 않고 GitHub 링크로 받아 쓴다. 작업 전 카탈로그를 체크하고 있는 스크립트는 raw 링크+sha256 검증 후 사용, 새 스크립트는 개인정보 없이 카탈로그에 등록"},
     "keepalive_cron": {"id": "nyangson-keepalive", "runtime": "Muse 런타임 예약 작업(OS crontab 아님, tunnel_supervisor.py install-cron으로 대신 불가)", "interval": "1분", "body": "냥손 keepalive: 로컬 lite health http://127.0.0.1:8787/health?lite=1 을 타임아웃 5초로 확인한다. ok면 조용히 끝낸다(사용자 알림 금지). 무응답·실패면 bootstrap_relay.py 한 줄로 복구하고 health를 다시 확인한다. 그래도 실패면 사유 한 줄만 보고한다.", "gate": "설치·업데이트·공간 갱신 완료 게이트에 이 크론 존재 확인 포함. 없으면 위 본문 그대로 즉시 재생성+health 확인. 관제는 열 때마다 크론 정의 사본(~/workspace/cron.d, ~/workspace/goals/*/crons, ~/workspace/system-cron.d 아래 nyangson-keepalive__*.md frontmatter id·enabled·every=1m)을 읽어 keepalive 크론 칩을 표시하고, 없거나 disabled면 재생성 복사 문구·버튼을 바로 펼친다(정의 파일은 읽기 전용 사본, 생성은 뮤즈만). 로컬 health 실패 시에도 bootstrap 복구+크론 재생성 복사 문구를 바로 펼친다"},
-    "how_to_use": "작업 전 GET /health의 capabilities와 script_catalog(GitHub 스크립트/스킬 카탈로그)를 먼저 체크한다. 이미 있는 스크립트는 파일로 받지 말고 카탈로그 raw 링크로 내려받아 sha256 검증 후 쓰고, 여기 없는 액션은 없다고 판단한다. 한 작업은 batch 한큐로 완결하고 결과는 GET /tasks/{id}?timeout=10 롱폴링으로 받는다.",
+    "how_to_use": "작업 전 관리자 토큰 Bearer로 GET /health의 capabilities와 script_catalog(GitHub 스크립트/스킬 카탈로그)를 먼저 체크한다. 이미 있는 스크립트는 파일로 받지 말고 카탈로그 raw 링크로 내려받아 sha256 검증 후 쓰고, 여기 없는 액션은 없다고 판단한다. 한 작업은 batch 한큐로 완결하고 결과는 GET /tasks/{id}?timeout=10 롱폴링으로 받는다.",
     "screen": {
         "snapshot": {"payload": {"mode": "diff|compact|touchable|summary|full (기본 full, 관제 기본은 diff/compact)"},
                      "returns": "화면 구조·라벨·클릭 영역·generation·screen_hash·captured_at, 비밀번호 마스킹, 최대 200노드 우선순위 절단",
@@ -512,13 +775,20 @@ CAPABILITIES = {
         "install_mode": "사용자가 앱에서 직접 켠 10분만 허용 패키지 전이 창가드 완화, 요약·마스킹 snapshot 최대 30회, 입력/좌표탭 금지, 위험가드 고정",
         "keyword_limit": "아이콘/이미지 버튼·다른 표현은 키워드 가드가 놓칠 수 있음. 승인 카드에 대상 앱·라벨 표시",
     },
+    "security": {
+        "health_minimal": "무인증 GET /health와 /health?lite=1은 {ok,version,relay_version,protocol_version,lite}만 반환한다. 상세(device_summary/board/supervisor/capabilities/public_url/counts/autoupdate/safeguards)는 관리자 토큰 Bearer가 맞을 때만. 관리자 토큰을 터널 너머 공개 주소로 보내지 않는다(로컬 주소+토큰 파일로 조회)",
+        "pair_revoke_rotate": "POST /pair/revoke(기기 토큰=자기 페어링, 관리자 토큰+pair_id=해당 페어링)는 페어링·비밀·대기 작업·체크포인트를 삭제한다. POST /pair/rotate(기기 토큰)는 새 device_token과 rendezvous_secret을 발급하고 옛것을 즉시 무효화한다. GET /pairs·POST /pairs/cleanup은 관리자 전용(미claim 만료+90일 무접속 정리)",
+        "e2e_envelope": "ChaCha20-Poly1305(RFC 8439) 봉투 {e2e:1,nonce:b64(12B),ct:b64(암호문+태그16)}. 키=SHA256(secret_bytes+b'nyangson-e2e-v1'), secret_bytes=rendezvous_secret hex 디코드(claim은 SHA256(pairing_secret utf8) 원본). AAD=(pair_id+'|'+direction) utf8, direction=task/result/hello/claim(rotate 응답은 hello). 폰이 X-Nyangson-E2E: 1로 폴링하면 작업 응답이 봉투, 결과/hello는 봉투로 보내고 응답도 봉투, claim은 e2e_claim=1이면 pairing_link의 s 비밀로 응답 암호화(봉투에 pair_id 동봉). 복호화 실패는 400, 평문 폴백 없음. 헤더 없는 옛 폰은 기존 평문 경로",
+        "manifest_signature": "MANIFEST는 RSA-3072 PKCS#1 v1.5+SHA-256(RS256) 서명(signed_payload_b64/signature_b64/signature_alg/signing_key_fingerprint). 릴레이 자동업데이트와 bootstrap은 서명 검증 실패/누락 시 교체 거부하고 payload 안 값만 신뢰한다",
+        "retention": "결과는 Muse가 읽으면 즉시, 안 읽으면 result_ttl(기본 3600초) 뒤 삭제. 완료 작업 기록 7일, 체크포인트 pending 24시간/decided 1시간 뒤 삭제, 만료 미claim 페어링 자동 삭제. snapshot 결과는 저장 전 카드번호·주민번호 패턴 마스킹",
+    },
     "connection": {
         "pairing": "pairing_link 한 번 탭/복사로 자동 연결, URL·코드 따로 입력 없음",
         "rendezvous": "기본 운용은 퀵터널+랑데부 비콘: VM 리셋·터널 주소 변경 시 폰이 제작자 운영 랑데부 비콘 공개 저장소(Firebase RTDB nyangson-board)에서 자기 칸의 서명+AES-GCM 암호화 비콘을 읽어 검증 후 재페어링·탭 없이 주소만 교체한다. 비콘 저장소는 비콘만 중계하고 작업·결과 데이터는 폰↔릴레이 직접 가며, 비콘은 암호문이라 비콘 저장소 운영자도 릴레이 주소를 못 본다. 페어링마다 익명 계정으로 자기 칸에만 쓰고 가입·도메인은 필요 없다. health.board와 status devices[].rendezvous_url/board_published_at로 송출 상태를 확인하고, 미아 찾기 게시판 원칙: 감독자와 분리된 광고 루프가 10분마다 비콘을 확실히 재송출하고 게시판을 다시 읽어 확인하며, 감독자가 pending에 멈춰도 상태 파일의 새 주소가 닿으면 그 주소를 광고한다. 읽는 쪽(폰/관제)은 내부 기록보다 게시판 광고를 진실 원본으로 삼고, 관제는 기록 주소 실패 시 광고에서 서명 검증 후 새 주소를 찾아 조회한다. 주소가 바뀌면 POST /rendezvous/pointer(관리자)로 즉시 재송출, POST /rendezvous/publish(관리자)는 전체 재송출(keepalive용)다",
         "update_check": "구성요소별 대조: 앱 표시 버전 vs MANIFEST apk_version, health relay_version vs MANIFEST relay_version, 공간 안내 버전 vs MANIFEST space_version. 숫자 동일 여부는 보지 않는다. 관제는 열 때와 보이는 동안 30초마다 health+MANIFEST를 다시 읽어 저장 기록이 아니라 지금 값을 보여주고, 조회 실패 시 기록 시각을 붙여 흐리게 표시한다",
         "autoupdate": "릴레이가 스스로 업데이트한다(Muse 신경 불필요): 부팅 20초 뒤와 30분마다 MANIFEST 확인, relay_version이 더 새것이고 프로토콜 메이저가 같을 때만, relay_sha256 검증+구문/--check 통과+작업 큐·체크포인트가 비었을 때만 백업 후 원자 교체하고 재시작한다. 실패하면 옛 파일 그대로. RELAY_AUTOUPDATE=0으로 끌 수 있다. 자동 업데이트가 없는 옛 릴레이(0.10.3 이하)는 bootstrap_relay.py 한 줄 실행으로 끌어올린다(curl -fsSL https://forsys02.github.io/jarvis-phone/bootstrap_relay.py -o /tmp/bootstrap_relay.py && python3 /tmp/bootstrap_relay.py). 설치·업데이트 완료는 health relay_version이 MANIFEST와 일치하고 랑데부 비콘이 현재 공개 주소로 송출됐을 때(health.board)만 선언한다",
         "hello": "냥손은 업데이트 후 실행·앱 열기·활성화 버튼 터치·접근성 켜짐/꺼짐·릴레이 서비스 시작 때 POST /hello 광고 패킷을 스스로 보낸다(apk_version/version_code/accessibility_enabled/desired_on/service_running). 폴링 헤더만 기다리지 않는다. 공개 프록시 허용목록에는 POST /hello(기기 토큰)와 GET /identity(신원 증명, 토큰 없음)를 health/pair claim/tasks와 함께 열고, pair/new·status는 열지 않는다. 폰은 토큰 전송 전 identity HMAC proof를 확인해 주소 재활용 가짜 릴레이에 토큰을 주지 않는다. 랑데부 비콘 v3는 페어링별 비밀(relay_data와 별도 0600 비밀 파일)로 서명·암호화한다",
-        "status": "GET /status(관리자 전용: 관리자 토큰 필수, ~/.config/nyangson/admin-token) = 폰별 마지막 접속·온라인·APK 보고 버전·접근성·hello 시각·자동 업데이트 상태. 폰 수는 정확히 나눈다: online_devices=최근 90초 안에 닿았거나 전달된 작업을 실행 중인 폰(긴 작업 중 폴링이 멈춰도 오프라인 아님, device_summary.busy=true면 작업 중 표시), paired_devices=페어링 완료 누적, offline_devices=페어링됐지만 지금 안 닿는 폰, pending_pairs=아직 claim 안 된 유효 코드, pairs=옛 호환용 전체 기록 수(연결 수로 표시 금지). 만료된 미claim 코드는 집계 때 정리한다. 공개 health에는 기기명 없이 device_summary(같은 개수+가장 최근 폰 상태)만 나간다. 관제는 열 때+30초마다 health device_summary를 읽고 '연결된 폰'은 online_devices만 쓴다",
+        "status": "GET /status(관리자 전용: 관리자 토큰 필수, ~/.config/nyangson/admin-token) = 폰별 마지막 접속·온라인·APK 보고 버전·접근성·hello 시각·자동 업데이트 상태. 폰 수는 정확히 나눈다: online_devices=최근 90초 안에 닿았거나 전달된 작업을 실행 중인 폰(긴 작업 중 폴링이 멈춰도 오프라인 아님, device_summary.busy=true면 작업 중 표시), paired_devices=페어링 완료 누적, offline_devices=페어링됐지만 지금 안 닿는 폰, pending_pairs=아직 claim 안 된 유효 코드, pairs=옛 호환용 전체 기록 수(연결 수로 표시 금지). 만료된 미claim 코드는 집계 때 정리한다. 무인증 health는 {ok,version,relay_version,protocol_version,lite}만 나가고 device_summary·counts·public_url·board·supervisor·capabilities는 관리자 토큰 Bearer가 맞을 때만 나간다. 관제는 로컬 주소+관리자 토큰 파일로 상세 health를 읽고 '연결된 폰'은 online_devices만 쓴다. pending_pairs와 last_pair_created_at/last_pair_claimed_at도 관리자 health/status에만 나간다",
         "onboarding": "접근성 마법사(제한된 설정 허용)→배터리 예외→페어링, 앱 화면 실제 버전 표시",
     },
     "page2_booster": {
@@ -601,6 +871,9 @@ class Store:
             self.data["pairs"] = loaded.get("pairs", {})
             self.data["tasks"] = loaded.get("tasks", {})
             self.data["checkpoints"] = loaded.get("checkpoints", {})
+            for key in ("last_pair_created_at", "last_pair_claimed_at"):
+                if isinstance(loaded.get(key), (int, float)):
+                    self.data[key] = loaded[key]
             public_url = _clean_public_url(loaded.get("public_url"))
             if public_url:
                 self.data["public_url"] = public_url
@@ -706,7 +979,13 @@ class Relay:
         self._seen_saved_at = {}   # pair_id -> last persisted last_seen_at
         self.autoupdate_state = {"enabled": False, "last_check_at": None,
                                  "last_result": "not_started",
-                                 "pending_version": None}
+                                 "pending_version": None,
+                                 "previous_version": None,
+                                 "new_version": None,
+                                 "previous_sha256": None,
+                                 "new_sha256": None,
+                                 "last_update_at": None,
+                                 "backup": None}
         # 랑데부 비콘 클라이언트: main()이 기본으로 켠다(RELAY_BOARD=0이면 끔).
         # 테스트는 가짜 클라이언트를 주입하고, None이면 랑데부 비콘 없음.
         self.board = board_client
@@ -721,6 +1000,32 @@ class Relay:
         if self.admin_token:
             return bool(token) and hmac.compare_digest(token, self.admin_token)
         return client_ip in ("127.0.0.1", "::1", "localhost")
+
+    def admin_token_ok(self, token):
+        """관리자 토큰 Bearer가 정확히 맞을 때만 True(루프백만으로는 아님).
+        상세 health는 이 판정으로만 연다."""
+        return bool(self.admin_token and token) and hmac.compare_digest(
+            token, self.admin_token)
+
+    def _e2e_secret_bytes_locked(self, pair_id):
+        secret = self._rendezvous_secret_locked(pair_id)
+        return bytes.fromhex(secret) if secret else None
+
+    def e2e_encrypt_for_pair(self, pair, obj, direction):
+        with self.store.lock:
+            secret_bytes = self._e2e_secret_bytes_locked(pair["pair_id"])
+        if not secret_bytes:
+            raise ValueError("e2e_secret_missing")
+        return e2e_encrypt_envelope(pair["pair_id"], secret_bytes, obj,
+                                    direction)
+
+    def e2e_decrypt_for_pair(self, pair, envelope, direction):
+        with self.store.lock:
+            secret_bytes = self._e2e_secret_bytes_locked(pair["pair_id"])
+        if not secret_bytes:
+            raise ValueError("e2e_secret_missing")
+        return e2e_decrypt_envelope(pair["pair_id"], secret_bytes,
+                                    envelope, direction)
 
     # ---- secrets file (rendezvous_secret / board_refresh_token) -------
     def _load_secrets(self):
@@ -1138,8 +1443,12 @@ class Relay:
             rendezvous = ""  # bad pointer URL: pairing still works, no auto-reconnect
         code = "%08d" % secrets.randbelow(100_000_000)
         muse_token = secrets.token_urlsafe(32)
+        # 일회성 pairing_secret: pairing_link의 &s= 로만 전달하고
+        # 해시만 저장한다. claim 응답 E2E 암호화 키 재료다.
+        pairing_secret = secrets.token_urlsafe(32)
         pair_id = uuid.uuid4().hex
-        expires_at = _now() + self.pair_ttl
+        created_at = _now()
+        expires_at = created_at + self.pair_ttl
         with self.store.lock:
             self.store.data["pairs"][pair_id] = {
                 "pair_id": pair_id,
@@ -1151,8 +1460,10 @@ class Relay:
                 "device": None,
                 "rendezvous_url": rendezvous or None,
                 "rendezvous_seq": 0,
-                "created_at": _now(),
+                "created_at": created_at,
+                "pairing_secret_hash": _hash(pairing_secret),
             }
+            self.store.data["last_pair_created_at"] = created_at
             # v3 비콘 비밀은 페어링 생성 때 만들어 비밀 파일에만 둔다.
             # 폰에는 claim 응답으로만 전달한다(pair_new 응답에 넣지 않음).
             self._ensure_rendezvous_secret_locked(pair_id)
@@ -1177,6 +1488,7 @@ class Relay:
             if rendezvous:
                 link += "&rendezvous=" + quote(rendezvous, safe="")
                 result["rendezvous_url"] = rendezvous
+            link += "&s=" + quote(pairing_secret, safe="")
             result["relay_url"] = public
             result["pairing_link"] = link
             result["pairing_text"] = "냥손 한 번에 연결: " + link
@@ -1192,7 +1504,8 @@ class Relay:
     def _claim_failed(self, client_ip):
         self._claim_failures.setdefault(client_ip, []).append(_now())
 
-    def pair_claim(self, code, device, client_ip="unknown", apk_version=None):
+    def pair_claim(self, code, device, client_ip="unknown", apk_version=None,
+                   e2e_claim=False):
         if not code or not device:
             return None, (400, "code_and_device_required")
         if self._claim_rate_limited(client_ip):
@@ -1208,12 +1521,19 @@ class Relay:
                 if _now() > pair["code_expires_at"]:
                     self._claim_failed(client_ip)
                     return None, (410, "code_expired")
+                pairing_secret_hash = pair.get("pairing_secret_hash")
+                if e2e_claim and not pairing_secret_hash:
+                    # 평문 폴백 금지: 옛 페어링은 새 코드로 다시 발급한다.
+                    return None, (400, "e2e_claim_unavailable")
                 device_token = secrets.token_urlsafe(32)
                 pair["code_used"] = True
                 pair["device_token_hash"] = _hash(device_token)
                 pair["device"] = str(device)[:128]
                 pair["claimed_at"] = _now()
-                pair["last_seen_at"] = _now()
+                pair["last_seen_at"] = pair["claimed_at"]
+                self.store.data["last_pair_claimed_at"] = pair["claimed_at"]
+                # 일회성 비밀 해시는 claim 뒤 남기지 않는다.
+                pair.pop("pairing_secret_hash", None)
                 if apk_version:
                     pair["apk_version"] = str(apk_version)[:32]
                 self.store.save_locked()
@@ -1244,6 +1564,12 @@ class Relay:
         public = (os.environ.get("RELAY_PUBLIC_URL") or "").strip().rstrip("/")
         if public:
             self._board_publish_async(claimed["pair_id"], public)
+        if e2e_claim:
+            # 키 재료는 저장했던 해시 원본 바이트다(폰은 s에서 계산).
+            envelope = e2e_encrypt_envelope(
+                claimed["pair_id"], bytes.fromhex(pairing_secret_hash),
+                claimed, "claim", include_pair_id=True)
+            return envelope, None
         return claimed, None
 
     # ---- rendezvous pointer (VM reset / tunnel address change) --------
@@ -1698,7 +2024,8 @@ class Relay:
                 return self._public(task), None  # idempotent result replay
             ok = body.get("ok", True)
             task["status"] = "done" if ok else "failed"
-            task["result"] = body.get("result")
+            # snapshot 등 화면 내용은 저장 전에 마스킹한다.
+            task["result"] = mask_sensitive(body.get("result"))
             task["completed_at"] = _now()
             self.store.save_locked()
             self.store.cond.notify_all()  # Muse 결과 롱폴링 즉시 깨움
@@ -1756,7 +2083,8 @@ class Relay:
         question = str(body.get("question", ""))[:500]
         cp = {"id": uuid.uuid4().hex, "pair_id": pair["pair_id"],
               "routine_id": str(body.get("routine_id", ""))[:64],
-              "question": question, "snapshot": body.get("snapshot"),
+              "question": mask_sensitive(question),
+              "snapshot": mask_sensitive(body.get("snapshot")),
               "status": "pending", "decision": None, "branch_steps": None,
               "created_at": _now()}
         with self.store.lock:
@@ -2013,6 +2341,168 @@ class Relay:
             "hello_at": latest.get("hello_at"),
         }
 
+    # ---- pairing revoke / rotate / list / cleanup ---------------------
+    def _delete_pair_locked(self, pair_id):
+        if pair_id not in self.store.data["pairs"]:
+            return False
+        del self.store.data["pairs"][pair_id]
+        self._secrets.pop(pair_id, None)
+        self._seen_saved_at.pop(pair_id, None)
+        self._board_attempt_at.pop(pair_id, None)
+        for tid in [tid for tid, t in self.store.data["tasks"].items()
+                    if t.get("pair_id") == pair_id]:
+            del self.store.data["tasks"][tid]
+        for cid in [cid for cid, c in
+                    self.store.data.get("checkpoints", {}).items()
+                    if c.get("pair_id") == pair_id]:
+            del self.store.data["checkpoints"][cid]
+        return True
+
+    def pair_revoke(self, pair_id):
+        """페어링·비밀·대기 작업·체크포인트를 전부 삭제한다."""
+        with self.store.lock:
+            if not self._delete_pair_locked(str(pair_id or "")):
+                return None, (404, "pair_not_found")
+            self._save_secrets_locked()
+            self.store.save_locked()
+            self.store.cond.notify_all()
+            return {"ok": True, "revoked": str(pair_id)}, None
+
+    def pair_rotate(self, pair):
+        """기기 토큰과 rendezvous_secret을 함께 회전한다. 옛 해시·비밀은
+        즉시 교체돼 옛 토큰/옛 비콘 키는 더 이상 통하지 않는다."""
+        device_token = secrets.token_urlsafe(32)
+        rendezvous_secret = secrets.token_hex(32)
+        with self.store.lock:
+            current = self.store.data["pairs"].get(pair["pair_id"])
+            if not current:
+                return None, (404, "pair_not_found")
+            current["device_token_hash"] = _hash(device_token)
+            current["rotated_at"] = _now()
+            self._secrets.setdefault(pair["pair_id"], {})[
+                "rendezvous_secret"] = rendezvous_secret
+            self._save_secrets_locked()
+            self.store.save_locked()
+            result = {"ok": True, "pair_id": pair["pair_id"],
+                      "device_token": device_token,
+                      "rendezvous_secret": rendezvous_secret,
+                      "rendezvous_url": current.get("rendezvous_url")}
+        public = (os.environ.get("RELAY_PUBLIC_URL") or "").strip().rstrip("/")
+        if public:
+            # 새 비밀로 비콘을 다시 송출한다(옛 비콘은 폰이 못 읽는다).
+            self._board_attempt_at.pop(pair["pair_id"], None)
+            self._board_publish_async(pair["pair_id"], public)
+        return result, None
+
+    def pairs_list(self):
+        """관리자 전용 페어링 목록. 토큰·비밀 해시는 넣지 않는다."""
+        with self.store.lock:
+            self._purge_expired_pending_locked()
+            online_by_pair = {}
+            now = _now()
+            for pair in self.store.data["pairs"].values():
+                seen = pair.get("last_seen_at")
+                online_by_pair[pair["pair_id"]] = bool(
+                    pair.get("device_token_hash") and seen
+                    and now - seen <= self.ONLINE_WINDOW)
+            out = []
+            for pair in self.store.data["pairs"].values():
+                out.append({
+                    "pair_id": pair["pair_id"],
+                    "device": pair.get("device"),
+                    "claimed_at": pair.get("claimed_at"),
+                    "created_at": pair.get("created_at"),
+                    "last_seen": pair.get("last_seen_at"),
+                    "last_seen_at": pair.get("last_seen_at"),
+                    "online": online_by_pair.get(pair["pair_id"], False),
+                    "pending": not pair.get("device_token_hash"),
+                    "code_expires_at": pair.get("code_expires_at"),
+                })
+            out.sort(key=lambda x: x["last_seen"] or x["created_at"] or 0,
+                     reverse=True)
+            return {"ok": True, "pairs": out,
+                    "pending_pairs": sum(1 for x in out if x["pending"]),
+                    "last_pair_created_at":
+                        self.store.data.get("last_pair_created_at"),
+                    "last_pair_claimed_at":
+                        self.store.data.get("last_pair_claimed_at")}
+
+    def pairs_cleanup(self, now=None, max_idle_seconds=90 * 86400):
+        """미claim 만료 + 마지막 접속 90일 초과 페어링 정리(관리자)."""
+        now = _now() if now is None else now
+        with self.store.lock:
+            dead = []
+            for pair_id, pair in list(self.store.data["pairs"].items()):
+                if not pair.get("device_token_hash"):
+                    if now > pair.get("code_expires_at", 0):
+                        dead.append(pair_id)
+                    continue
+                # 마지막 접속 기준. 접속 기록이 없을 때만 claim/생성 시각.
+                last = (pair.get("last_seen_at")
+                        or pair.get("claimed_at")
+                        or pair.get("created_at") or 0)
+                if last and now - last > max_idle_seconds:
+                    dead.append(pair_id)
+            for pair_id in dead:
+                self._delete_pair_locked(pair_id)
+            if dead:
+                self._save_secrets_locked()
+                self.store.save_locked()
+                self.store.cond.notify_all()
+            return {"ok": True, "deleted": len(dead),
+                    "deleted_pair_ids": dead}
+
+    # ---- retention cleanup ---------------------------------------------
+    TASK_RECORD_RETENTION_SECONDS = 7 * 86400
+    CHECKPOINT_PENDING_RETENTION_SECONDS = 86400
+    CHECKPOINT_DECIDED_RETENTION_SECONDS = 3600
+    CHECKPOINT_SNAPSHOT_RETENTION_SECONDS = 3600
+
+    def _cleanup_locked(self, now=None):
+        """보관 정책: 결과 TTL 삭제, 완료 작업 기록 7일, 체크포인트
+        pending 24시간/decided 1시간, 만료 미claim 페어링 삭제.
+        화면 내용이 relay_data에 장기 잔존하지 않게 한다."""
+        now = _now() if now is None else now
+        changed = self._purge_old_results_locked()
+        if self._purge_expired_pending_locked():
+            changed = True
+        deleted_tasks = 0
+        for tid, task in list(self.store.data["tasks"].items()):
+            if task["status"] in ("queued", "delivered") \
+                    and now > task.get("expires_at", 0):
+                task["status"] = "expired"
+                changed = self._purge_result_locked(task) or changed
+            if task["status"] in ("done", "failed", "expired"):
+                ref = task.get("completed_at") or task.get("expires_at") or 0
+                if ref and now - ref > self.TASK_RECORD_RETENTION_SECONDS:
+                    del self.store.data["tasks"][tid]
+                    deleted_tasks += 1
+                    changed = True
+        deleted_cps = 0
+        for cid, cp in list(self.store.data.get("checkpoints", {}).items()):
+            created = cp.get("created_at") or 0
+            if cp.get("status") == "pending" and created \
+                    and now - created > \
+                    self.CHECKPOINT_SNAPSHOT_RETENTION_SECONDS \
+                    and cp.get("snapshot") is not None:
+                cp["snapshot"] = None
+                changed = True
+            limit = (self.CHECKPOINT_DECIDED_RETENTION_SECONDS
+                     if cp.get("status") == "decided"
+                     else self.CHECKPOINT_PENDING_RETENTION_SECONDS)
+            if created and now - created > limit:
+                del self.store.data["checkpoints"][cid]
+                deleted_cps += 1
+                changed = True
+        if changed:
+            self.store.save_locked()
+        return {"deleted_tasks": deleted_tasks,
+                "deleted_checkpoints": deleted_cps}
+
+    def cleanup_once(self, now=None):
+        with self.store.lock:
+            return self._cleanup_locked(now)
+
     def status(self):
         """관리자 전용 상세 상태. 공개 health에는 집계만 나간다."""
         with self.store.lock:
@@ -2026,6 +2516,10 @@ class Relay:
                     **counts,
                     "devices": devices,
                     "board": self.board_info_locked(),
+                    "last_pair_created_at":
+                        self.store.data.get("last_pair_created_at"),
+                    "last_pair_claimed_at":
+                        self.store.data.get("last_pair_claimed_at"),
                     "online": counts["online_devices"],
                     "queued": sum(1 for t in tasks if t["status"] == "queued"),
                     "autoupdate": dict(self.autoupdate_state)}
@@ -2065,7 +2559,15 @@ class Relay:
                 "updated_at": record.get("updated_at"),
                 "trouble": trouble}
 
-    def health(self, lite=False):
+    def health(self, lite=False, admin=False):
+        if not admin:
+            # 공개 health 최소: 버전만. counts/device_summary/public_url/
+            # board/supervisor/capabilities/autoupdate/safeguards는
+            # 관리자 토큰 Bearer가 맞을 때만 나간다.
+            return {"ok": True, "version": VERSION,
+                    "relay_version": VERSION,
+                    "protocol_version": PROTOCOL_VERSION,
+                    "lite": bool(lite)}
         with self.store.lock:
             counts = self._counts_locked()
             if lite:
@@ -2092,9 +2594,12 @@ class Relay:
                             self.store.recovered_from_backup,
                         "supervisor": self._supervisor_summary(),
                         "autoupdate": dict(self.autoupdate_state),
+                        "last_pair_created_at":
+                            self.store.data.get("last_pair_created_at"),
+                        "last_pair_claimed_at":
+                            self.store.data.get("last_pair_claimed_at"),
                         "checked_at": _now()}
-            if self._purge_old_results_locked():
-                self.store.save_locked()
+            self._cleanup_locked()
             tasks = self.store.data["tasks"].values()
             return {"ok": True, "version": VERSION,
                     "relay_version": VERSION,
@@ -2121,6 +2626,10 @@ class Relay:
                     "supervisor": self._supervisor_summary(),
                     "checked_at": _now(),
                     "autoupdate": dict(self.autoupdate_state),
+                    "last_pair_created_at":
+                        self.store.data.get("last_pair_created_at"),
+                    "last_pair_claimed_at":
+                        self.store.data.get("last_pair_claimed_at"),
                     "queued": sum(1 for t in tasks if t["status"] == "queued"),
                     "safeguards": {
                         "pair_new_admin_only": True,
@@ -2243,7 +2752,7 @@ class SelfUpdater:
 
     def __init__(self, relay, manifest_url=None, interval=1800,
                  initial_delay=20, target_path=None, fetch=None,
-                 restart=None):
+                 restart=None, manifest_verifier=None):
         self.relay = relay
         self.manifest_url = manifest_url or UPDATE_MANIFEST_URL
         self.interval = max(60, int(interval))
@@ -2251,16 +2760,20 @@ class SelfUpdater:
         self.target_path = os.path.abspath(target_path or __file__)
         self.fetch = fetch or _fetch_bytes
         self.restart = restart or self._exec_restart
+        # 기본은 고정 공개키 서명 검증. 테스트만 임시 검증기를 주입한다.
+        self.manifest_verifier = manifest_verifier or verify_manifest_signature
         self._stop = threading.Event()
 
     def _exec_restart(self):
         os.execv(sys.executable,
                  [sys.executable, self.target_path] + sys.argv[1:])
 
-    def _record(self, result, pending=None):
+    def _record(self, result, pending=None, extra=None):
         self.relay.autoupdate_state.update({
             "enabled": True, "last_check_at": _now(),
             "last_result": result, "pending_version": pending})
+        if extra:
+            self.relay.autoupdate_state.update(extra)
         return result
 
     @staticmethod
@@ -2317,7 +2830,14 @@ class SelfUpdater:
             reason = str(getattr(exc, "reason", exc))[:80]
             return self._record("check_failed:%s:%s"
                                 % (type(exc).__name__, reason))
+        # 서명 검증 실패/누락(옛 무서명 MANIFEST 포함)이면 업데이트와
+        # 감독자 동기화 모두 거부한다. payload 안 값만 신뢰한다.
+        payload = self.manifest_verifier(manifest)
+        if not isinstance(payload, dict):
+            return self._record("manifest_signature_invalid")
+        manifest = payload
         # 릴레이가 최신이어도 감독자 파일은 매번 맞춘다(위 구멍 방지).
+        # 감독자 해시도 서명된 payload 기준이다.
         self.relay.autoupdate_state["supervisor_sync"] = \
             self._sync_supervisor(manifest)
         new_version = str(manifest.get("relay_version") or "")
@@ -2367,6 +2887,13 @@ class SelfUpdater:
             with open(backup, "wb") as f:
                 f.write(old)
             os.replace(tmp, self.target_path)
+            diff = {"previous_version": VERSION,
+                    "new_version": new_version,
+                    "previous_sha256":
+                        hashlib.sha256(old).hexdigest(),
+                    "new_sha256": want_hash,
+                    "last_update_at": _now(),
+                    "backup": os.path.basename(backup)}
         except Exception as exc:
             try:
                 os.unlink(tmp)
@@ -2374,7 +2901,7 @@ class SelfUpdater:
                 pass
             return self._record("apply_failed:" + type(exc).__name__,
                                 new_version)
-        self._record("updated_to_" + new_version)
+        self._record("updated_to_" + new_version, extra=diff)
         try:
             self.restart()  # 성공하면 돌아오지 않는다
         except Exception:
@@ -2382,7 +2909,9 @@ class SelfUpdater:
                 os.replace(backup, self.target_path)
             except OSError:
                 pass
-            return self._record("restart_failed_rolled_back", new_version)
+            diff = dict(diff, rolled_back_at=_now())
+            return self._record("restart_failed_rolled_back", new_version,
+                                extra=diff)
         return "updated_to_" + new_version
 
     def run_forever(self):
@@ -2433,6 +2962,9 @@ def make_handler(relay: Relay):
                 return None
             return parsed if isinstance(parsed, dict) else None
 
+        def _e2e_requested(self):
+            return self.headers.get("X-Nyangson-E2E", "").strip() == "1"
+
         def _token(self):
             auth = self.headers.get("Authorization", "")
             return auth[7:].strip() if auth.lower().startswith("bearer ") else None
@@ -2443,7 +2975,10 @@ def make_handler(relay: Relay):
             if path == "/health":
                 qs = parse_qs(parsed.query)
                 lite = qs.get("lite", ["0"])[0] in ("1", "true", "yes")
-                return self._send(200, relay.health(lite=lite))
+                # 상세는 관리자 토큰 Bearer가 맞을 때만. 루프백만으로는
+                # 열지 않는다(터널 너머 요청도 루프백으로 보일 수 있다).
+                return self._send(200, relay.health(
+                    lite=lite, admin=relay.admin_token_ok(self._token())))
             if path == "/identity":
                 # 토큰 없이 호출한다(신원 확인이 토큰 전송보다 먼저다).
                 # proof는 nonce HMAC이라 재사용할 수 없다.
@@ -2452,6 +2987,10 @@ def make_handler(relay: Relay):
                     qs.get("pair_id", [None])[0], qs.get("nonce", [None])[0])
                 return self._send(err[0], {"error": err[1]}) if err \
                     else self._send(200, result)
+            if path == "/pairs":
+                if not relay.admin_ok(self._token(), self.client_address[0]):
+                    return self._send(403, {"error": "admin_only"})
+                return self._send(200, relay.pairs_list())
             if path == "/status":
                 if not relay.admin_ok(self._token(), self.client_address[0]):
                     return self._send(403, {"error": "admin_only"})
@@ -2461,13 +3000,28 @@ def make_handler(relay: Relay):
                 if not pair:
                     return self._send(401, {"error": "bad_device_token"})
                 relay.touch_device(pair, self.headers.get("X-Nyangson-Version"))
+                if self._e2e_requested():
+                    # 작업 전달 전에 비밀 존재를 확인한다(전달 후 암호화
+                    # 실패로 작업이 delivered에 묶이는 것 방지).
+                    with relay.store.lock:
+                        if not relay._e2e_secret_bytes_locked(
+                                pair["pair_id"]):
+                            return self._send(
+                                409, {"error": "e2e_secret_missing"})
                 qs = parse_qs(parsed.query)
                 try:
                     timeout = float(qs.get("timeout", ["5"])[0])
                 except ValueError:
                     timeout = 5.0
                 task = relay.task_next(pair, max(0.0, min(timeout, 10.0)))
-                return self._send(204) if task is None else self._send(200, task)
+                if task is None:
+                    return self._send(204)
+                if self._e2e_requested():
+                    try:
+                        task = relay.e2e_encrypt_for_pair(pair, task, "task")
+                    except ValueError as exc:
+                        return self._send(409, {"error": str(exc)})
+                return self._send(200, task)
             qs = parse_qs(parsed.query)
             try:
                 timeout = max(0.0, min(float(qs.get("timeout", ["0"])[0]), 10.0))
@@ -2534,18 +3088,67 @@ def make_handler(relay: Relay):
                           or os.environ.get("RELAY_PUBLIC_URL") or "")
                 return self._send(200, relay.publish_all_board(
                     public, force=bool(body.get("force"))))
+            if path == "/pairs/cleanup":
+                if not relay.admin_ok(self._token(), self.client_address[0]):
+                    return self._send(403, {"error": "admin_only"})
+                return self._send(200, relay.pairs_cleanup())
+            if path == "/pair/revoke":
+                pair = relay.pair_for_device(self._token())
+                if pair:
+                    result, err = relay.pair_revoke(pair["pair_id"])
+                elif relay.admin_ok(self._token(), self.client_address[0]):
+                    if not body.get("pair_id"):
+                        return self._send(400, {"error": "pair_id_required"})
+                    result, err = relay.pair_revoke(body.get("pair_id"))
+                else:
+                    return self._send(401, {"error": "bad_device_token"})
+                return self._send(err[0], {"error": err[1]}) if err else self._send(200, result)
+            if path == "/pair/rotate":
+                pair = relay.pair_for_device(self._token())
+                if not pair:
+                    return self._send(401, {"error": "bad_device_token"})
+                old_secret = None
+                if self._e2e_requested():
+                    with relay.store.lock:
+                        old_secret = relay._e2e_secret_bytes_locked(
+                            pair["pair_id"])
+                    if not old_secret:
+                        return self._send(409,
+                                          {"error": "e2e_secret_missing"})
+                result, err = relay.pair_rotate(pair)
+                if err:
+                    return self._send(err[0], {"error": err[1]})
+                if old_secret:
+                    # 새 토큰·비밀은 옛 비밀로 암호화해 돌려준다.
+                    result = e2e_encrypt_envelope(
+                        pair["pair_id"], old_secret, result, "hello")
+                return self._send(200, result)
             if path == "/pair/claim":
                 result, err = relay.pair_claim(
                     body.get("code"), body.get("device"),
                     self.client_address[0],
-                    self.headers.get("X-Nyangson-Version"))
+                    self.headers.get("X-Nyangson-Version"),
+                    e2e_claim=body.get("e2e_claim") in (1, True, "1"))
                 return self._send(err[0], {"error": err[1]}) if err else self._send(200, result)
             if path == "/hello":
                 pair = relay.pair_for_device(self._token())
                 if not pair:
                     return self._send(401, {"error": "bad_device_token"})
-                return self._send(200, relay.device_hello(
-                    pair, body, self.headers.get("X-Nyangson-Version")))
+                e2e = body.get("e2e") == 1 or self._e2e_requested()
+                if e2e:
+                    try:
+                        body = relay.e2e_decrypt_for_pair(pair, body, "hello")
+                    except ValueError as exc:
+                        return self._send(400, {"error": str(exc)})
+                result = relay.device_hello(
+                    pair, body, self.headers.get("X-Nyangson-Version"))
+                if e2e:
+                    try:
+                        result = relay.e2e_encrypt_for_pair(
+                            pair, result, "hello")
+                    except ValueError as exc:
+                        return self._send(409, {"error": str(exc)})
+                return self._send(200, result)
             if path == "/checkpoints":
                 pair = relay.pair_for_device(self._token())
                 if not pair:
@@ -2571,8 +3174,22 @@ def make_handler(relay: Relay):
                     return self._send(401, {"error": "bad_device_token"})
                 relay.touch_device(pair, self.headers.get("X-Nyangson-Version"))
                 task_id = path[len("/tasks/"):-len("/result")]
+                e2e = body.get("e2e") == 1 or self._e2e_requested()
+                if e2e:
+                    try:
+                        body = relay.e2e_decrypt_for_pair(pair, body, "result")
+                    except ValueError as exc:
+                        # 복호화 실패는 평문 폴백 없이 거부한다.
+                        return self._send(400, {"error": str(exc)})
                 task, err = relay.task_result(pair, task_id, body)
-                return self._send(err[0], {"error": err[1]}) if err else self._send(200, task)
+                if err:
+                    return self._send(err[0], {"error": err[1]})
+                if e2e:
+                    try:
+                        task = relay.e2e_encrypt_for_pair(pair, task, "result")
+                    except ValueError as exc:
+                        return self._send(409, {"error": str(exc)})
+                return self._send(200, task)
             return self._send(404, {"error": "not_found"})
 
     return Handler
@@ -2709,6 +3326,15 @@ def main():
                 time.sleep(60)
         threading.Thread(target=beacon_advertise_loop, daemon=True,
                          name="beacon-advertise").start()
+    def retention_loop():
+        while True:
+            try:
+                relay.cleanup_once()
+            except Exception:
+                pass
+            time.sleep(600)
+    threading.Thread(target=retention_loop, daemon=True,
+                     name="retention-cleanup").start()
     if os.environ.get("RELAY_AUTOUPDATE", "1") != "0":
         updater = SelfUpdater(
             relay,

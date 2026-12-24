@@ -207,8 +207,9 @@ final class AdbManager extends AbsAdbConnectionManager {
             Pattern.compile("^getprop [A-Za-z0-9._-]+$"),
             Pattern.compile("^settings get (global|secure|system) [A-Za-z0-9_]+$"),
             Pattern.compile("^settings put global adb_wifi_enabled [01]$"),
-            Pattern.compile("^settings put secure enabled_accessibility_services "
-                    + "[A-Za-z0-9_./:]+$"),
+            // enabled_accessibility_services 교체는 릴레이 셸로 허용하지
+            // 않는다: 임의 목록으로 바꾸면 다른 접근성 서비스가 지워진다.
+            // 자기 항목 추가는 ensureAccessibilityEnabled() 병합 경로만 쓴다.
             Pattern.compile("^settings put secure accessibility_enabled [01]$"),
             Pattern.compile("^pm grant com\\.binu\\.nyangson "
                     + "android\\.permission\\.(WRITE_SECURE_SETTINGS|POST_NOTIFICATIONS)$"),
@@ -300,6 +301,79 @@ final class AdbManager extends AbsAdbConnectionManager {
         if (danger != null) {
             throw new SecurityException("danger_guard_screen: " + danger);
         }
+        if (tapOrSwipe && parts.length >= 4) {
+            // 좌표 위치 노드 라벨 검사: 위험이면 거부, 조회 불가면
+            // 민감 액션으로 분류해 폰 확인을 거친다 (tap_xy와 동일 규칙).
+            int x, y;
+            try {
+                x = Integer.parseInt(parts[2]);
+                y = Integer.parseInt(parts[3]);
+            } catch (NumberFormatException e) {
+                throw new SecurityException("adb_input_bad_coordinates");
+            }
+            String verdict = hand.coordinateVerdict(x, y);
+            if (verdict.startsWith("danger:")) {
+                throw new SecurityException("danger_guard: "
+                        + verdict.substring("danger:".length()));
+            }
+            if ("unknown".equals(verdict)
+                    && !Security.confirmSensitive(ctx,
+                            java.util.Collections.singletonList(
+                                    "adb_input_tap_unverifiable"),
+                            "릴레이 작업")) {
+                throw new SecurityException(
+                        "sensitive_confirmation_rejected: adb_input_tap_unverifiable");
+            }
+        }
+    }
+
+    /**
+     * 접근성 목록에 자기 항목만 추가한다. 기존 다른 접근성 서비스는
+     * 절대 지우지 않는다: 현재 목록을 읽어 병합한 뒤 쓰고, 쓴 뒤 다시
+     * 읽어 기존 항목이 전부 남아 있는지 검증한다. 하나라도 사라졌으면
+     * 원래 목록으로 복원하고 실패로 보고한다.
+     */
+    JSONObject ensureAccessibilityEnabled() throws Exception {
+        if (!isConnected()) connectInternal();
+        String mine = "com.binu.nyangson/com.binu.nyangson.HandService";
+        String before = shellRaw(
+                "settings get secure enabled_accessibility_services").trim();
+        java.util.LinkedHashSet<String> entries = new java.util.LinkedHashSet<>();
+        if (!before.isEmpty() && !"null".equals(before)) {
+            for (String part : before.split(":")) {
+                String entry = part.trim();
+                if (!entry.isEmpty()) entries.add(entry);
+            }
+        }
+        java.util.Set<String> beforeSet = new java.util.HashSet<>(entries);
+        boolean already = entries.contains(mine)
+                || entries.contains("com.binu.nyangson/.HandService");
+        entries.add(mine);
+        String merged = String.join(":", entries);
+        shellRaw("settings put secure enabled_accessibility_services " + merged);
+        shellRaw("settings put secure accessibility_enabled 1");
+        String after = shellRaw(
+                "settings get secure enabled_accessibility_services").trim();
+        java.util.Set<String> afterSet = new java.util.HashSet<>();
+        for (String part : after.split(":")) {
+            String entry = part.trim();
+            if (!entry.isEmpty()) afterSet.add(entry);
+        }
+        if (!afterSet.containsAll(beforeSet) || !afterSet.contains(mine)) {
+            // 보존 실패: 원래 목록으로 복원한다.
+            if (!before.isEmpty() && !"null".equals(before)) {
+                shellRaw("settings put secure enabled_accessibility_services "
+                        + before);
+            }
+            throw new IllegalStateException(
+                    "accessibility_list_preserve_failed_restored");
+        }
+        JSONObject o = new JSONObject();
+        o.put("ok", true);
+        o.put("already_enabled", already);
+        o.put("preserved_entries", beforeSet.size());
+        o.put("total_entries", afterSet.size());
+        return o;
     }
 
     JSONObject shell(String command) throws Exception {
@@ -377,6 +451,12 @@ final class AdbManager extends AbsAdbConnectionManager {
                 Thread.sleep(2000);
             }
             connectInternal();
+            if (isConnected()) {
+                // 재부팅으로 접근성이 꺼졌으면 자기 항목만 병합해 되켠다.
+                try {
+                    ensureAccessibilityEnabled();
+                } catch (Exception ignored) {}
+            }
             return isConnected();
         } catch (Exception e) {
             return false;

@@ -72,6 +72,15 @@ public class MainActivity extends Activity {
     private boolean updateBusy;
     private boolean pairingInProgress;
     private String pendingRendezvousUrl;
+    private String pendingClaimSecret;
+    private boolean skipNextConnectConfirm;
+    private TextView auditList;
+    private TextView blockedList;
+    private EditText blockedInput;
+    private Button confirmToggleButton;
+    private Button fileToggleButton;
+    private Button settingsToggleButton;
+    private Button routineToggleButton;
     private AlertDialog pairingConfirmDialog;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable refresher = new Runnable() {
@@ -274,12 +283,102 @@ public class MainActivity extends Activity {
         root.addView(fileGrantButton);
         fileRevokeButton = button("파일 폴더 허용 거두기", v -> {
             FileAccess.revoke(this);
+            Security.setFileFeature(this, false);
             showMessage("파일 폴더 허용을 거뒀어요.");
             refresh();
         });
         root.addView(fileRevokeButton);
 
-        // page2 고급 부스터: 필요한 사람만 여는 접힌 섹션. 기본 온보딩과 분리한다.
+        // 보안·기능 설정: 민감 확인/기능 토글/차단 앱/감사 로그/폐기·회전·킬 스위치.
+        TextView securityLabel = new TextView(this);
+        securityLabel.setText("보안 · 기능 설정");
+        securityLabel.setTextSize(16);
+        securityLabel.setPadding(0, dp(20), 0, dp(4));
+        root.addView(securityLabel);
+
+        confirmToggleButton = button("", v -> {
+            Security.setConfirmSensitive(this,
+                    !Security.confirmSensitiveEnabled(this));
+            showMessage(Security.confirmSensitiveEnabled(this)
+                    ? "민감 작업 확인을 켰어요."
+                    : "민감 작업 확인을 껐어요. 감사 로그에 기록돼요.");
+            refresh();
+        });
+        root.addView(confirmToggleButton);
+        fileToggleButton = button("", v -> {
+            Security.setFileFeature(this, !Security.fileFeatureEnabled(this));
+            showMessage(Security.fileFeatureEnabled(this)
+                    ? "파일 접근을 켰어요 (허용 폴더 안에서만)."
+                    : "파일 접근을 껐어요.");
+            refresh();
+        });
+        root.addView(fileToggleButton);
+        settingsToggleButton = button("", v -> {
+            Security.setSettingsFeature(this,
+                    !Security.settingsFeatureEnabled(this));
+            refresh();
+        });
+        root.addView(settingsToggleButton);
+        routineToggleButton = button("", v -> {
+            Security.setRoutineFeature(this,
+                    !Security.routineFeatureEnabled(this));
+            refresh();
+        });
+        root.addView(routineToggleButton);
+
+        TextView blockedLabel = new TextView(this);
+        blockedLabel.setText("차단 앱 (은행·인증·결제 앱은 기본 차단, 패키지를 더 막을 수 있어요)");
+        blockedLabel.setPadding(0, dp(12), 0, dp(4));
+        root.addView(blockedLabel);
+        blockedList = new TextView(this);
+        root.addView(blockedList);
+        blockedInput = new EditText(this);
+        blockedInput.setHint("차단할 패키지 이름 (예: com.example.bank)");
+        blockedInput.setSingleLine(true);
+        root.addView(blockedInput);
+        root.addView(button("차단 목록에 추가", v -> {
+            String pkg = blockedInput.getText().toString().trim();
+            if (!pkg.matches("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+")) {
+                showMessage("패키지 이름 형식이 아니에요: " + pkg);
+                return;
+            }
+            java.util.Set<String> pkgs = Security.blockedPackages(this);
+            pkgs.add(pkg);
+            Security.setBlockedPackages(this, pkgs);
+            blockedInput.setText("");
+            showMessage("차단 목록에 추가했어요: " + pkg);
+            refresh();
+        }));
+        root.addView(button("차단 목록에서 제거 (위 칸 패키지)", v -> {
+            String pkg = blockedInput.getText().toString().trim();
+            java.util.Set<String> pkgs = Security.blockedPackages(this);
+            if (pkgs.remove(pkg)) {
+                Security.setBlockedPackages(this, pkgs);
+                blockedInput.setText("");
+                showMessage("차단 목록에서 제거했어요: " + pkg);
+            } else {
+                showMessage("차단 목록에 없어요: " + pkg);
+            }
+            refresh();
+        }));
+
+        root.addView(button("토큰 회전 (새 토큰·비밀 받기)", v -> rotateToken()));
+        root.addView(button("연결 폐기 (릴레이에서 지우고 로컬 정보 삭제)",
+                v -> confirmRevoke()));
+        root.addView(button("지금 전체 중지 (킬 스위치)", v -> confirmKillSwitch()));
+
+        TextView auditLabel = new TextView(this);
+        auditLabel.setText("감사 로그 (최근 100건, 내용 없이 종류·결과만)");
+        auditLabel.setTextSize(16);
+        auditLabel.setPadding(0, dp(16), 0, dp(4));
+        root.addView(auditLabel);
+        auditList = new TextView(this);
+        auditList.setTextSize(13);
+        root.addView(auditList);
+
+        // page2 고급 부스터: 부스터 빌드에만 있는 접힌 섹션.
+        // 기본 빌드에서는 공간을 전혀 차지하지 않는다.
+        if (BoosterBridge.INCLUDED) {
         root.addView(button("고급 부스터 page2 (필요한 사람만)", v ->
                 boosterBox.setVisibility(boosterBox.getVisibility() == android.view.View.VISIBLE
                         ? android.view.View.GONE : android.view.View.VISIBLE)));
@@ -298,8 +397,8 @@ public class MainActivity extends Activity {
         boosterBox.addView(boosterHelp);
 
         boosterConsentButton = button("", v -> {
-            Booster.setConsent(this, !Booster.consent(this));
-            showMessage(Booster.consent(this)
+            BoosterBridge.setConsent(this, !BoosterBridge.consent(this));
+            showMessage(BoosterBridge.consent(this)
                     ? "고급 부스터 허용을 켰어요. Muse가 릴레이로 부스터 액션을 쓸 수 있어요."
                     : "고급 부스터 허용을 껐어요.");
             refresh();
@@ -326,7 +425,7 @@ public class MainActivity extends Activity {
         boosterBox.addView(button("A1. 개발자 옵션 화면 열기 (없으면 빌드번호 7연타)", v ->
                 openBoosterScreen("developer")));
         boosterBox.addView(button("A2. 페어링 코드 입력 알림 띄우기", v -> {
-            Booster.showPairNotification(this);
+            BoosterBridge.showPairNotification(this);
             showBoosterMessage("알림을 띄웠어요. 설정에서 페어링 다이얼로그를 열고 알림에 코드를 답장하세요.");
         }));
         pairCodeInput = new EditText(this);
@@ -344,17 +443,17 @@ public class MainActivity extends Activity {
                 return;
             }
             runBooster("A3 페어링 (포트 찾는 중, 최대 15초)",
-                    () -> AdbManager.get(this).pairWithCode(code));
+                    () -> BoosterBridge.pairWithCode(this, code));
         }));
         boosterBox.addView(button("A4. 내장 ADB 접속", v ->
                 runBooster("A4 내장 ADB 접속",
-                        () -> AdbManager.get(this).connectInternal())));
+                        () -> BoosterBridge.connectInternal(this))));
         boosterBox.addView(button("A5. 자기 권한 부여 (재부팅 복구용)", v ->
                 runBooster("A5 자기 권한 부여",
-                        () -> AdbManager.get(this).grantSelf())));
+                        () -> BoosterBridge.grantSelf(this))));
         boosterBox.addView(button("되돌리기: 무선 디버깅 끄기", v ->
                 runBooster("무선 디버깅 끄기",
-                        () -> Booster.wirelessDebug(this, false))));
+                        () -> BoosterBridge.wirelessDebug(this, false))));
 
         TextView boosterB = new TextView(this);
         boosterB.setText("B. Tailscale");
@@ -369,10 +468,12 @@ public class MainActivity extends Activity {
                 openBoosterScreen("vpn")));
         boosterBox.addView(button("B4. Tailscale 연결", v ->
                 runBooster("B4 Tailscale 연결",
-                        () -> Booster.tailscale(this, true))));
+                        () -> BoosterBridge.tailscale(this, true))));
         boosterBox.addView(button("되돌리기: Tailscale 연결 해제", v ->
                 runBooster("Tailscale 연결 해제",
-                        () -> Booster.tailscale(this, false))));
+                        () -> BoosterBridge.tailscale(this, false))));
+
+        } // BoosterBridge.INCLUDED
 
         TextView routineLabel = new TextView(this);
         routineLabel.setText("루틴 (똑똑한 Tasker)");
@@ -480,7 +581,10 @@ public class MainActivity extends Activity {
         PairingLink.Parsed parsed = PairingLink.parse(intent.getDataString());
         if (parsed == null) return;
         if (parsed.code != null) {
-            if (pairInput != null) pairInput.setText(intent.getDataString());
+            // 일회성 비밀(s)이 든 링크는 입력칸에 그대로 보여주지 않는다.
+            if (pairInput != null && parsed.claimSecret == null) {
+                pairInput.setText(intent.getDataString());
+            }
             intent.setData(null);  // 1회용 코드라 재개 때 다시 쓰지 않는다
             connectParsed(parsed);
         } else if (parsed.rendezvousUrl != null) {
@@ -654,6 +758,9 @@ public class MainActivity extends Activity {
             msg.append("\n랑데부 자동 재연결도 함께 켜져요 (포인터 호스트: ")
                     .append(PairingLink.hostOf(parsed.rendezvousUrl)).append(").");
         }
+        if (parsed.claimSecret != null) {
+            msg.append("\nE2E claim 링크예요: 토큰·비밀이 암호화 봉투로 와요.");
+        }
         msg.append("\n\n본인이 Muse/공간에서 받은 링크가 맞을 때만 동의하세요. "
                 + "모르는 링크면 취소하세요.");
         dismissPairingConfirm();
@@ -663,16 +770,20 @@ public class MainActivity extends Activity {
                 .setPositiveButton("동의하고 연결", (dialog, which) -> {
                     pairingConfirmDialog = null;
                     pendingRendezvousUrl = parsed.rendezvousUrl;
+                    pendingClaimSecret = parsed.claimSecret;
                     urlInput.setText(url);
                     codeInput.setText(parsed.code);
+                    skipNextConnectConfirm = true;
                     connect();
                 })
                 .setNegativeButton("취소", (dialog, which) -> {
                     pairingConfirmDialog = null;
+                    pairInput.setText("");  // 코드·비밀이 화면에 남지 않게
                     showMessage("페어링을 취소했어요. 기존 연결은 그대로예요.");
                 })
                 .setOnCancelListener(dialog -> {
                     pairingConfirmDialog = null;
+                    pairInput.setText("");
                     showMessage("페어링을 취소했어요. 기존 연결은 그대로예요.");
                 })
                 .show();
@@ -790,14 +901,51 @@ public class MainActivity extends Activity {
             showMessage("릴레이 URL은 https 주소여야 해요. http 주소로는 페어링하지 않아요.");
             return;
         }
+        // 직접 입력 경로도 호스트·교체 확인을 거친다(링크 경로는 이미
+        // 확인 다이얼로그를 거쳤으므로 skipNextConnectConfirm으로 건너뜀).
+        if (!skipNextConnectConfirm) {
+            String newHost = PairingLink.hostOf(url);
+            StringBuilder msg = new StringBuilder();
+            msg.append("새 릴레이 호스트: ").append(newHost)
+                    .append("\n주소: ").append(url).append("\n\n");
+            if (Config.configured(this)) {
+                msg.append("⚠️ 이미 페어링돼 있어요 (현재 호스트: ")
+                        .append(PairingLink.hostOf(Config.relayUrl(this)))
+                        .append(").\n동의하면 기존 페어링이 교체돼요.");
+            } else {
+                msg.append("아직 페어링이 없어요. 동의하면 이 호스트와 새로 연결해요.");
+            }
+            dismissPairingConfirm();
+            pairingConfirmDialog = new AlertDialog.Builder(this)
+                    .setTitle("페어링 연결 확인")
+                    .setMessage(msg.toString())
+                    .setPositiveButton("동의하고 연결", (dialog, which) -> {
+                        pairingConfirmDialog = null;
+                        skipNextConnectConfirm = true;
+                        connect();
+                    })
+                    .setNegativeButton("취소", (dialog, which) -> {
+                        pairingConfirmDialog = null;
+                        showMessage("페어링을 취소했어요. 기존 연결은 그대로예요.");
+                    })
+                    .setOnCancelListener(dialog -> {
+                        pairingConfirmDialog = null;
+                        showMessage("페어링을 취소했어요. 기존 연결은 그대로예요.");
+                    })
+                    .show();
+            return;
+        }
+        skipNextConnectConfirm = false;
         pairingInProgress = true;
         showMessage("상태: 페어링 중…");
         RelayService.stop(this);
         String device = deviceName();
+        String claimSecret = pendingClaimSecret;
+        pendingClaimSecret = null;
         new Thread(() -> {
             try {
                 RelayClient.ClaimResult claimed = RelayClient.claim(url, code, device,
-                        Config.appVersion(this));
+                        Config.appVersion(this), claimSecret);
                 Config.savePairing(this, url, claimed.deviceToken, claimed.pairId,
                         claimed.rendezvousUrl != null
                                 ? claimed.rendezvousUrl : pendingRendezvousUrl,
@@ -825,6 +973,167 @@ public class MainActivity extends Activity {
         String model = Build.MODEL == null ? "" : Build.MODEL.trim();
         String name = (maker + " " + model).trim();
         return name.isEmpty() ? "android" : name;
+    }
+
+    // ---- 연결 폐기 / 토큰 회전 / 킬 스위치 ------------------------------
+
+    private void confirmRevoke() {
+        if (!Config.configured(this)) {
+            showMessage("페어링된 연결이 없어요.");
+            return;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("연결 폐기")
+                .setMessage("릴레이에서 이 기기 페어링을 지우고, 폰의 토큰·"
+                        + "랑데부 비밀·페어링 정보를 삭제해요. 다시 쓰려면 "
+                        + "새 페어링이 필요해요.")
+                .setPositiveButton("폐기", (dialog, which) -> revokeConnection())
+                .setNegativeButton("취소", null)
+                .show();
+    }
+
+    private void revokeConnection() {
+        String url = Config.relayUrl(this);
+        String token = Config.deviceToken(this);
+        String pairId = Config.pairId(this);
+        String secret = Config.rendezvousSecret(this);
+        RelayService.stop(this);
+        new Thread(() -> {
+            String note;
+            try {
+                new RelayClient(url, token, pairId, Config.appVersion(this),
+                        secret).revoke();
+                note = "릴레이에서도 폐기됐어요.";
+            } catch (Exception e) {
+                // 오프라인이어도 로컬 삭제는 진행한다.
+                note = "릴레이 폐기는 실패했지만(" + e.getMessage()
+                        + ") 로컬 정보는 삭제했어요. 릴레이 쪽 토큰은 "
+                        + "관리자 cleanup으로 지워주세요.";
+            }
+            Config.clearPairing(this);
+            Security.audit(this, "pair_revoke", "ok", null, note);
+            final String noteFinal = note;
+            runOnUiThread(() -> {
+                showMessage("연결을 폐기했어요. " + noteFinal);
+                refresh();
+            });
+        }, "nyangson-revoke").start();
+    }
+
+    private void rotateToken() {
+        if (!Config.configured(this)) {
+            showMessage("먼저 페어링해주세요.");
+            return;
+        }
+        showMessage("토큰 회전 중…");
+        new Thread(() -> {
+            try {
+                RelayClient client = new RelayClient(
+                        Config.relayUrl(this), Config.deviceToken(this),
+                        Config.pairId(this), Config.appVersion(this),
+                        Config.rendezvousSecret(this));
+                RelayClient.ClaimResult rotated = client.rotate();
+                Config.saveRotation(this, rotated.deviceToken,
+                        rotated.rendezvousSecret);
+                Security.audit(this, "token_rotate", "ok",
+                        !Config.rendezvousSecret(this).isEmpty(), "manual_rotate");
+                runOnUiThread(() -> {
+                    showMessage("토큰을 회전했어요. 새 토큰·비밀로 연결해요.");
+                    if (Config.desiredOn(this)) RelayService.start(this);
+                    refresh();
+                });
+            } catch (Exception e) {
+                Security.audit(this, "token_rotate", "failed", null,
+                        "manual_rotate_failed_keep_existing");
+                runOnUiThread(() -> showMessage(
+                        "토큰 회전 실패, 기존 토큰 유지: " + e.getMessage()));
+            }
+        }, "nyangson-rotate").start();
+    }
+
+    private void confirmKillSwitch() {
+        new AlertDialog.Builder(this)
+                .setTitle("지금 전체 중지")
+                .setMessage("릴레이 서비스를 멈추고, 예약 루틴을 전부 끄고, "
+                        + "설치 도움을 종료해요. 페어링 정보는 남아 있어 "
+                        + "활성화 버튼으로 다시 켤 수 있어요.")
+                .setPositiveButton("전체 중지", (dialog, which) -> killSwitch())
+                .setNegativeButton("취소", null)
+                .show();
+    }
+
+    private void killSwitch() {
+        RelayService.stop(this);
+        Config.setDesiredOn(this, false);
+        InstallMode.stop(this);
+        org.json.JSONArray routines = RoutineStore.all(this);
+        for (int i = 0; i < routines.length(); i++) {
+            org.json.JSONObject r = routines.optJSONObject(i);
+            if (r == null) continue;
+            String id = r.optString("id", "");
+            RoutineScheduler.cancel(this, id);
+            try {
+                RoutineStore.setEnabled(this, id, false);
+            } catch (Exception ignored) {}
+        }
+        Security.audit(this, "kill_switch", "ok", null, "all_stopped");
+        showMessage("전체를 중지했어요. 루틴도 전부 꺼졌어요.");
+        refresh();
+    }
+
+    private void refreshSecurity() {
+        if (confirmToggleButton != null) {
+            confirmToggleButton.setText(Security.confirmSensitiveEnabled(this)
+                    ? "✅ 민감 작업 확인 켜짐 (누르면 끄기)"
+                    : "⬜ 민감 작업 확인 꺼짐 (누르면 켜기)");
+        }
+        if (fileToggleButton != null) {
+            fileToggleButton.setText(Security.fileFeatureEnabled(this)
+                    ? "✅ 파일 접근 켜짐 (누르면 끄기)"
+                    : "⬜ 파일 접근 꺼짐 (누르면 켜기)");
+        }
+        if (settingsToggleButton != null) {
+            settingsToggleButton.setText(Security.settingsFeatureEnabled(this)
+                    ? "✅ 설정 변경 켜짐 (누르면 끄기)"
+                    : "⬜ 설정 변경 꺼짐 (누르면 켜기)");
+        }
+        if (routineToggleButton != null) {
+            routineToggleButton.setText(Security.routineFeatureEnabled(this)
+                    ? "✅ 루틴 켜짐 (누르면 끄기)"
+                    : "⬜ 루틴 꺼짐 (누르면 켜기)");
+        }
+        if (blockedList != null) {
+            java.util.Set<String> pkgs = Security.blockedPackages(this);
+            blockedList.setText(pkgs.isEmpty()
+                    ? "사용자 차단 목록: 없음 (라벨 키워드 기본 차단만 적용)"
+                    : "사용자 차단 목록: " + String.join(", ", pkgs));
+        }
+        if (auditList != null) {
+            org.json.JSONArray audit = Security.auditLog(this);
+            if (audit.length() == 0) {
+                auditList.setText("아직 기록 없음");
+            } else {
+                StringBuilder sb = new StringBuilder();
+                java.text.SimpleDateFormat fmt = new java.text.SimpleDateFormat(
+                        "MM/dd HH:mm", java.util.Locale.KOREA);
+                for (int i = audit.length() - 1; i >= 0; i--) {
+                    org.json.JSONObject e = audit.optJSONObject(i);
+                    if (e == null) continue;
+                    sb.append(fmt.format(new java.util.Date(
+                                    e.optLong("at", 0) * 1000L)))
+                            .append(" ").append(e.optString("actions", ""))
+                            .append(" · ").append(e.optString("result", ""));
+                    if (!e.isNull("e2e")) {
+                        sb.append(e.optBoolean("e2e", false)
+                                ? " · E2E" : " · 평문");
+                    }
+                    String note = e.optString("note", "");
+                    if (!note.isEmpty()) sb.append(" · ").append(note);
+                    sb.append("\n");
+                }
+                auditList.setText(sb.toString().trim());
+            }
+        }
     }
 
     private void addExample(boolean wifi) {
@@ -873,11 +1182,11 @@ public class MainActivity extends Activity {
     }
 
 
-    private interface BoosterCall { org.json.JSONObject run() throws Exception; }
+    private interface AsyncCall { org.json.JSONObject run() throws Exception; }
 
     private void openBoosterScreen(String screen) {
         try {
-            org.json.JSONObject result = Booster.openScreen(this, screen);
+            org.json.JSONObject result = BoosterBridge.openScreen(this, screen);
             String guide = result == null ? "" : result.optString("guide", "");
             if (!guide.isEmpty()) showBoosterMessage(guide);
         } catch (Exception e) {
@@ -892,7 +1201,7 @@ public class MainActivity extends Activity {
         Toast.makeText(this, message, Toast.LENGTH_LONG).show();
     }
 
-    private void runBooster(String label, BoosterCall call) {
+    private void runBooster(String label, AsyncCall call) {
         // 누른 즉시 반응을 보여준다. 예전에는 맨 아래 status에 써서
         // 1초 새로고침에 덮이고 스크롤 밖이라 무반응으로 보였다.
         showBoosterMessage(label + " 실행 중…");
@@ -914,12 +1223,12 @@ public class MainActivity extends Activity {
     private void refreshBooster() {
         if (boosterBox == null || boosterBox.getVisibility() != android.view.View.VISIBLE) return;
         if (boosterConsentButton != null) {
-            boosterConsentButton.setText(Booster.consent(this)
+            boosterConsentButton.setText(BoosterBridge.consent(this)
                     ? "✅ 고급 부스터 허용 켜짐 (누르면 끄기)"
                     : "⬜ 고급 부스터 허용 꺼짐 (누르면 켜기)");
         }
         try {
-            org.json.JSONObject st = Booster.status(this);
+            org.json.JSONObject st = BoosterBridge.status(this);
             org.json.JSONObject ts = st.optJSONObject("tailscale");
             boosterStatus.setText(
                     (st.optBoolean("developer_options") ? "✅" : "⬜") + " 개발자 옵션\n"
@@ -954,6 +1263,7 @@ public class MainActivity extends Activity {
         }
         try {
             FileAccess.saveGrant(this, uri, label == null ? "" : label);
+            Security.setFileFeature(this, true);  // 폴더 허용과 연동
             showMessage("파일 폴더 허용 완료: " + FileAccess.grantedLabel(this));
         } catch (Exception e) {
             showMessage("폴더 허용 저장 실패: " + e.getMessage());
@@ -964,6 +1274,7 @@ public class MainActivity extends Activity {
     private void refresh() {
         refreshRoutines();
         refreshBooster();
+        refreshSecurity();
         boolean a11y = isAccessibilityEnabled();
         boolean battery = isBatteryExempt();
         boolean connected = RelayService.running;
@@ -1084,15 +1395,28 @@ public class MainActivity extends Activity {
         new Thread(() -> {
             try {
                 JSONObject m = new JSONObject(fetchText(INSTALL_URL + "MANIFEST.json"));
-                long latestCode = m.optLong("apk_version_code", 0);
-                String latestVersion = m.optString("apk_version", "");
-                String apkUrl = new URL(new URL(INSTALL_URL),
-                        m.optString("apk_url")).toString();
-                String apkSha = m.optString("sha256", "");
+                // 서명된 payload만 신뢰한다. 서명 밖 필드는 설치 판단에
+                // 쓰지 않고, 검증 실패면 업데이트를 거부한다.
+                JSONObject payload = UpdateVerifier.verify(m);
+                long latestCode = payload.optLong("apk_version_code", 0);
+                String latestVersion = payload.optString("apk_version", "");
+                URL resolved = new URL(new URL(INSTALL_URL),
+                        payload.optString("apk_url"));
+                if (!"https".equalsIgnoreCase(resolved.getProtocol())
+                        || !resolved.getHost().equals(
+                                new URL(INSTALL_URL).getHost())) {
+                    throw new SecurityException("manifest_apk_url_host_rejected");
+                }
+                String apkUrl = resolved.toString();
+                String apkSha = payload.optString("sha256", "");
                 long myCode = myVersionCode();
+                String myVersion = Config.appVersion(this);
+                boolean newer = latestCode > 0
+                        ? latestCode > myCode
+                        : UpdateVerifier.compareVersions(latestVersion, myVersion) > 0;
                 handler.post(() -> {
                     updateBusy = false;
-                    if (latestCode > myCode) {
+                    if (newer) {
                         pendingApkUrl = apkUrl;
                         pendingApkSha = apkSha;
                         pendingApkVersion = latestVersion;
@@ -1137,8 +1461,8 @@ public class MainActivity extends Activity {
                 }
                 StringBuilder sb = new StringBuilder();
                 for (byte b : md.digest()) sb.append(String.format("%02x", b));
-                if (pendingApkSha != null && !pendingApkSha.isEmpty()
-                        && !sb.toString().equalsIgnoreCase(pendingApkSha)) {
+                if (pendingApkSha == null || pendingApkSha.isEmpty()
+                        || !sb.toString().equalsIgnoreCase(pendingApkSha)) {
                     apk.delete();
                     throw new IllegalStateException("해시가 MANIFEST와 달라 설치하지 않아요.");
                 }

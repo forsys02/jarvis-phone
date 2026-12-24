@@ -35,6 +35,8 @@ final class Hello {
         p.put("service_running", serviceRunning);
         p.put("device", deviceName());
         p.put("protocol_version", "1.0");
+        p.put("e2e", !Config.rendezvousSecret(c).isEmpty());
+        p.put("booster_included", BoosterBridge.INCLUDED);
         // 비콘 v3 비밀이 아직 없으면 릴레이에 달라고 한다. 이미 있으면
         // 매번 실어 보내지 않는다(비밀은 응답으로만 오고, 자주 오갈수록 샌다).
         if (Config.rendezvousSecret(c).isEmpty()) {
@@ -43,14 +45,47 @@ final class Hello {
         return p;
     }
 
+    private static final long ROTATE_AFTER_MS = 30L * 24 * 3600 * 1000;
+    private static final long ROTATE_RETRY_MS = 24L * 3600 * 1000;
+
+    /**
+     * 마지막 회전(또는 페어링) 후 30일이 지났으면 토큰 회전을 시도한다.
+     * 실패하면 기존 토큰·비밀을 유지하고 하루 뒤 다시 시도한다.
+     * 회전 기록이 없는 기존 설치는 즉시 한 번 시도한다.
+     */
+    static boolean maybeAutoRotate(Context c) {
+        if (!Config.configured(c)) return false;
+        long now = System.currentTimeMillis();
+        long last = Config.lastRotateAt(c);
+        if (last > 0 && now - last < ROTATE_AFTER_MS) return false;
+        if (now - Config.lastRotateAttempt(c) < ROTATE_RETRY_MS
+                && Config.lastRotateAttempt(c) > 0) return false;
+        Config.markRotateAttempt(c);
+        try {
+            RelayClient client = new RelayClient(
+                    Config.relayUrl(c), Config.deviceToken(c), Config.pairId(c),
+                    Config.appVersion(c), Config.rendezvousSecret(c));
+            RelayClient.ClaimResult rotated = client.rotate();
+            Config.saveRotation(c, rotated.deviceToken, rotated.rendezvousSecret);
+            Security.audit(c, "token_rotate", "ok",
+                    !Config.rendezvousSecret(c).isEmpty(), "auto_rotate_30d");
+            return true;
+        } catch (Exception e) {
+            Security.audit(c, "token_rotate", "failed", null,
+                    "auto_rotate_failed_keep_existing");
+            return false;
+        }
+    }
+
     /** 동기 전송. 페어링 안 됐으면 예외. 옛 릴레이(hello 없음)는 404로 구분된다. */
     static JSONObject send(Context c, boolean serviceRunning) throws Exception {
         if (!Config.configured(c)) {
             throw new IllegalStateException("아직 페어링 안 됨");
         }
+        maybeAutoRotate(c);
         RelayClient client = new RelayClient(
                 Config.relayUrl(c), Config.deviceToken(c), Config.pairId(c),
-                Config.appVersion(c));
+                Config.appVersion(c), Config.rendezvousSecret(c));
         JSONObject out = client.hello(payload(c, serviceRunning));
         // 비콘 v3 비밀을 받았으면 저장한다. 이후 비콘은 v3만 받는다.
         String secret = out.optString("rendezvous_secret", "").trim();

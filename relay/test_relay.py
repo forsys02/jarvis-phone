@@ -17,8 +17,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import relay as relay_mod
 
 
-def call(base, method, path, body=None, token=None):
+def call(base, method, path, body=None, token=None, headers=None):
     req = urllib.request.Request(base + path, method=method)
+    for key, value in (headers or {}).items():
+        req.add_header(key, value)
     data = None
     if body is not None:
         data = json.dumps(body).encode("utf-8")
@@ -64,22 +66,40 @@ class RelayTest(unittest.TestCase):
         status, created = call(self.base, "POST", "/pair/new",
                                {"relay_url": "https://relay.lhr.life/phone-relay/"})
         self.assertEqual(status, 201)
-        self.assertEqual(
+        self.assertRegex(
             created["pairing_link"],
-            "nyangson://pair?relay=https%3A%2F%2Frelay.lhr.life%2Fphone-relay&code="
-            + created["code"])
+            r"^nyangson://pair\?relay=https%3A%2F%2Frelay\.lhr\.life"
+            r"%2Fphone-relay&code=" + created["code"] + r"&s=[A-Za-z0-9_-]+$")
         self.assertIn(created["pairing_link"], created["pairing_text"])
 
     def test_health(self):
-        status, body = call(self.base, "GET", "/health")
+        # 무인증 health는 최소 필드만: 상세는 관리자 토큰이 맞을 때만.
+        status, public = call(self.base, "GET", "/health")
+        self.assertEqual(status, 200)
+        self.assertEqual(set(public), {"ok", "version", "relay_version",
+                                       "protocol_version", "lite"})
+        self.assertFalse(public["lite"])
+        for key in ("capabilities", "device_summary", "board",
+                    "supervisor", "public_url", "online_devices",
+                    "pending_pairs", "autoupdate", "safeguards"):
+            self.assertNotIn(key, public)
+        status, wrong = call(self.base, "GET", "/health",
+                             token="wrong-admin-token")
+        self.assertEqual(set(wrong), set(public))
+        self.relay.admin_token = "test-admin-token"
+        try:
+            status, body = call(self.base, "GET", "/health",
+                                token="test-admin-token")
+        finally:
+            self.relay.admin_token = None
         self.assertEqual(status, 200)
         self.assertTrue(body["ok"])
-        self.assertEqual(body["version"], "0.10.30")
-        self.assertEqual(body["blueprint_version"], "0.10.37")
-        self.assertEqual(body["space_prompt_version"], "0.10.37")
+        self.assertEqual(body["version"], "0.10.31")
+        self.assertEqual(body["blueprint_version"], "0.10.38")
+        self.assertEqual(body["space_prompt_version"], "0.10.38")
         self.assertTrue(body["update_manifest_url"].endswith("/MANIFEST.json"))
         cap = body["capabilities"]
-        self.assertEqual(cap["catalog_version"], "0.10.37")
+        self.assertEqual(cap["catalog_version"], "0.10.38")
         for group in ("screen", "system", "routines"):
             self.assertIn(group, cap)
         self.assertIn("search", cap["screen"])
@@ -91,9 +111,24 @@ class RelayTest(unittest.TestCase):
         self.assertIn("임의 셸 명령(화이트리스트 외)", cap["not_supported"])
 
     def test_health_lite(self):
-        # 관제 상태 카드용: capabilities 없이 버전·온라인·앱·접근성·
+        # 무인증 lite도 최소 필드만(lite=true).
+        status, public = call(self.base, "GET", "/health?lite=1")
+        self.assertEqual(status, 200)
+        self.assertEqual(set(public), {"ok", "version", "relay_version",
+                                       "protocol_version", "lite"})
+        self.assertTrue(public["lite"])
+        # 관리자 lite: capabilities 없이 버전·온라인·앱·접근성·
         # public_url·board·supervisor만, 전체 health보다 훨씬 작아야 한다.
-        status, lite = call(self.base, "GET", "/health?lite=1")
+        self.relay.admin_token = "test-admin-token"
+        try:
+            status, lite = call(self.base, "GET", "/health?lite=1",
+                                token="test-admin-token")
+            _, full = call(self.base, "GET", "/health",
+                           token="test-admin-token")
+            _, full2 = call(self.base, "GET", "/health?lite=0",
+                            token="test-admin-token")
+        finally:
+            self.relay.admin_token = None
         self.assertEqual(status, 200)
         self.assertTrue(lite["ok"])
         self.assertTrue(lite["lite"])
@@ -105,10 +140,8 @@ class RelayTest(unittest.TestCase):
             self.assertIn(key, lite)
         self.assertIn("apk_version", lite["device_summary"])
         self.assertIn("accessibility_enabled", lite["device_summary"])
-        _, full = call(self.base, "GET", "/health")
         self.assertLess(len(json.dumps(lite)), len(json.dumps(full)) // 4)
-        # lite=0은 전체 health 호환 유지
-        _, full2 = call(self.base, "GET", "/health?lite=0")
+        # lite=0은 관리자 전체 health 호환 유지
         self.assertIn("capabilities", full2)
 
     def test_pair_task_result_round_trip(self):
@@ -489,7 +522,13 @@ class RelayTest(unittest.TestCase):
                            "payload": {"command": "id"}}]}}}, token=muse)
         self.assertIn(status, (400, 403), body)
         # 카탈로그에 page2가 있고 내부 ADB가 미지원에서 빠졌다.
-        status, health = call(self.base, "GET", "/health")
+        # capabilities는 관리자 health에만 나온다.
+        self.relay.admin_token = "test-admin-token"
+        try:
+            status, health = call(self.base, "GET", "/health",
+                                  token="test-admin-token")
+        finally:
+            self.relay.admin_token = None
         cap = health["capabilities"]
         self.assertIn("page2_booster", cap)
         self.assertNotIn("내부 ADB", cap["not_supported"])
@@ -527,7 +566,9 @@ class AutoUpdateTest(unittest.TestCase):
             self.relay, manifest_url="https://example.test/MANIFEST.json",
             target_path=self.target,
             fetch=lambda url, max_bytes: files[url],
-            restart=lambda: self.restarted.append(True))
+            restart=lambda: self.restarted.append(True),
+            # 서명된 MANIFEST 시뮬레이션. 기본 검증기 거부 테스트는 따로.
+            manifest_verifier=lambda m: m)
 
     def manifest(self, **over):
         m = {"relay_version": "9.9.9",
@@ -607,7 +648,8 @@ class AutoUpdateTest(unittest.TestCase):
             self.relay, manifest_url="https://example.test/MANIFEST.json",
             target_path=self.target,
             fetch=lambda url, max_bytes: files[url],
-            restart=lambda: self.restarted.append(True))
+            restart=lambda: self.restarted.append(True),
+            manifest_verifier=lambda m: m)
         with unittest.mock.patch.dict(os.environ, {"HOME": self.tmp.name}):
             self.assertEqual(up.check_once(), "up_to_date")
             dest = os.path.join(self.tmp.name, ".config", "nyangson",
@@ -627,9 +669,42 @@ class AutoUpdateTest(unittest.TestCase):
         up = relay_mod.SelfUpdater(
             self.relay, manifest_url="https://example.test/MANIFEST.json",
             target_path=self.target,
-            fetch=lambda url, max_bytes: files[url], restart=boom)
+            fetch=lambda url, max_bytes: files[url], restart=boom,
+            manifest_verifier=lambda m: m)
         self.assertEqual(up.check_once(), "restart_failed_rolled_back")
         self.assertIn(relay_mod.VERSION, self.target_text())
+        state = self.relay.autoupdate_state
+        self.assertEqual(state["previous_version"], relay_mod.VERSION)
+        self.assertEqual(state["new_version"], "9.9.9")
+        self.assertEqual(state["new_sha256"],
+                         hashlib.sha256(self.new_source).hexdigest())
+        self.assertIsNotNone(state["previous_sha256"])
+        self.assertIsNotNone(state["last_update_at"])
+        self.assertIsNotNone(state["rolled_back_at"])
+
+    def test_unsigned_manifest_rejected_by_default_verifier(self):
+        # 서명 필드가 없는 옛 MANIFEST는 새 릴레이가 거부한다.
+        files = {"https://example.test/MANIFEST.json":
+                 json.dumps(self.manifest()).encode("utf-8"),
+                 "https://example.test/relay.py": self.new_source}
+        up = relay_mod.SelfUpdater(
+            self.relay, manifest_url="https://example.test/MANIFEST.json",
+            target_path=self.target,
+            fetch=lambda url, max_bytes: files[url],
+            restart=lambda: self.restarted.append(True))
+        self.assertEqual(up.check_once(), "manifest_signature_invalid")
+        self.assertIn(relay_mod.VERSION, self.target_text())
+        self.assertEqual(self.restarted, [])
+
+    def test_forged_manifest_signature_rejected(self):
+        forged = self.manifest(
+            signature_alg="RS256",
+            signing_key_fingerprint=relay_mod.SIGNING_KEY_FINGERPRINT,
+            signed_payload_b64=base64.b64encode(b"{}").decode(),
+            signature_b64=base64.b64encode(b"\x01" * 384).decode())
+        self.assertIsNone(relay_mod.verify_manifest_signature(forged))
+        self.assertIsNone(relay_mod.verify_manifest_signature(
+            self.manifest()))  # 무서명
 
 
 class FetchProxyTest(unittest.TestCase):
@@ -735,7 +810,7 @@ class LiveStatusTest(unittest.TestCase):
             self.assertEqual(status["devices"][0]["device"], "test-phone")
             self.assertEqual(status["devices"][0]["apk_version"], "0.10.5")
             self.assertTrue(status["devices"][0]["online"])
-            health = relay.health()
+            health = relay.health(admin=True)
             self.assertEqual(health["online"], 1)
             self.assertIn("autoupdate", health)
             self.assertNotIn("devices", health)  # 상세는 관리자 전용
@@ -762,7 +837,7 @@ class LiveStatusTest(unittest.TestCase):
             self.assertTrue(out["ok"])
             self.assertEqual(out["device"]["apk_version"], "0.10.8")
             self.assertFalse(out["device"]["accessibility_enabled"])
-            health = relay.health()
+            health = relay.health(admin=True)
             summary = health["device_summary"]
             self.assertEqual(summary["online"], 1)
             self.assertEqual(summary["apk_version"], "0.10.8")
@@ -791,7 +866,7 @@ class LiveStatusTest(unittest.TestCase):
             relay.pair_new()
             c4 = relay.pair_new()
             relay.store.data["pairs"][c4["pair_id"]]["code_expires_at"] = time.time() - 1
-            health = relay.health()
+            health = relay.health(admin=True)
             self.assertEqual(health["online_devices"], 1)
             self.assertEqual(health["online"], 1)
             self.assertEqual(health["paired_devices"], 2)
@@ -820,7 +895,7 @@ class LiveStatusTest(unittest.TestCase):
             got = relay.task_next(pair, 0)
             self.assertEqual(got["status"], "delivered")
             pair["last_seen_at"] = time.time() - 180  # 작업 중 3분 무폴링
-            health = relay.health(lite=True)
+            health = relay.health(lite=True, admin=True)
             self.assertEqual(health["online_devices"], 1)
             self.assertTrue(health["device_summary"]["busy"])
             self.assertIsNotNone(health["device_summary"]["busy_since"])
@@ -828,7 +903,7 @@ class LiveStatusTest(unittest.TestCase):
             self.assertTrue(dev["online"]); self.assertTrue(dev["busy"])
             # 작업이 만료되면 다시 오프라인
             relay.store.data["tasks"][task["id"]]["expires_at"] = time.time() - 1
-            health = relay.health(lite=True)
+            health = relay.health(lite=True, admin=True)
             self.assertEqual(health["online_devices"], 0)
             self.assertFalse(health["device_summary"]["busy"])
 
@@ -968,7 +1043,7 @@ class BoardTest(unittest.TestCase):
         self.assertEqual(
             decrypt_board_pointer_v3(claimed["rendezvous_secret"], pointer),
             "https://new-tunnel.lhr.life")
-        health = relay.health()
+        health = relay.health(admin=True)
         self.assertTrue(health["board"]["enabled"])
         self.assertEqual(health["board"]["pairs_with_board"], 1)
         self.assertIsNotNone(health["board"]["last_published_at"])
@@ -1360,7 +1435,7 @@ class SecurityTest(unittest.TestCase):
         old = relay_mod.STATE_FILE
         relay_mod.STATE_FILE = state
         try:
-            health = relay.health()
+            health = relay.health(admin=True)
         finally:
             relay_mod.STATE_FILE = old
         self.assertEqual(health["supervisor"]["trouble"],
@@ -1513,6 +1588,241 @@ class PlaceholderUrlTest(unittest.TestCase):
         self.assertFalse(relay_mod.Relay._valid_https_url("https://relay.example.com"))
         self.assertFalse(relay_mod._public_health_ok("https://relay.example.com"))
         self.assertIsNone(relay_mod._clean_public_url("https://relay.example.com"))
+
+
+class SecurityP0Test(unittest.TestCase):
+    """P0: E2E 봉투, revoke/rotate/pairs, 마스킹/보관, 비콘 seq."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.data = os.path.join(self.tmp.name, "relay_data.json")
+        self.relay = relay_mod.Relay(self.data)
+        self.server = ThreadingHTTPServer(
+            ("127.0.0.1", 0), relay_mod.make_handler(self.relay))
+        self.base = "http://127.0.0.1:%d" % self.server.server_address[1]
+        self.thread = threading.Thread(target=self.server.serve_forever,
+                                       daemon=True)
+        self.thread.start()
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.tmp.cleanup()
+
+    def pair_e2e(self):
+        status, created = call(self.base, "POST", "/pair/new",
+                               {"relay_url": "https://relay.lhr.life"})
+        self.assertEqual(status, 201)
+        from urllib.parse import parse_qs, urlparse
+        query = parse_qs(urlparse(created["pairing_link"]).query)
+        pairing_secret = query["s"][0]
+        status, envelope = call(
+            self.base, "POST", "/pair/claim",
+            {"code": created["code"], "device": "e2e-phone",
+             "e2e_claim": 1})
+        self.assertEqual(status, 200, envelope)
+        self.assertEqual(envelope["e2e"], 1)
+        self.assertNotIn("device_token", json.dumps(envelope))
+        secret_bytes = hashlib.sha256(
+            pairing_secret.encode("utf-8")).digest()
+        claimed = relay_mod.e2e_decrypt_envelope(
+            envelope["pair_id"], secret_bytes, envelope, "claim")
+        self.assertTrue(claimed["device_token"])
+        self.assertTrue(claimed["rendezvous_secret"])
+        return created, claimed
+
+    def test_chacha20_poly1305_rfc8439_vector(self):
+        key = bytes.fromhex(
+            "808182838485868788898a8b8c8d8e8f"
+            "909192939495969798999a9b9c9d9e9f")
+        nonce = bytes.fromhex("070000004041424344454647")
+        aad = bytes.fromhex("50515253c0c1c2c3c4c5c6c7")
+        plaintext = (b"Ladies and Gentlemen of the class of '99: If I "
+                     b"could offer you only one tip for the future, "
+                     b"sunscreen would be it.")
+        ct = relay_mod.chacha20_poly1305_encrypt(key, nonce, plaintext, aad)
+        self.assertTrue(ct.hex().endswith(
+            "1ae10b594f09e26a7e902ecbd0600691"))
+        self.assertEqual(
+            relay_mod.chacha20_poly1305_decrypt(key, nonce, ct, aad),
+            plaintext)
+        forged = ct[:-1] + bytes([ct[-1] ^ 1])
+        with self.assertRaises(ValueError):
+            relay_mod.chacha20_poly1305_decrypt(key, nonce, forged, aad)
+
+    def test_e2e_task_result_hello_round_trip_and_forgery(self):
+        created, claimed = self.pair_e2e()
+        muse, device = created["muse_token"], claimed["device_token"]
+        secret = bytes.fromhex(claimed["rendezvous_secret"])
+        pair_id = claimed["pair_id"]
+        status, task = call(self.base, "POST", "/tasks",
+                            {"action": "snapshot"}, token=muse)
+        self.assertEqual(status, 201)
+        status, envelope = call(self.base, "GET", "/tasks/next?timeout=2",
+                                token=device,
+                                headers={"X-Nyangson-E2E": "1"})
+        self.assertEqual(status, 200)
+        self.assertEqual(envelope["e2e"], 1)
+        got = relay_mod.e2e_decrypt_envelope(pair_id, secret, envelope,
+                                             "task")
+        self.assertEqual(got["id"], task["id"])
+        card = "1234-5678-9012-3456"
+        result_body = {"ok": True,
+                       "result": {"snapshot": "card " + card}}
+        envelope = relay_mod.e2e_encrypt_envelope(
+            pair_id, secret, result_body, "result")
+        status, resp = call(
+            self.base, "POST", "/tasks/%s/result" % task["id"],
+            envelope, token=device, headers={"X-Nyangson-E2E": "1"})
+        self.assertEqual(status, 200, resp)
+        resp_obj = relay_mod.e2e_decrypt_envelope(pair_id, secret, resp,
+                                                  "result")
+        self.assertEqual(resp_obj["status"], "done")
+        # 저장 전 마스킹: Muse가 읽는 결과에 카드 원본이 없다.
+        status, done = call(self.base, "GET", "/tasks/" + task["id"],
+                            token=muse)
+        self.assertNotIn(card, json.dumps(done))
+        self.assertIn("************3456", json.dumps(done))
+        # hello 봉투 왕복
+        hello_env = relay_mod.e2e_encrypt_envelope(
+            pair_id, secret, {"apk_version": "0.10.24"}, "hello")
+        status, resp = call(self.base, "POST", "/hello", hello_env,
+                            token=device, headers={"X-Nyangson-E2E": "1"})
+        self.assertEqual(status, 200, resp)
+        hello = relay_mod.e2e_decrypt_envelope(pair_id, secret, resp,
+                                               "hello")
+        self.assertTrue(hello["ok"])
+        # 위조 봉투는 400, 평문 폴백 없음
+        status, task2 = call(self.base, "POST", "/tasks",
+                             {"action": "snapshot"}, token=muse)
+        call(self.base, "GET", "/tasks/next?timeout=2", token=device)
+        forged = relay_mod.e2e_encrypt_envelope(
+            pair_id, secret, {"ok": True, "result": {}}, "result")
+        raw = bytearray(base64.b64decode(forged["ct"]))
+        raw[0] ^= 1
+        forged["ct"] = base64.b64encode(bytes(raw)).decode()
+        status, body = call(
+            self.base, "POST", "/tasks/%s/result" % task2["id"],
+            forged, token=device, headers={"X-Nyangson-E2E": "1"})
+        self.assertEqual(status, 400)
+        self.assertEqual(body["error"], "e2e_decrypt_failed")
+        # E2E 헤더인데 평문 결과도 거부
+        status, body = call(
+            self.base, "POST", "/tasks/%s/result" % task2["id"],
+            {"ok": True, "result": {}}, token=device,
+            headers={"X-Nyangson-E2E": "1"})
+        self.assertEqual(status, 400)
+
+    def test_rotate_and_revoke_and_pairs(self):
+        created, claimed = self.pair_e2e()
+        device = claimed["device_token"]
+        secret = bytes.fromhex(claimed["rendezvous_secret"])
+        status, envelope = call(self.base, "POST", "/pair/rotate", {},
+                                token=device,
+                                headers={"X-Nyangson-E2E": "1"})
+        self.assertEqual(status, 200, envelope)
+        rotated = relay_mod.e2e_decrypt_envelope(
+            claimed["pair_id"], secret, envelope, "hello")
+        self.assertNotEqual(rotated["device_token"], device)
+        self.assertNotEqual(rotated["rendezvous_secret"],
+                            claimed["rendezvous_secret"])
+        # 옛 토큰 즉시 무효, 새 토큰 유효
+        status, _ = call(self.base, "POST", "/hello", {}, token=device)
+        self.assertEqual(status, 401)
+        status, _ = call(self.base, "POST", "/hello", {},
+                         token=rotated["device_token"])
+        self.assertEqual(status, 200)
+        # 관리자 목록 (루프백, 관리자 토큰 미설정 릴레이)
+        status, listing = call(self.base, "GET", "/pairs")
+        self.assertEqual(status, 200)
+        self.assertEqual(len(listing["pairs"]), 1)
+        entry = listing["pairs"][0]
+        self.assertEqual(entry["pair_id"], claimed["pair_id"])
+        self.assertTrue(entry["online"])
+        self.assertIsNotNone(listing["last_pair_created_at"])
+        self.assertIsNotNone(listing["last_pair_claimed_at"])
+        # 기기 토큰으로 자기 페어링 폐기
+        status, body = call(self.base, "POST", "/pair/revoke", {},
+                            token=rotated["device_token"])
+        self.assertEqual(status, 200, body)
+        status, _ = call(self.base, "POST", "/hello", {},
+                         token=rotated["device_token"])
+        self.assertEqual(status, 401)
+        status, listing = call(self.base, "GET", "/pairs")
+        self.assertEqual(listing["pairs"], [])
+
+    def test_pairs_cleanup_and_admin_revoke(self):
+        created, claimed = self.pair_e2e()
+        with self.relay.store.lock:
+            pair = self.relay.store.data["pairs"][claimed["pair_id"]]
+            pair["last_seen_at"] = time.time() - 91 * 86400
+            self.relay.store.save_locked()
+        # 만료 미claim도 함께 정리
+        self.relay.pair_new()
+        with self.relay.store.lock:
+            for pair in self.relay.store.data["pairs"].values():
+                if not pair.get("device_token_hash"):
+                    pair["code_expires_at"] = time.time() - 1
+            self.relay.store.save_locked()
+        status, body = call(self.base, "POST", "/pairs/cleanup", {})
+        self.assertEqual(status, 200, body)
+        self.assertEqual(body["deleted"], 2)
+        # 관리자 revoke by pair_id
+        created2, claimed2 = self.pair_e2e()
+        status, body = call(self.base, "POST", "/pair/revoke",
+                            {"pair_id": claimed2["pair_id"]})
+        self.assertEqual(status, 200, body)
+        self.assertIsNone(self.relay.pair_for_device(
+            claimed2["device_token"]))
+
+    def test_masking_and_retention_cleanup(self):
+        rrn = "900101-" + "1" + "234567"
+        masked = relay_mod.mask_sensitive(
+            {"text": "rrn " + rrn + " card 1234567890123456 "
+                     "phone 010-1234-5678",
+             "nested": ["1234 5678 9012 345"]})
+        self.assertNotIn(rrn, json.dumps(masked))
+        self.assertIn("900101-*******", masked["text"])
+        self.assertIn("************3456", masked["text"])
+        self.assertIn("010-1234-5678", masked["text"])  # 11자리는 유지
+        self.assertEqual(masked["nested"], ["***********2345"])
+        created, claimed = self.pair_e2e()
+        pair = self.relay.pair_for_muse(created["muse_token"])
+        task, err = self.relay.task_create(pair, {"action": "snapshot"})
+        self.assertIsNone(err)
+        device_pair = self.relay.pair_for_device(claimed["device_token"])
+        self.relay.task_next(device_pair, 0)
+        self.relay.task_result(device_pair, task["id"],
+                               {"ok": True, "result": {"x": "y"}})
+        cp = self.relay.checkpoint_create(
+            device_pair, {"question": "q", "snapshot": {"t": "screen"}})
+        now = time.time()
+        with self.relay.store.lock:
+            old = self.relay.store.data["tasks"][task["id"]]
+            old["completed_at"] = now - 8 * 86400
+            self.relay.store.data["checkpoints"][cp["id"]][
+                "created_at"] = now - 2 * 86400
+            self.relay.store.save_locked()
+        out = self.relay.cleanup_once(now=now)
+        self.assertEqual(out["deleted_tasks"], 1)
+        self.assertEqual(out["deleted_checkpoints"], 1)
+        self.assertNotIn(task["id"], self.relay.store.data["tasks"])
+
+    def test_beacon_seq_monotonic_across_reload(self):
+        created, claimed = self.pair_e2e()
+        pointer, err = self.relay.rendezvous_pointer(
+            "https://relay.lhr.life", claimed["pair_id"])
+        self.assertIsNone(err)
+        first = pointer["seq"]
+        self.assertGreaterEqual(first, int(time.time() * 1000) - 5000)
+        # 릴레이 재시작(같은 데이터 파일) 후에도 seq 단조 증가
+        relay2 = relay_mod.Relay(self.data)
+        pointer2, err = relay2.rendezvous_pointer(
+            "https://relay2.lhr.life", claimed["pair_id"])
+        self.assertIsNone(err)
+        self.assertGreater(pointer2["seq"], first)
+        # 상태 파일이 초기화돼도 시간 하한으로 옛 seq보다 크다
+        pair = {"rendezvous_seq": 0}
+        self.assertGreater(relay_mod.Relay._next_seq(pair), first - 5000)
 
 
 if __name__ == "__main__":

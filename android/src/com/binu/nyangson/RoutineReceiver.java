@@ -18,7 +18,7 @@ public class RoutineReceiver extends BroadcastReceiver {
             RoutineScheduler.scheduleAll(app);
             if (Intent.ACTION_BOOT_COMPLETED.equals(action)) {
                 // page2: 페어링해둔 폰은 무선디버깅을 스스로 다시 켜고 재접속한다.
-                BoosterReceiver.scheduleBootRecovery(app);
+                BoosterBridge.scheduleBootRecovery(app);
             }
             return;
         }

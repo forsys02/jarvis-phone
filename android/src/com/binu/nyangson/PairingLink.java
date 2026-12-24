@@ -32,6 +32,8 @@ final class PairingLink {
         final boolean insecureRelay;
         /** http 등 https가 아닌 랑데부 주소가 링크에 있었다. */
         final boolean insecureRendezvous;
+        /** 일회성 E2E claim 비밀(&s=). 저장하지 않고 claim 복호화에만 쓴다. */
+        final String claimSecret;
         Parsed(String relayUrl, String code) {
             this(relayUrl, code, null, false, false);
         }
@@ -40,11 +42,18 @@ final class PairingLink {
         }
         Parsed(String relayUrl, String code, String rendezvousUrl,
                boolean insecureRelay, boolean insecureRendezvous) {
+            this(relayUrl, code, rendezvousUrl, insecureRelay,
+                    insecureRendezvous, null);
+        }
+        Parsed(String relayUrl, String code, String rendezvousUrl,
+               boolean insecureRelay, boolean insecureRendezvous,
+               String claimSecret) {
             this.relayUrl = relayUrl;
             this.code = code;
             this.rendezvousUrl = rendezvousUrl;
             this.insecureRelay = insecureRelay;
             this.insecureRendezvous = insecureRendezvous;
+            this.claimSecret = claimSecret;
         }
     }
 
@@ -58,6 +67,8 @@ final class PairingLink {
             Pattern.compile("[?&]relay=([^&\\s]+)");
     private static final Pattern QUERY_RENDEZVOUS_RE =
             Pattern.compile("[?&](?:rendezvous|pointer)=([^&\\s]+)");
+    private static final Pattern QUERY_SECRET_RE =
+            Pattern.compile("[?&]s=([^&\\s]+)");
 
     private PairingLink() {}
 
@@ -125,6 +136,12 @@ final class PairingLink {
         if (rm.find()) relay = decode(rm.group(1));
         Matcher cm = QUERY_CODE_RE.matcher(text);
         if (cm.find()) code = cm.group(1);
+        String claimSecret = null;
+        Matcher sm = QUERY_SECRET_RE.matcher(text);
+        if (sm.find()) {
+            claimSecret = stripTrailing(decode(sm.group(1)).trim());
+            if (claimSecret.isEmpty()) claimSecret = null;
+        }
 
         if (relay == null) {
             // 문장 속 주소들 중 https를 우선한다. http만 있으면 그대로
@@ -160,7 +177,7 @@ final class PairingLink {
         boolean insecureRendezvous = rendezvous != null && !rendezvous.isEmpty()
                 && !isHttpsUrl(rendezvous);
         return new Parsed(relay, code, rendezvous,
-                insecureRelay, insecureRendezvous);
+                insecureRelay, insecureRendezvous, claimSecret);
     }
 
     private static String stripTrailing(String s) {

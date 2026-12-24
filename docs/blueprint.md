@@ -1,7 +1,7 @@
-# 냥손 자비스 — 설계도 (단계1, 관제 안내 0.10.37)
+# 냥손 자비스 — 설계도 (단계1, 관제 안내 0.10.38)
 
-구성요소 버전 — APK **0.10.24** · 릴레이 **0.10.30** · 관제 공간 안내 **0.10.37** · 프로토콜 **1.0**. 숫자는 서로 같을 필요가 없고 바뀐 것만 올린다. 관제 메뉴 안내는 안내 버전이 바뀔 때만 공간을 갱신한다.
-버전 원본은 루트 `versions.json`, 전파는 `tools/sync_versions.py`다. 최신 대조는 `docs/MANIFEST.json`의 구성요소별 필드와 릴레이 `GET /health`로 한다. 표시가 뒤처져 보여도 APK 해시가 일치하면 그 APK로 진행하고, 멈추는 경우는 MANIFEST와 APK 해시가 서로 다를 때만이다.
+구성요소 버전 — APK **0.11.0** · 릴레이 **0.10.31** · 관제 공간 안내 **0.10.38** · 프로토콜 **1.0**. 숫자는 서로 같을 필요가 없고 바뀐 것만 올린다. 관제 메뉴 안내는 안내 버전이 바뀔 때만 공간을 갱신한다.
+버전 원본은 루트 `versions.json`, 전파는 `tools/sync_versions.py`다. 최신 대조는 서명 검증된 `docs/MANIFEST.json`의 구성요소별 필드와 관리자 토큰으로 로컬 조회한 릴레이 상태로 한다(공개 health는 최소 정보만). 표시가 뒤처져 보여도 APK 해시가 일치하면 그 APK로 진행하고, 멈추는 경우는 MANIFEST와 APK 해시가 서로 다를 때만이다.
 
 폰+Muse만으로 폰을 맡기는 하이브리드 구조의 단계1 설계도.
 공간(Space)은 관제판, APK(냥손)는 손, 릴레이는 신경, Muse는 뇌다.
@@ -30,21 +30,40 @@
 - snapshot: 현재 화면 구조(노드·라벨·클릭 가능 영역)를 읽어 Muse에 반환.
 - 승인 후 탭 1회: Muse가 계획 카드를 공간에 띄우고, 사용자가 승인한 뒤에만
   `tap` 작업을 릴레이에 넣는다.
-- 위험 가드(해제 불가): 허용 액션은 health capabilities 카탈로그의 화면+시스템+루틴+파일 액션뿐. `type`은 비밀번호 칸·위험 라벨 칸 차단, batch는 단계마다 검증. 구매/결제/삭제/송금/
+- 위험 가드(해제 불가): 허용 액션은 관리자 토큰으로 로컬 조회한 capabilities 카탈로그(공개 health에는 상세 없음)의 화면+시스템+루틴+파일 액션뿐. `type`은 비밀번호 칸·위험 라벨 칸 차단, batch는 단계마다 검증. 구매/결제/삭제/송금/
   비밀번호/인증번호 라벨 탭과 비밀번호 칸 탭은 릴레이가 `403`으로 거부한다.
 - 작업 허가증: 대상 앱 패키지, 허용 액션, 만료 시간(기본 10분), 멱등 키.
   만료된 작업은 실행하지 않고 보고한다(늦은 실행 방지).
 - 사용자 현전: 화면 켜짐+잠금 해제+작업 중 상시 알림+떠 있는 중지 버튼.
   접근성을 끄면 즉시 무력화되는 것이 킬 스위치다.
 
+## P0 보안 설계·마이그레이션 (관제 안내)
+
+- **서명 교체**: 새 릴리스 서명 키는 저장소 밖에 있고 옛 공개 키스토어는 폐기됐다(옛 키스토어가 git 히스토리에 남아 교체 필수). 기존 설치본은 서명이 달라 덮어쓰기 업데이트 불가 → 삭제 후 재설치+접근성 재활성화+재페어링 필요. 릴레이 데이터·페어링 기록은 VM에 남지만 폰 토큰은 재페어링으로 새로 발급된다.
+- **MANIFEST 서명**: RSA-3072, 공개키 DER SHA256 지문 `25528c1463c93d5620cc378aa59ec54338780c44fd97060206018412a1dcdb1e` (README·설치 페이지에 별도 게시). 해시만으로는 같은 출처 변조를 못 막으므로 서명 검증 후 해시 대조. 재현 빌드 검증은 `tools/verify_apk.py` + 소스 재빌드 해시 비교.
+- **공개 health 최소화·마이그레이션 순서**: 관제 공간은 백엔드가 관리자 토큰으로 로컬 릴레이(127.0.0.1)를 조회한다. **공간을 먼저 갱신한 뒤 릴레이가 자동업데이트**되는 순서로 마이그레이션한다. 순서가 반대면 상태 카드 확인 실패 표시가 나올 수 있다.
+- **E2E 봉투 암호화**: 작업·결과·snapshot은 페어링 비밀 기반 ChaCha20-Poly1305로 터널 구간 평문을 막는다. 단 릴레이 VM은 복호화 위치라 VM 운영자/Muse는 내용을 본다. 페어링 claim 응답도 일회성 비밀로 암호화된다.
+- **폰 쪽**: 민감 액션 확인 다이얼로그(기본 ON), 감사 로그, 연결 폐기/킬 스위치, 토큰 회전, 민감 앱(은행·인증·결제) 하드 차단, 기능별 토글.
+- **릴레이 쪽**: `/pair/revoke`, `/pair/rotate`, 관리자용 페어링 목록·옛 페어링 정리(90일), 결과 보관 TTL·마스킹, 토큰 발급/claim 시각 관리자 상태 표시.
+- **승인 분리**: 핵심 설치(손+릴레이+관제)와 선택 항목(VM 웹드라이브, page2 부스터, 파일 폴더 허용, 스크립트 카탈로그 실행)은 분리해 각각 승인받는다. 한 번 승인해 단계마다 묻지 않는 것은 핵심 범위 안에서만 유효하고 범위 확장 시 재승인한다. VM 웹드라이브·page2 부스터는 기본 설치·완료 게이트에 넣지 않으며, page2는 기본 APK에 없고 별도 부스터 APK/승인이 필요하다.
+- **공유 fail-closed**: ⚠️ 공간을 공유하면 페어링 발급·승인 버튼이 위험하다(상시 경고). 공유 상태에서는 소유자만 발급·승인 가능하게 막고, 공유 전 페어링 링크·QR 제거를 체크한다.
+- **다운로드 검증**: 내려받아 실행하는 파일은 출처 고정 + 서명 MANIFEST 해시(bootstrap_sha256/supervisor_sha256) 일치 시에만 실행, 실패 시 실행 금지. dufs는 별도 opt-in 후 공식 릴리스 주소·버전 고정 + 공식 체크섬 대조 일치 시에만 실행한다.
+- **주소 단일 원본**: 상태 파일 `relay-state.json`이 단일 원본이고 옛 `tunnel-url.txt`는 삭제한다.
+
+### 기존 설치 마이그레이션 순서 (척척이 같은 기존 설치 포함)
+
+1. 관제 공간 먼저 갱신(관리자 토큰 로컬 조회 반영) → 2. 릴레이 자동업데이트 확인(필요 시 bootstrap은 서명 MANIFEST bootstrap_sha256 검증 후에만 실행), 관리자 페어링 목록·발급/claim 시각 확인, 90일 지난 옛 페어링 정리 → 3. 폰 기존 앱 삭제 후 새 APK 재설치(서명 지문·해시 검증) → 4. 접근성 재활성화+배터리 예외 → 5. 재페어링(폰 토큰 새로 발급, 옛 연결은 `/pair/revoke`, 필요 시 `/pair/rotate`) → 6. 첫 snapshot 확인, 옛 `tunnel-url.txt` 삭제 → 7. 웹드라이브·부스터·파일 폴더·스크립트는 각각 별도 opt-in 승인 후에만 재개.
+
 ## 릴레이 API 요약
 
 자세한 내용은 `relay/README.md`.
 
-- `POST /pair/new {relay_url}` → `{code, muse_token, pairing_link, pairing_text}` / `POST /pair/claim {code, device}` → `{device_token}`
+- `POST /pair/new {relay_url}` → `{code, muse_token, pairing_link, pairing_text}` / `POST /pair/claim {code, device}` → 일회성 비밀로 암호화된 claim 응답(기기 토큰)
+- `POST /pair/revoke` 연결 폐기 / `POST /pair/rotate` 토큰 회전 / 관리자용 페어링 목록·90일 지난 옛 페어링 정리 / 토큰 발급·claim 시각은 관리자 상태에 표시
+- 공개 health는 최소 정보만. 상세 상태·capabilities는 관제 백엔드가 관리자 토큰으로 로컬 릴레이(127.0.0.1)를 조회한다
 - `POST /hello` (폰 광고 패킷: 실행/활성화 터치/접근성 변경 즉시 버전·접근성 상태 보고) → health `device_summary`에 반영
 - `POST /tasks` (muse) → 작업 등록(멱등 키), `GET /tasks/next?timeout=5` (폰 롱폴링)
-- `POST /tasks/{id}/result` (폰), `GET /tasks/{id}?timeout=10` (muse, 조건변수 롱폴링 — 짧게 폴링 금지), `GET /health` (`relay_version`·`space_version`·`protocol_version`·`online`·`autoupdate`·`update_manifest_url` 포함), `GET /status` (관리자 전용: 폰별 마지막 접속·온라인·보고된 앱 버전·자동 업데이트 상태)
+- `POST /tasks/{id}/result` (폰), `GET /tasks/{id}?timeout=10` (muse, 조건변수 롱폴링 — 짧게 폴링 금지), `GET /health` (공개 최소 정보만), 관리자 전용 로컬 조회(127.0.0.1, 관리자 토큰: 폰별 마지막 접속·온라인·보고된 앱 버전·자동 업데이트 상태·capabilities)
 - 체크포인트: `GET /checkpoints?timeout=10`, `GET /checkpoints/{id}?timeout=5` 롱폴링
 - 토큰은 해시만 저장, JSON 파일 영속, 포트/경로는 환경변수.
 
@@ -72,9 +91,10 @@
    - **조회 실패 시 강제 규칙 (예외 없음)**: health/MANIFEST 조회가 실패한 순간 상태 카드는 실패 상태로 전환한다. ① 제목은 반드시 `○ 확인 실패 · <폰 이름>`으로 시작하고 제목·카드 어디에도 "온라인" 단어를 쓰지 않는다(온라인 수는 마지막 줄에서 흐리게만). ② 버전 줄의 ✓를 전부 제거한다(확인 성공 전 ✓ 절대 금지, 옛 버전 숫자는 `--text-dim` 흐리게). ③ `마지막 기록 HH:MM · 지금 확인 실패`를 주황 경고 칩으로 분리해 한 줄로 보여준다. ④ 온라인 점은 초록이 아니라 회색으로 바꾼다. 금지 예시: 제목 `● 온라인 · Redmi` 아래 `9분 전 기록·지금 확인 실패`와 버전 ✓를 함께 두는 것 — 실패했는데 온라인·최신처럼 보이는 이 조합이 실제로 발생해 금지한다(2026-12-24). 조회가 다시 성공하면 그때 온라인 제목·✓를 복원한다.
    - **마지막 줄 (작게)**: `현재주소 <URL> [복사] · 온라인 N/페어링 M · 대기 K`. '연결된 폰'은 online_devices(최근 90초 접속 또는 작업 실행 중)만 세고 paired_devices/pairs 누적을 연결 수로 쓰지 않는다. 대기 작업이 0이면 `대기 0`도 생략한다.
    - **넣지 않는 것**: health 확인 시각(실패·오래된 기록일 때만), 폰 마지막 접속(온라인이면 생략), 마지막 작업 시각(진행/결과 카드에서만), 랑데부 기록 없음(퀵터널일 때만 경고로), 자동 업데이트 상태(실패·옛 릴레이일 때만), 같은 버전·연결 상태의 재표시.
-   - **조회 방식 (lite health 필수)**: 상태 카드는 전체 `/health`(capabilities 약 13KB 포함)가 아니라 `GET /health?lite=1`(버전·온라인·앱 버전·접근성·public_url·board·supervisor trouble만)을 쓴다. 퀵터널 지연이 겹치면 전체 health 응답이 약 10초까지 걸려(2026-12-24 실측) 짧은 타임아웃에서 정상인데도 확인 실패로 보인다. 조회 타임아웃은 최소 15초로 잡고, 실패하면 상태 파일 `public_url`을 다시 읽어 주소가 바뀌었으면 새 주소로 재시도하고, 그래도 실패하면 랑데부 비콘 광고에서 새 주소를 찾아(서명검증+복호화, 비밀은 백엔드만) lite health를 조회한다. 광고 주소로 성공하면 기록 주소를 그 주소로 갱신 저장하고, 광고까지 실패할 때만 확인 실패 규칙으로 전환한다. 기록 주소는 캐시일 뿐 원본이 아니다. 기능 카탈로그([기능 확인])만 전체 `/health` capabilities를 읽는다. 기록 주소 조회가 그래도 실패하면 확인 실패로 확정하기 전에 비콘 광고에서 새 주소를 찾아라: 공간 백엔드(소유자 인증)가 로컬 릴레이 health/status의 board 정보와 상태 파일로 광고 칸(rendezvous_url)을 얻어 공개 읽기로 광고를 가져오고, 서명·복호화 검증(기존 v3 규격, 비밀은 백엔드만 읽고 공간에 노출 금지)을 통과한 주소로 lite health를 조회한다. 광고 주소로 성공하면 그 주소를 현재 주소로 채택한다.
-   - 데이터는 열 때와 보이는 동안 30초마다 lite health `device_summary`+MANIFEST를 다시 읽은 지금 값이다. 냥손은 실행·활성화 터치·접근성 변경 때 POST /hello 광고 패킷을 스스로 보내므로, 관제는 저장 기록을 현재값처럼 보여주지 않는다. 공개 프록시 허용목록에는 POST /hello(기기 토큰)와 GET /identity(신원 증명, 토큰 없음)를 열고 pair/new·status는 열지 않는다. 폰은 토큰을 보내기 전에 GET /identity 신원 증명(HMAC)을 확인해 터널 주소가 재활용된 가짜 릴레이에 토큰을 주지 않고, 랑데부 비콘은 v3(페어링별 비밀 분리, relay_data와 별도 0600 비밀 파일)만 받는다. 공개 프록시 허용목록에 GET /identity(토큰 없음)도 연다. 비밀 파일(relay_data.json.secrets.json)은 백업·VM 복구 시 relay_data와 함께 챙긴다.
-2. **페어링 카드**: “한 번에 연결 링크 발급” 버튼 → `pairing_link`를 큰 연결 버튼(탭하면 냥손 자동 연결)+복사 버튼+같은 링크 QR+남은 시간으로 표시. URL과 8자리 코드를 따로 보여주거나 입력하게 하지 않는다. 사용자가 입력해야 하는 모든 값은 복사 버튼으로 제공한다.
+   - **조회 방식 (관리자 토큰 로컬 조회 필수, 공개 health 최소화)**: 공개 health는 최소 정보만 내므로, 상태 카드는 공개 health를 직접 조회하지 않고 공간 백엔드가 관리자 토큰으로 로컬 릴레이(127.0.0.1)를 조회한 값을 쓴다(버전·온라인·앱 버전·접근성·public_url·board·supervisor trouble). 퀵터널 지연이 겹치면 전체 health 응답이 약 10초까지 걸려(2026-12-24 실측) 짧은 타임아웃에서 정상인데도 확인 실패로 보인다. 조회 타임아웃은 최소 15초로 잡고, 실패하면 상태 파일 `public_url`을 다시 읽어 주소가 바뀌었으면 새 주소로 재시도하고, 그래도 실패하면 랑데부 비콘 광고에서 새 주소를 찾아(서명검증+복호화, 비밀은 백엔드만) 관리자 토큰으로 로컬 릴레이 상태를 조회한다. 광고 주소로 성공하면 기록 주소를 그 주소로 갱신 저장하고, 광고까지 실패할 때만 확인 실패 규칙으로 전환한다. 기록 주소는 캐시일 뿐 원본이 아니다. 기능 카탈로그([기능 확인])만 관리자 토큰으로 로컬 조회한 capabilities를 읽는다. 기록 주소 조회가 그래도 실패하면 확인 실패로 확정하기 전에 비콘 광고에서 새 주소를 찾아라: 공간 백엔드(소유자 인증)가 로컬 릴레이 health/status의 board 정보와 상태 파일로 광고 칸(rendezvous_url)을 얻어 공개 읽기로 광고를 가져오고, 서명·복호화 검증(기존 v3 규격, 비밀은 백엔드만 읽고 공간에 노출 금지)을 통과한 주소로 관리자 토큰으로 로컬 릴레이 상태를 조회한다. 광고 주소로 성공하면 그 주소를 현재 주소로 채택한다.
+   - 데이터는 열 때와 보이는 동안 30초마다 공간 백엔드가 관리자 토큰으로 로컬 릴레이(127.0.0.1)를 조회한 `device_summary`+MANIFEST를 다시 읽은 지금 값이다. 냥손은 실행·활성화 터치·접근성 변경 때 POST /hello 광고 패킷을 스스로 보내므로, 관제는 저장 기록을 현재값처럼 보여주지 않는다. 공개 프록시 허용목록에는 POST /hello(기기 토큰)와 GET /identity(신원 증명, 토큰 없음)를 열고 pair/new·status는 열지 않는다. 폰은 토큰을 보내기 전에 GET /identity 신원 증명(HMAC)을 확인해 터널 주소가 재활용된 가짜 릴레이에 토큰을 주지 않고, 랑데부 비콘은 v3(페어링별 비밀 분리, relay_data와 별도 0600 비밀 파일)만 받는다. 공개 프록시 허용목록에 GET /identity(토큰 없음)도 연다. 비밀 파일(relay_data.json.secrets.json)은 백업·VM 복구 시 relay_data와 함께 챙긴다.
+2. **공유 fail-closed 경고 (상시)**: ⚠️ 공간을 공유하면 페어링 발급·승인 버튼이 위험하다는 경고를 관제에 상시 표시한다. 공유 상태에서는 페어링 발급·작업 승인을 소유자만 할 수 있게 막고(fail-closed), 공유 전에는 페어링 링크·QR을 제거했는지 체크한다.
+   **페어링 카드**: “한 번에 연결 링크 발급” 버튼 → `pairing_link`를 큰 연결 버튼(탭하면 냥손 자동 연결)+복사 버튼+같은 링크 QR+남은 시간으로 표시. URL과 8자리 코드를 따로 보여주거나 입력하게 하지 않는다. 사용자가 입력해야 하는 모든 값은 복사 버튼으로 제공한다.
    코드는 발급 응답으로 한 번만 보이고, 만료/사용 후에는 다시 발급받게 한다.
    muse_token 같은 비밀값은 공간에 표시·저장하지 않는다.
 3. **승인 카드**: 작업 실행 전 계획 표시 — 대상 앱, 할 일 한 줄, 누를 버튼 라벨,
@@ -94,7 +114,7 @@
    백업 후 원자 교체하고 스스로 재시작한다(실패하면 옛 파일 그대로,
    `RELAY_AUTOUPDATE=0`으로 끌 수 있음). 상태 카드는 열 때와 보이는 동안
    30초마다 health(가능하면 관리자 `GET /status` 상세)+MANIFEST를 다시 읽어
-   지금 값을 보여주고, 기능 카탈로그도 health capabilities를 그대로 렌더링해
+   지금 값을 보여주고, 기능 카탈로그도 관리자 토큰으로 로컬 조회한 capabilities를 그대로 렌더링해
    공간 코드 수정 없이 따라간다. 폰 앱 버전은 냥손이 폴링마다 실제 설치
    버전을 보고한 값으로 자동 대조한다. [업데이트 확인] 버튼은 즉시 다시
    읽는 새로고침으로만 두고, 전부 최신이면 "최신이에요" 한 줄만 보여준다.
@@ -102,39 +122,19 @@
    본인이 직접 누른다. 공간 껍데기(레이아웃) 자체는 자동 교체되지 않으므로
    안내 버전이 바뀐 경우에만 아래 갱신 절차를 한 번 거친다. 자동 업데이트가
    없는 옛 릴레이(0.10.3 이하)도 수동으로 파일만 바꾸는 게 아니라
-   `bootstrap_relay.py` 한 줄 실행으로 끌어올린다(아래 완료 조건).
+   `bootstrap_relay.py`(고정 출처 다운로드 후 서명 검증된 MANIFEST bootstrap_sha256와 SHA-256 일치 시에만 실행, 실패 시 실행 금지) 실행으로 끌어올린다(아래 완료 조건).
 
    **완료 조건(필수 게이트)**: 설치·업데이트·공간 갱신 어느 경우든, MANIFEST를
    읽고 릴레이 health의 `relay_version`이 MANIFEST `relay_version`과
    일치하는지 실측한다. 다르면 자동 업데이트를 기다리지 말고
-   `curl -fsSL https://forsys02.github.io/jarvis-phone/bootstrap_relay.py -o /tmp/bootstrap_relay.py && python3 /tmp/bootstrap_relay.py --relay-url <현재 공개 릴레이 주소>`
+   `고정 출처 https://forsys02.github.io/jarvis-phone/bootstrap_relay.py 에서 /tmp/bootstrap_relay.py로 내려받은 뒤 서명 검증된 MANIFEST의 bootstrap_sha256와 SHA-256이 일치할 때만 python3 /tmp/bootstrap_relay.py --relay-url <현재 공개 릴레이 주소>`
    를 실행해 교체·재시작한 뒤 health 버전을 다시 실측한다. 일치하기 전에는
    "업데이트 완료"라고 말하지 않는다. 공개 주소가 퀵터널이면 랑데부 비콘 송출(health.board·
    board_published_at)를 확인해야 완료다. 여기에 keepalive 크론
    `nyangson-keepalive`(Muse 런타임 예약 작업, 1분) 존재 확인이 포함된다.
    없으면 설계도 본문 그대로 만들고, OS crontab `install-cron`으로 대신했다고
    판단하지 않는다.
-8. **VM 웹드라이브 광고 카드 (설치 주소·초대코드 카드 위)**: Muse VM에 Rust 작은 파일서버
-   dufs를 홈 폴더에 설치해 WebDAV로 연다. 카드·버튼 이름은 "VM 웹드라이브"로
-   하고, "Muse가 만든 파일을 폰·PC에서 바로 여는 내 전용 드라이브"라는
-   광고 한 줄을 카드 맨 위에 보여준다.
-   하고, PC 쪽 파일서버 카드가 있으면 이름은 "dufs"가 아니라 "PC 웹다브"로
-   한다. 폰/PC 파일 앱(Solid Explorer 등)과 브라우저에서 VM 파일
-   (your_files·uploads)을 바로 열고 올릴 수 있다고 한 줄로 알리고,
-   [VM 웹드라이브 열기] 버튼과 주소·아이디·비밀번호 복사 버튼을 한 단위로
-   보여준다. 열기 버튼은 아이디·비밀번호 입력 없이 바로 접속돼야 한다:
-   클릭 즉시 빈 새 탭을 열고(팝업 차단 방지), 소유자 인증 API
-   `POST /api/vm-dav/open`으로 5분짜리 서명 링크를 받아 그 탭을 링크로
-   보낸다. 게이트웨이는 서명을 확인해 HttpOnly 세션 쿠키(30일)를 심고
-   깨끗한 주소로 리다이렉트한 뒤, 쿠키 요청에는 dufs 기본인증을 서버
-   쪽에서 대신 넣는다. 비밀번호를 주소에 박지 않는다. 발급 실패 시 빈
-   탭을 닫고 오류를 보여준다. 주소는 릴레이와 같은 고정 주소 아래
-   `/vm-dav/` 경로로 두고(예: `https://<고정주소>/vm-dav/`), dufs는
-   127.0.0.1 전용 포트+기본인증으로만 열고 게이트웨이가 프록시한다.
-   비밀번호는 공간 코드에 박지 말고 소유자 인증 API로만 받아 복사하게 한다.
-   공유 루트는 전용 폴더(your_files·uploads 등)만 열고 홈 전체·비밀 파일은
-   열지 않는다. VM 교체에도 바이너리·설정·루트가 홈 폴더에 남아 watchdog이
-   되살리게 기록한다.
+8. **VM 웹드라이브 — 기본 설치 아님, 별도 opt-in 승인 후에만**: VM 웹드라이브(dufs)는 기본 설치 계획·공간 생성 프롬프트·완료 게이트에 포함하지 않는다. 핵심 설치(손+릴레이+관제) 승인과 분리해 사용자가 별도 opt-in 승인한 뒤에만 카드와 설치를 추가하고, 승인 전에는 카드·버튼·비밀번호 복사 UI를 만들지 않는다(미사용 UI 무점유). 승인 후에는 dufs 공식 릴리스 주소·버전을 고정하고, 설치하는 Muse가 공식 릴리스 체크섬과 내려받은 파일의 SHA-256을 대조해 일치할 때만 실행한다(불일치·확인 불가면 실행 금지). 그 뒤에만 홈 폴더에 설치해 상태 파일 public_url 아래 `/vm-dav/`로 열고, 공유 루트는 전용 폴더(your_files·uploads 등)만 열어 홈 전체·비밀 파일은 열지 않는다. [VM 웹드라이브 열기] 버튼은 소유자 인증 API `POST /api/vm-dav/open` 서명 링크+세션 쿠키로 접속하고 비밀번호를 주소·공간 코드에 박지 않는다. PC 쪽 파일서버 카드가 별도로 승인돼 있으면 이름은 "dufs"가 아니라 "PC 웹다브"로 한다. VM 교체에도 바이너리·설정·루트가 홈 폴더에 남아 watchdog이 되살리게 기록한다.
 9. **냥손 설치 주소 광고 카드 (초대코드 카드 바로 위)**: 관제 최하단에서
    초대코드 카드 바로 위에만 둔다. "🐾 친구에게 이 주소를 주고 자기 Muse에게
    "설치해줘"라고 하면 돼요 💕" 문구와 설치 주소
@@ -161,10 +161,12 @@
 릴레이는 공용 서버가 아니라 너의 VM(내 Muse VM)에 설치해서 페어링과 작업 큐를 맡아.
 릴레이 코드와 데이터는 홈 폴더 아래에 두고, VM 교체 후 다시 띄울 수 있게 기록해줘.
 폰이 닿을 HTTPS 릴레이 URL을 준비하고 health를 확인한 뒤, 폰은 밖으로 폴링만 해.
-릴레이 주소 기본값은 퀵터널+랑데부 비콘으로 해줘: 도메인·가입 없이 주소가 바뀌면 릴레이가 제작자 운영 랑데부 비콘 공개 저장소(Firebase RTDB)에 서명·암호화 비콘을 송출하고 폰이 스스로 갈아타게 해줘. 비콘 저장소는 비콘만 중계하고 데이터는 직접 가며 비콘은 암호문이라 운영자도 주소를 못 봐. 페어링마다 익명 계정으로 자기 칸에만 써. 바꾸려면 이유와 새 주소를 먼저 말해줘. 설치 승인은 전체 계획을 한 번에 묶어 받고, 승인 범위 안에서는 단계마다 다시 묻지 마. 단계1은 E2E가 아니라 릴레이 VM과 제3자 터널 제공자가 내용을 볼 수 있는 위치라는 한계와, 키워드 가드가 아이콘·이미지 버튼까지 절대 보장하지 않는다는 한계를 처음에 말해줘.
+릴레이 주소 기본값은 퀵터널+랑데부 비콘으로 해줘: 도메인·가입 없이 주소가 바뀌면 릴레이가 제작자 운영 랑데부 비콘 공개 저장소(Firebase RTDB)에 서명·암호화 비콘을 송출하고 폰이 스스로 갈아타게 해줘. 비콘 저장소는 비콘만 중계하고 데이터는 직접 가며 비콘은 암호문이라 운영자도 주소를 못 봐. 페어링마다 익명 계정으로 자기 칸에만 써. 바꾸려면 이유와 새 주소를 먼저 말해줘. 핵심 설치(손+릴레이+관제) 승인은 핵심 계획을 한 번에 묶어 받고, 핵심 승인 범위 안에서는 단계마다 다시 묻지 마. 단 VM 웹드라이브·page2 부스터·파일 폴더 허용·스크립트 카탈로그 실행 같은 선택 항목은 핵심 승인과 분리해 각각 별도 opt-in 승인받고, 범위 확장 시 재승인해줘. 작업·결과·snapshot은 페어링 비밀 기반 ChaCha20-Poly1305 봉투 암호화로 터널 구간 평문이 안 보이지만 릴레이 VM은 복호화 위치라 VM 운영자/Muse는 내용을 본다는 한계와, 키워드 가드가 아이콘·이미지 버튼까지 절대 보장하지 않는다는 한계를 처음에 말해줘.
+
+보안 핵심도 지켜줘: MANIFEST는 RSA-3072 서명을 공개키 DER SHA256 지문 25528c1463c93d5620cc378aa59ec54338780c44fd97060206018412a1dcdb1e 와 대조해 검증하고 해시만 믿지 마(같은 출처 변조는 해시만으로 못 막아). 내려받아 실행하는 파일은 고정 출처에서 받고 서명 검증된 MANIFEST 해시(bootstrap_sha256/supervisor_sha256)와 SHA-256이 일치할 때만 실행해줘, 불일치·검증 불가면 실행 금지야. 공개 health는 최소 정보만이라 관제 백엔드가 관리자 토큰으로 로컬 릴레이(127.0.0.1)를 조회하게 해줘. 관제 공간을 공유하면 페어링 발급·작업 승인 버튼이 위험하니 상시 경고하고, 공유 상태에서는 소유자만 발급·승인할 수 있게 막아줘(fail-closed). 공유 전에는 페어링 링크·QR을 제거해줘. VM 웹드라이브·page2 부스터·파일 폴더 허용·스크립트 카탈로그 실행은 핵심 설치 승인과 분리해 각각 별도 opt-in 승인 후에만 해줘. 주소 단일 원본은 상태 파일 relay-state.json이고 옛 tunnel-url.txt는 삭제해줘.
 
 공간에 넣을 것:
-1) 상태 카드 — 정갈·간략·중복 없이: 1줄 `● 온라인 · 폰이름`(오프라인이면 마지막 접속 n분 전)+[새로고침], 2줄 버전 한 줄 `앱 x ✓ · 릴레이 y ✓ · 관제 z ✓ · 프로토콜 1.0 ✓`(박스 4개·설명 문구 금지, 옛것만 !+조치 버튼 펼침), 3줄은 이상 있을 때만(접근성 꺼짐→활성화 버튼 안내/랑데부 비콘 없음·낡음→재송출 필요/health supervisor.trouble 있으면 사유 한 줄+"Muse가 자동으로 살펴볼게요" 표시, 사용자가 설명하게 하지 마), 마지막 줄 작게 `현재주소 URL [복사] · 온라인 N/페어링 M`(대기 0이면 생략). health 확인 시각·마지막 접속(온라인 시)·마지막 작업·랑데부 기록·자동 업데이트 상태는 정상일 때 넣지 마. 같은 사실 두 번 표시 금지, 미사용 줄은 공간 0. 조회 실패 시 강제 규칙: 제목은 반드시 `○ 확인 실패 · 폰이름`으로 바꾸고 "온라인" 단어 금지, 버전 ✓ 전부 제거, 버전·온라인 수 흐리게, 점은 회색, `마지막 기록 HH:MM · 지금 확인 실패` 주황 경고 칩 한 줄. 금지 예시: 제목 `● 온라인`+`9분 전 기록·지금 확인 실패`+버전 ✓ 동시 표시. 상태 카드 조회는 전체 health가 아니라 GET /health?lite=1(capabilities 제외)을 쓰고 타임아웃 최소 15초, 실패 시 상태 파일 public_url 다시 읽어 주소 바뀌었으면 새 주소로·아니면 같은 주소로 1회 재시도 후에만 확인 실패 표시. 
+1) 상태 카드 — 정갈·간략·중복 없이: 1줄 `● 온라인 · 폰이름`(오프라인이면 마지막 접속 n분 전)+[새로고침], 2줄 버전 한 줄 `앱 x ✓ · 릴레이 y ✓ · 관제 z ✓ · 프로토콜 1.0 ✓`(박스 4개·설명 문구 금지, 옛것만 !+조치 버튼 펼침), 3줄은 이상 있을 때만(접근성 꺼짐→활성화 버튼 안내/랑데부 비콘 없음·낡음→재송출 필요/health supervisor.trouble 있으면 사유 한 줄+"Muse가 자동으로 살펴볼게요" 표시, 사용자가 설명하게 하지 마), 마지막 줄 작게 `현재주소 URL [복사] · 온라인 N/페어링 M`(대기 0이면 생략). health 확인 시각·마지막 접속(온라인 시)·마지막 작업·랑데부 기록·자동 업데이트 상태는 정상일 때 넣지 마. 같은 사실 두 번 표시 금지, 미사용 줄은 공간 0. 조회 실패 시 강제 규칙: 제목은 반드시 `○ 확인 실패 · 폰이름`으로 바꾸고 "온라인" 단어 금지, 버전 ✓ 전부 제거, 버전·온라인 수 흐리게, 점은 회색, `마지막 기록 HH:MM · 지금 확인 실패` 주황 경고 칩 한 줄. 금지 예시: 제목 `● 온라인`+`9분 전 기록·지금 확인 실패`+버전 ✓ 동시 표시. 상태 카드 조회는 공개 health가 아니라 공간 백엔드가 관리자 토큰으로 로컬 릴레이(127.0.0.1)를 조회한 값을 쓰고 타임아웃 최소 15초, 실패 시 상태 파일 public_url 다시 읽어 주소 바뀌었으면 새 주소로·아니면 같은 주소로 1회 재시도 후에만 확인 실패 표시.
 2) 페어링 카드 — "한 번에 연결 링크 발급" 버튼을 누르면 내 VM 릴레이 POST /pair/new 에
    relay_url과 rendezvous_url(고정 포인터 주소)을 넣어 pairing_link를 발급해, 큰 연결 버튼(탭하면 냥손 자동 연결)+복사 버튼+
    같은 링크 QR+남은 시간(10분)으로 보여줘. URL과 코드를 따로 입력하게 하지 마.
@@ -178,17 +180,17 @@
 5) 감사 로그 — 무엇을 눌렀는지 시간순으로 보여줘.
    비밀번호/인증 화면은 캡쳐하지 마.
 6) 설치 안내 링크 버튼 — 설치 페이지로 이동. 온보딩 순서는 접근성 켜기 → 배터리 예외 → 페어링이고, “제한된 설정”은 안드로이드 13+ 사이드로드 정상 절차라고 먼저 말해줘. 냥손 앱 마법사 1단계 접근성에서 켜보기 → 2단계 앱 정보 바로 열기 ⋮ 제한된 설정 허용 → 3단계 접근성 다시 열기 순서로 안내하고, ⋮가 안 보이면 1단계 토글을 먼저 눌러보라고 해줘. 접근성 켜짐 확인 전에는 페어링 링크를 발급하지 마. 설치 마법사 어느 단계에서든 막히면 사용자에게 트러블슈팅을 시키지 말고, 상태 요약(단계·health·trouble)을 Muse에게 넘기는 안내 문구를 보여줘.
-7) 기능 확인 — 상태 카드에 [기능 확인]을 둬 GET /health capabilities를 읽어 화면/시스템/루틴 액션과 속도 규칙을 그룹별로 펼쳐 보여줘. 평소엔 한 줄만 차지해.
-8) 고급 부스터 page2 카드 — 필요한 사람만 여는 접힌 카드로 둬. 기본 온보딩에 넣지 마. 열면 booster_status로 개발자 옵션/무선디버깅/ADB 페어링·접속/자기 권한/Tailscale 설치·VPN·tailnet IP 체크리스트를 보여주고, 켜진 건 건너뛰어. A(무선디버깅+내장 ADB) 먼저, B(Tailscale)는 선택이라고 안내해. 릴레이 부스터 액션은 냥손 앱에서 "고급 부스터 허용"을 켜야 실행된다고 먼저 말해줘. PIN·네트워크 허용·페어링 코드·VPN 동의·로그인은 사람 게이트에서 멈추고 알림으로 알려줘. 페어링 코드는 snapshot으로 읽어 자동 입력하지 마. auth key는 복사 가능한 한 줄로 주고 직접 붙여넣게 해. 되돌리기(무선디버깅 끄기/Tailscale 해제) 버튼을 함께 둬.
-9) VM 웹다브 카드 — 설치 주소·초대코드 카드 위에 둬. PC 파일서버 카드가 있으면 이름은 dufs가 아니라 PC 웹다브로 해줘. 너의 VM 홈 폴더에 Rust 작은 파일서버 dufs를 설치해 감독자 상태 파일 public_url 아래 /vm-dav/ 경로(선택 카드, 핵심 설치 완료를 막지 않음)로 WebDAV를 열어줘(127.0.0.1 전용 포트+기본인증, 게이트웨이 프록시, 공유는 your_files·uploads 전용 폴더만, 홈 전체·비밀 파일 금지, VM 교체 시 watchdog 복구 기록). 카드에는 폰/PC 파일 앱과 브라우저에서 VM 파일을 바로 열고 올릴 수 있다는 한 줄과 [VM 웹다브 열기] 버튼, 주소·아이디·비밀번호 복사 버튼을 한 단위로 보여줘. 열기 버튼은 아이디·비밀번호 입력 없이 바로 접속되게 해줘: 클릭 즉시 빈 새 탭을 열고 소유자 인증 API POST /api/vm-dav/open으로 5분 서명 링크를 받아 그 탭을 보내면, 게이트웨이가 HttpOnly 세션 쿠키(30일)를 심고 dufs 기본인증을 서버 쪽에서 대신 넣어줘. 비밀번호를 주소에 박지 말고, 발급 실패 시 빈 탭을 닫고 오류를 보여줘. 비밀번호는 공간 코드에 박지 말고 소유자 인증 API로만 받아 복사하게 해.
+7) 기능 확인 — 상태 카드에 [기능 확인]을 둬 관리자 토큰으로 로컬 릴레이(127.0.0.1)를 조회해 얻은 capabilities(공개 health에는 상세 없음)를 읽어 화면/시스템/루틴 액션과 속도 규칙을 그룹별로 펼쳐 보여줘. 평소엔 한 줄만 차지해.
+8) 고급 부스터 page2 — 기본 APK에 없고 기본 설치·핵심 승인에 넣지 마. 별도 부스터 APK와 별도 opt-in 승인을 받은 뒤에만 접힌 카드로 열어줘. 승인 후에는 booster_status 체크리스트(A 무선디버깅+내장 ADB/B Tailscale 선택, 앱 허용 게이트, 사람 게이트 정지, 되돌리기)를 보여줘.
+9) VM 웹드라이브(dufs) — 기본 설치 계획·완료 게이트에서 빼줘. 별도 opt-in 승인 후에만, 공식 릴리스 주소·버전을 고정하고 공식 릴리스 체크섬과 SHA-256을 대조해 일치할 때만 설치해(불일치·확인 불가면 실행 금지) /vm-dav/로 열고 your_files·uploads만 공유해줘. 승인 전에는 카드·버튼·비밀번호 복사 UI도 만들지 마.
 10) 냥손 설치 주소 광고 카드 — 초대코드 카드 바로 위에만 둬. "🐾 친구에게 이 주소를 주고 자기 Muse에게 "설치해줘"라고 하면 돼요 💕" 문구와 설치 주소 https://forsys02.github.io/jarvis-phone/ , 저장소 주소 https://github.com/forsys02/jarvis-phone , 설치 주소 복사 버튼을 한 단위로 보여줘. 기능 카드 사이에 끼우지 마.
 11) 제작자 초대코드 카드 — 관제 최하단 맨 마지막에만 둬. "🎁 잘 쓰고 계신가요? 제작자 초대코드를 등록해 주시면 제작에 큰 힘이 돼요 💕 초대코드 등록하면 10억 토큰을 받을 수 있어요." 문구와 초대코드 TGT4YH, 코드 복사 버튼을 한 단위로 보여줘. 기능 카드 사이에 끼우지 마.
-12) 자동 업데이트·앱 버전 자동 확인 — 관제는 열 때와 보이는 동안 30초마다 lite health(GET /health?lite=1) device_summary+MANIFEST를 다시 읽어 저장 기록이 아니라 지금 값을 보여준다. 상태 카드 조회는 전체 health가 아니라 GET /health?lite=1(capabilities 제외)을 쓰고 타임아웃 최소 15초, 실패 시 상태 파일 public_url 다시 읽어 주소 바뀌었으면 새 주소로·아니면 같은 주소로 1회 재시도 후에만 확인 실패 표시.  냥손은 업데이트 후 실행·앱 열기·메인 화면 [▶ 냥손 활성화 · 관제에 알리기] 터치·접근성 켜짐/꺼짐·릴레이 서비스 시작 때 POST /hello 광고 패킷(apk_version/version_code/accessibility_enabled/desired_on/service_running)을 스스로 보내고, 관제는 health device_summary(기기명 없는 공개 요약)를 읽어 저장 기록이 아니라 지금 값을 보여준다. 공개 프록시 허용목록에는 POST /hello(기기 토큰)와 GET /identity(신원 증명, 토큰 없음)를 열고 pair/new·status는 열지 않는다. 폰은 토큰을 보내기 전에 GET /identity 신원 증명(HMAC)을 확인해 터널 주소가 재활용된 가짜 릴레이에 토큰을 주지 않고, 랑데부 비콘은 v3(페어링별 비밀 분리, relay_data와 별도 0600 비밀 파일)만 받는다. 공개 프록시 허용목록에 GET /identity(토큰 없음)도 연다. 비밀 파일(relay_data.json.secrets.json)은 백업·VM 복구 시 relay_data와 함께 챙긴다. 폰 앱 버전은 광고 패킷과 폴링 헤더(X-Nyangson-Version)로 보고한 실제 설치 버전을 MANIFEST apk_version과 자동 대조해 최신/업데이트 필요를 표시하고, 옛것일 때만 다운로드 버튼을 펼치고, 냥손 앱 버전 아래 업데이트 버튼(고정 주소 MANIFEST 확인→다운로드→SHA-256 검증→설치 화면, 설치 확인·접근성 재활성화는 본인)을 누르라고 안내한다. 릴레이 버전이 MANIFEST보다 옛것이면 자동 업데이트 상태와 함께 "릴레이 업데이트해줘" 복사 문구(bootstrap_relay.py 한 줄 실행 지시 포함)를 펼쳐 보여줘. 최신이면 그 문구는 공간을 차지하지 마. 조회 실패 시 옛 기록값을 현재값처럼 표시하지 마라: 제목은 반드시 '○ 확인 실패 · 폰이름'으로 시작하고 카드 어디에도 "온라인" 단어를 쓰지 마라, 버전 ✓는 전부 제거하고 버전 줄·온라인 수는 흐리게, 점은 회색으로, '마지막 기록 HH:MM · 지금 확인 실패'를 주황 경고 칩으로 분리해 한 줄로만 보여줘라. 금지 예시: 제목 '● 온라인' 아래 '9분 전 기록·지금 확인 실패'와 버전 ✓를 함께 두는 것. 기능 카탈로그는 health capabilities를 그대로 렌더링해 공간 수정 없이 따라가게 해줘. '연결된 폰 N대'는 online_devices(최근 90초)만 쓰고 paired_devices/pairs 누적 기록을 연결 수로 표시하지 마. '온라인 N대 · 페어링됨 M대'로 분리해 보여줘. protocol_version 메이저가 다르면 호환 불가라고 경고해줘.
+12) 자동 업데이트·앱 버전 자동 확인 — 관제는 열 때와 보이는 동안 30초마다 공간 백엔드가 관리자 토큰으로 로컬 릴레이(127.0.0.1)를 조회한 상태(공개 health 직접 조회 금지) device_summary+MANIFEST를 다시 읽어 저장 기록이 아니라 지금 값을 보여준다. 상태 카드 조회는 공개 health가 아니라 공간 백엔드가 관리자 토큰으로 로컬 릴레이(127.0.0.1)를 조회한 값을 쓰고 타임아웃 최소 15초, 실패 시 상태 파일 public_url 다시 읽어 주소 바뀌었으면 새 주소로·아니면 같은 주소로 1회 재시도 후에만 확인 실패 표시.  냥손은 업데이트 후 실행·앱 열기·메인 화면 [▶ 냥손 활성화 · 관제에 알리기] 터치·접근성 켜짐/꺼짐·릴레이 서비스 시작 때 POST /hello 광고 패킷(apk_version/version_code/accessibility_enabled/desired_on/service_running)을 스스로 보내고, 관제는 health device_summary(기기명 없는 공개 요약)를 읽어 저장 기록이 아니라 지금 값을 보여준다. 공개 프록시 허용목록에는 POST /hello(기기 토큰)와 GET /identity(신원 증명, 토큰 없음)를 열고 pair/new·status는 열지 않는다. 폰은 토큰을 보내기 전에 GET /identity 신원 증명(HMAC)을 확인해 터널 주소가 재활용된 가짜 릴레이에 토큰을 주지 않고, 랑데부 비콘은 v3(페어링별 비밀 분리, relay_data와 별도 0600 비밀 파일)만 받는다. 공개 프록시 허용목록에 GET /identity(토큰 없음)도 연다. 비밀 파일(relay_data.json.secrets.json)은 백업·VM 복구 시 relay_data와 함께 챙긴다. 폰 앱 버전은 광고 패킷과 폴링 헤더(X-Nyangson-Version)로 보고한 실제 설치 버전을 MANIFEST apk_version과 자동 대조해 최신/업데이트 필요를 표시하고, 옛것일 때만 다운로드 버튼을 펼치고, 냥손 앱 버전 아래 업데이트 버튼(고정 주소 MANIFEST 확인→다운로드→SHA-256 검증→설치 화면, 설치 확인·접근성 재활성화는 본인)을 누르라고 안내한다. 릴레이 버전이 MANIFEST보다 옛것이면 자동 업데이트 상태와 함께 "릴레이 업데이트해줘" 복사 문구(bootstrap_relay.py(고정 출처 다운로드 후 서명 검증된 MANIFEST bootstrap_sha256와 SHA-256 일치 시에만 실행, 실패 시 실행 금지) 실행 지시 포함)를 펼쳐 보여줘. 최신이면 그 문구는 공간을 차지하지 마. 조회 실패 시 옛 기록값을 현재값처럼 표시하지 마라: 제목은 반드시 '○ 확인 실패 · 폰이름'으로 시작하고 카드 어디에도 "온라인" 단어를 쓰지 마라, 버전 ✓는 전부 제거하고 버전 줄·온라인 수는 흐리게, 점은 회색으로, '마지막 기록 HH:MM · 지금 확인 실패'를 주황 경고 칩으로 분리해 한 줄로만 보여줘라. 금지 예시: 제목 '● 온라인' 아래 '9분 전 기록·지금 확인 실패'와 버전 ✓를 함께 두는 것. 기능 카탈로그는 관리자 토큰으로 로컬 조회한 capabilities를 그대로 렌더링해 공간 수정 없이 따라가게 해줘. '연결된 폰 N대'는 online_devices(최근 90초)만 쓰고 paired_devices/pairs 누적 기록을 연결 수로 표시하지 마. '온라인 N대 · 페어링됨 M대'로 분리해 보여줘. protocol_version 메이저가 다르면 호환 불가라고 경고해줘.
 
 13) 스킨 토글 — 관제 맨 위 제목 줄 오른쪽에 [🌙 어둡게] 토글 버튼 하나를 둬. 처음 열면 밝은 종이 스킨이 기본이고, 누르면 어두운 스킨으로 바뀌며 버튼은 [☀️ 밝게]가 돼. 다시 누르면 밝게 돌아오고, 고른 스킨은 공간 상태에 저장해 다시 열어도 유지해줘. 양쪽 모두 카드·버튼·글자 대비가 읽히게 해줘.
 
 작업 규칙:
-- 작업 전 작업 전 GitHub 스크립트/스킬 카탈로그(https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/catalog.json)를 먼저 체크해 이미 있는 스크립트는 파일로 받지 말고 raw 링크로 내려받아 sha256 검증 후 쓰고, 릴레이 GET /health의 capabilities 기능 카탈로그를 먼저 읽어 실제 제공 기능·payload·제한·속도 규칙을 확인해. 카탈로그에 없는 액션은 없다고 판단해. 허용 액션은 화면(snapshot/tap/type/search/tap_best/scroll_find_tap/scroll/wait/wait_text/wait_package/back/home/open_app/deep_link/batch), 시스템(wifi_on/off, bluetooth_on/off, dnd_on/off, volume_set, brightness_set, flashlight_on/off, youtube_play, notify), 파일(file_list/file_read/file_write/file_mkdir/file_rename/file_delete — 사용자가 앱에서 직접 고른 폴더 하나 안에서만, 삭제는 휴지통 이동만), 루틴(routine_create/list/delete/set_enabled/run, 단계 안 checkpoint), page2 부스터(booster_status/booster_open/adb_pair/adb_connect/adb_shell 화이트리스트/adb_grant_self/wireless_debug_on/off/tailscale_on/off, 앱 허용 게이트)야. type은 payload.value를 입력칸에 써줘(비밀번호 칸 차단). batch로 앱열기→대기→입력→snapshot을 한큐로 묶어줘. 구매·결제·삭제·송금·비밀번호·인증번호 입력은
+- 작업 전 작업 전 GitHub 스크립트/스킬 카탈로그(https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/catalog.json)를 먼저 체크해 이미 있는 스크립트는 파일로 받지 말고 고정 raw 링크로 내려받아 카탈로그에 고정된 sha256과 대조해 일치할 때만 쓰고(불일치·검증 불가면 실행 금지), 관리자 토큰으로 로컬 릴레이(127.0.0.1)를 조회한 capabilities 기능 카탈로그를(공개 health에는 상세 없음) 먼저 읽어 실제 제공 기능·payload·제한·속도 규칙을 확인해. 카탈로그에 없는 액션은 없다고 판단해. 허용 액션은 화면(snapshot/tap/type/search/tap_best/scroll_find_tap/scroll/wait/wait_text/wait_package/back/home/open_app/deep_link/batch), 시스템(wifi_on/off, bluetooth_on/off, dnd_on/off, volume_set, brightness_set, flashlight_on/off, youtube_play, notify), 파일(file_list/file_read/file_write/file_mkdir/file_rename/file_delete — 사용자가 앱에서 직접 고른 폴더 하나 안에서만, 삭제는 휴지통 이동만), 루틴(routine_create/list/delete/set_enabled/run, 단계 안 checkpoint), page2 부스터(booster_status/booster_open/adb_pair/adb_connect/adb_shell 화이트리스트/adb_grant_self/wireless_debug_on/off/tailscale_on/off, 앱 허용 게이트)야. type은 payload.value를 입력칸에 써줘(비밀번호 칸 차단). batch로 앱열기→대기→입력→snapshot을 한큐로 묶어줘. 구매·결제·삭제·송금·비밀번호·인증번호 입력은
   절대 자동으로 하지 말고, 그런 요청은 승인 카드를 만들지 말고 직접 누르라고 안내해.
 - 속도 규칙(0.9.0+): 검색은 search 한큐(잔제 교체+IME 엔터, 재클릭 없음), 후보 선택은 tap_best/scroll_find_tap으로 폰 안에서 점수 매겨 바로 눌러줘. batch는 최대 50단계, observe=diff 기본(compact/touchable/full/summary/none 선택), 단계마다 expect_text/expect_absent_text/expect_package 신호를 이벤트로 기다리고 if_package로 창이 다르면 건너뛰어줘. snapshot은 full을 기본으로 쓰지 말고 diff/compact/touchable을 먼저 써줘.
 - 결과 대기는 짧게 폴링하지 말고 GET /tasks/{id}?timeout=10 롱폴링으로 기다려줘. 체크포인트도 GET /checkpoints?timeout=10, 판단 대기는 GET /checkpoints/{id}?timeout=5 롱폴링이야.
@@ -210,31 +212,34 @@
 사용자가 눈으로 보고 치게 하지 말고 복사 버튼/코드블록으로 제공한다.
 
 ```text
-냥손 설계도(https://github.com/forsys02/jarvis-phone 의 docs/blueprint.md)를 다시 읽고, 내 자비스 공간을 최신 설계도로 갱신해줘. 작업 전 GitHub 스크립트/스킬 카탈로그(https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/catalog.json)를 먼저 체크해 이미 있는 스크립트는 파일로 받지 말고 raw 링크로 내려받아 sha256 검증 후 쓰고, GET /health capabilities 기능 카탈로그를 읽게 하고 허용 액션에 search/tap_best/scroll_find_tap/wait_package와 시스템·루틴 액션을 넣고, batch는 observe=diff+expect 신호로 한 작업 완결, 결과 대기는 GET /tasks/{id}?timeout=10 롱폴링, 진행 카드에 단계별 elapsed_ms 표시, 상태 카드 자동 업데이트·실시간화(열 때+30초마다 lite health(GET /health?lite=1, 타임아웃 최소 15초, 실패 시 상태 파일 public_url 재확인→랑데부 비콘 광고에서 새 주소 찾기(서명검증+복호화, 비밀 백엔드만)→새 주소 lite health 성공하면 기록 주소 갱신 저장, 광고까지 실패할 때만 확인 실패, 조회 루프 가드 in-flight 1개) device_summary+MANIFEST 다시 읽기, 폰이 보고한 실제 앱 버전을 MANIFEST apk_version과 자동 대조해 옛것일 때만 다운로드 버튼, 릴레이가 옛것이면 "릴레이 업데이트해줘" 복사 문구(bootstrap_relay.py 한 줄 실행 지시 포함)를 펼치고, 조회 실패 시 옛값을 현재값처럼 표시하지 말고 제목은 반드시 '○ 확인 실패 · 폰이름'으로 바꾸고 "온라인" 단어 금지+버전 ✓ 전부 제거+버전·온라인 흐리게+회색 점+'마지막 기록 시각 · 지금 확인 실패' 주황 경고 칩 분리 표시(금지 예시: 제목 '● 온라인'+'9분 전 기록·지금 확인 실패'+버전 ✓ 동시 표시). 디자인은 자비스 쇼케이스 실물 팔레트로 전면 교체해줘: 베이지 단색 금지, 색 위계 필수. 밝게 --bg:#fbf8f3, --bg-card:rgba(255,255,255,.9), --bg-chip:rgba(30,41,59,.055), --bg-code:#f3efe8, --border:rgba(15,23,42,.09), --text:#18202c, --text-muted:#526074, --accent:#ea580c, --accent-2:#f59e0b, --shadow:0 14px 36px rgba(15,23,42,.08), radius 18px. 어둡게 --bg:#0c0e14, --bg-card:rgba(22,27,40,.82), --text:#eef1f7, --accent:#ff7a3d, --accent-2:#ffb347. 배경 글로우 오브 3개(주황 #ff7a3d·파랑 #3b82f6·보라 #a855f7, blur(95px), 밝게 opacity .16/어둡게 .22), 카드 backdrop-filter:blur(14px)+그림자, 섹션별 아이콘 칩/액센트 바 색 순환(주황·파랑·보라·노랑 틴트), 상태 카드는 상단 accent 그라데이션 바+큰 제목의 히어로로, 온라인 초록 #10b981/#047857, 확인 실패 회색+주황 경고, 주 버튼 accent 그라데이션+글로우 그림자, 칩 radius 999px, 냥손 광고 패킷(POST /hello: 실행/활성화 버튼 터치/접근성 변경 즉시 버전·접근성 보고)을 health device_summary로 읽어 저장 기록이 아니라 지금 값을 보여주고, 공개 프록시 허용목록에 POST /hello(기기 토큰)와 GET /identity(신원 증명, 토큰 없음)를 열어줘(pair/new·status 금지). 끊겼으면 냥손 앱 맨 위 [▶ 냥손 활성화 · 관제에 알리기] 터치를 안내해줘. 기능 카탈로그는 health capabilities 그대로 렌더링)과 접힌 고급 부스터 page2 카드(booster_status 체크리스트, A 무선디버깅+내장 ADB/B Tailscale 선택, 앱 허용 게이트, 사람 게이트 정지, 되돌리기 버튼)와 VM 웹다브 카드(VM 홈 폴더에 dufs 설치, 상태 파일 public_url 아래 /vm-dav/(선택) 기본인증, [VM 웹다브 열기] 버튼은 POST /api/vm-dav/open 서명 링크+세션 쿠키로 아이디·비밀번호 입력 없이 바로 접속, 주소·아이디·비밀번호 복사 버튼, PC 파일서버 카드는 dufs가 아니라 PC 웹다브로 표시)와 초대코드 바로 위 냥손 설치 주소 광고 카드(🐾 친구에게 이 주소를 주고 자기 Muse에게 "설치해줘"라고 하면 돼요 💕 설치 주소 https://forsys02.github.io/jarvis-phone/ · 저장소 https://github.com/forsys02/jarvis-phone · 설치 주소 복사 버튼, 한 단위)와 관제 최하단 제작자 초대코드 카드(🎁 잘 쓰고 계신가요? 제작자 초대코드를 등록해 주시면 제작에 큰 힘이 돼요 💕 초대코드 등록하면 10억 토큰을 받을 수 있어요. 코드 TGT4YH+복사 버튼, 맨 마지막에만)를 넣어줘. 관제 맨 위 스킨 토글 버튼(처음 열면 밝은 종이 스킨 기본, [🌙 어둡게] 누르면 어두운 스킨·버튼은 [☀️ 밝게], 다시 누르면 밝게, 선택은 공간 상태에 저장해 다시 열어도 유지, 양쪽 카드·버튼·글자 대비 확보)도 넣어줘. 관제를 열 때마다 백엔드가 크론 정의 사본(~/workspace/cron.d, ~/workspace/goals/*/crons, ~/workspace/system-cron.d 아래 nyangson-keepalive__*.md frontmatter id·enabled·every=1m)을 읽어 keepalive 크론 ✓ 칩을 표시하고, 없거나 disabled면 재생성 복사 문구·버튼을 바로 펼치게 해줘(정의 파일은 읽기 전용 사본이라 파일 쓰기로 크론을 만들 수 없고 생성은 뮤즈만 한다). keepalive 크론 nyangson-keepalive(Muse 런타임 예약 작업, 1분마다, 본문: 로컬 lite health http://127.0.0.1:8787/health?lite=1 타임아웃 5초 확인, ok면 조용히 종료, 무응답이면 bootstrap_relay.py 한 줄로 복구 후 health 재확인, 그래도 실패면 사유 한 줄 보고)가 있는지 확인해 없으면 이 본문 그대로 만들고, OS crontab install-cron으로 대신했다고 판단하지 마. 로컬 health 실패 시 관제는 확인 실패로만 끝내지 말고 릴레이 복구+크론 재생성 복사 문구와 복사 버튼을 바로 펼치고, health ok면 그 안내는 사라지게 해줘. 완료 조건(필수): MANIFEST를 읽고 릴레이 health의 relay_version이 MANIFEST relay_version과 일치하는지 실측해줘. 다르면 자동 업데이트를 기다리지 말고 한 줄로 끌어올려줘: curl -fsSL https://forsys02.github.io/jarvis-phone/bootstrap_relay.py -o /tmp/bootstrap_relay.py && python3 /tmp/bootstrap_relay.py --relay-url <현재 공개 릴레이 주소> 를 실행해 교체·재시작 후 health 버전을 다시 실측해줘. 일치하기 전에는 설치·업데이트 완료라고 말하지 마. 공개 주소가 퀵터널이면 랑데부 비콘이 송출돼 폰이 갈아탈 수 있는지(health.board와 status의 board_published_at) 확인해야 완료야. 크론 nyangson-keepalive 존재를 확인하기 전에는 완료라고 말하지 마. 기존 페어링·랑데부는 그대로 유지하고, 갱신 뒤 공간 안내 버전을 상태 카드에 표시해줘.
+냥손 설계도(https://github.com/forsys02/jarvis-phone 의 docs/blueprint.md)를 다시 읽고, 내 자비스 공간을 최신 설계도로 갱신해줘. 작업 전 GitHub 스크립트/스킬 카탈로그(https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/catalog.json)를 먼저 체크해 이미 있는 스크립트는 파일로 받지 말고 고정 raw 링크로 내려받아 카탈로그에 고정된 sha256과 대조해 일치할 때만 쓰고(불일치·검증 불가면 실행 금지), 관리자 토큰으로 로컬 릴레이(127.0.0.1)를 조회해 얻은 capabilities(공개 health에는 상세 없음) 기능 카탈로그를 읽게 하고 허용 액션에 search/tap_best/scroll_find_tap/wait_package와 시스템·루틴 액션을 넣고, batch는 observe=diff+expect 신호로 한 작업 완결, 결과 대기는 GET /tasks/{id}?timeout=10 롱폴링, 진행 카드에 단계별 elapsed_ms 표시, 상태 카드 자동 업데이트·실시간화(열 때+30초마다 공간 백엔드가 관리자 토큰으로 로컬 릴레이(127.0.0.1)를 조회(공개 health 직접 조회 금지, 타임아웃 최소 15초, 실패 시 상태 파일 public_url 재확인→랑데부 비콘 광고에서 새 주소 찾기(서명검증+복호화, 비밀 백엔드만)→새 주소로 로컬 관리자 조회가 성공하면 기록 주소 갱신 저장, 광고까지 실패할 때만 확인 실패, 조회 루프 가드 in-flight 1개) device_summary+MANIFEST 다시 읽기, 폰이 보고한 실제 앱 버전을 MANIFEST apk_version과 자동 대조해 옛것일 때만 다운로드 버튼, 릴레이가 옛것이면 "릴레이 업데이트해줘" 복사 문구(bootstrap_relay.py(고정 출처 다운로드 후 서명 검증된 MANIFEST bootstrap_sha256와 SHA-256 일치 시에만 실행, 실패 시 실행 금지) 실행 지시 포함)를 펼치고, 조회 실패 시 옛값을 현재값처럼 표시하지 말고 제목은 반드시 '○ 확인 실패 · 폰이름'으로 바꾸고 "온라인" 단어 금지+버전 ✓ 전부 제거+버전·온라인 흐리게+회색 점+'마지막 기록 시각 · 지금 확인 실패' 주황 경고 칩 분리 표시(금지 예시: 제목 '● 온라인'+'9분 전 기록·지금 확인 실패'+버전 ✓ 동시 표시). 디자인은 자비스 쇼케이스 실물 팔레트로 전면 교체해줘: 베이지 단색 금지, 색 위계 필수. 밝게 --bg:#fbf8f3, --bg-card:rgba(255,255,255,.9), --bg-chip:rgba(30,41,59,.055), --bg-code:#f3efe8, --border:rgba(15,23,42,.09), --text:#18202c, --text-muted:#526074, --accent:#ea580c, --accent-2:#f59e0b, --shadow:0 14px 36px rgba(15,23,42,.08), radius 18px. 어둡게 --bg:#0c0e14, --bg-card:rgba(22,27,40,.82), --text:#eef1f7, --accent:#ff7a3d, --accent-2:#ffb347. 배경 글로우 오브 3개(주황 #ff7a3d·파랑 #3b82f6·보라 #a855f7, blur(95px), 밝게 opacity .16/어둡게 .22), 카드 backdrop-filter:blur(14px)+그림자, 섹션별 아이콘 칩/액센트 바 색 순환(주황·파랑·보라·노랑 틴트), 상태 카드는 상단 accent 그라데이션 바+큰 제목의 히어로로, 온라인 초록 #10b981/#047857, 확인 실패 회색+주황 경고, 주 버튼 accent 그라데이션+글로우 그림자, 칩 radius 999px, 냥손 광고 패킷(POST /hello: 실행/활성화 버튼 터치/접근성 변경 즉시 버전·접근성 보고)을 health device_summary로 읽어 저장 기록이 아니라 지금 값을 보여주고, 공개 프록시 허용목록에 POST /hello(기기 토큰)와 GET /identity(신원 증명, 토큰 없음)를 열어줘(pair/new·status 금지). 끊겼으면 냥손 앱 맨 위 [▶ 냥손 활성화 · 관제에 알리기] 터치를 안내해줘. 기능 카탈로그는 관리자 토큰으로 로컬 조회한 capabilities 그대로 렌더링)과 page2 부스터는 기본 APK에 없으니 별도 부스터 APK·별도 opt-in 승인 후에만 접힌 카드(booster_status 체크리스트, A 무선디버깅+내장 ADB/B Tailscale 선택, 앱 허용 게이트, 사람 게이트 정지, 되돌리기 버튼)로 열고와 VM 웹드라이브(dufs)는 기본 갱신·완료 게이트에서 빼고 별도 opt-in 승인 후에만 공식 릴리스 주소·버전 고정+공식 체크섬 SHA-256 대조 일치 시 설치해 /vm-dav/로 열며(승인 전 카드·UI 없음, PC 파일서버 카드는 별도 승인 시에만 PC 웹다브로 표시)와 초대코드 바로 위 냥손 설치 주소 광고 카드(🐾 친구에게 이 주소를 주고 자기 Muse에게 "설치해줘"라고 하면 돼요 💕 설치 주소 https://forsys02.github.io/jarvis-phone/ · 저장소 https://github.com/forsys02/jarvis-phone · 설치 주소 복사 버튼, 한 단위)와 관제 최하단 제작자 초대코드 카드(🎁 잘 쓰고 계신가요? 제작자 초대코드를 등록해 주시면 제작에 큰 힘이 돼요 💕 초대코드 등록하면 10억 토큰을 받을 수 있어요. 코드 TGT4YH+복사 버튼, 맨 마지막에만)를 넣어줘. 공유 상태에서는 페어링 발급·작업 승인을 소유자만 가능하게 막고(fail-closed) 공유 전 페어링 링크·QR을 제거해줘. 상태·capabilities는 공개 health가 아니라 공간 백엔드가 관리자 토큰으로 로컬 릴레이(127.0.0.1)를 조회해줘. 핵심 승인과 선택 항목(웹드라이브·부스터·파일 폴더·스크립트 실행) 승인은 분리하고 범위 확장 시 재승인해줘. 옛 tunnel-url.txt는 삭제하고 상태 파일 relay-state.json만 원본으로 써줘. 관제 맨 위 스킨 토글 버튼(처음 열면 밝은 종이 스킨 기본, [🌙 어둡게] 누르면 어두운 스킨·버튼은 [☀️ 밝게], 다시 누르면 밝게, 선택은 공간 상태에 저장해 다시 열어도 유지, 양쪽 카드·버튼·글자 대비 확보)도 넣어줘. 관제를 열 때마다 백엔드가 크론 정의 사본(~/workspace/cron.d, ~/workspace/goals/*/crons, ~/workspace/system-cron.d 아래 nyangson-keepalive__*.md frontmatter id·enabled·every=1m)을 읽어 keepalive 크론 ✓ 칩을 표시하고, 없거나 disabled면 재생성 복사 문구·버튼을 바로 펼치게 해줘(정의 파일은 읽기 전용 사본이라 파일 쓰기로 크론을 만들 수 없고 생성은 뮤즈만 한다). keepalive 크론 nyangson-keepalive(Muse 런타임 예약 작업, 1분마다, 본문: 관리자 토큰으로 로컬 릴레이 http://127.0.0.1:8787 상태 조회(공개 health 아님, 토큰 값 표시·로그 금지) 타임아웃 5초 확인, ok면 조용히 종료, 무응답이면 bootstrap_relay.py(고정 출처 다운로드 후 서명 검증된 MANIFEST bootstrap_sha256와 SHA-256 일치 시에만 실행, 실패 시 실행 금지)로 복구 후 health 재확인, 그래도 실패면 사유 한 줄 보고)가 있는지 확인해 없으면 이 본문 그대로 만들고, OS crontab install-cron으로 대신했다고 판단하지 마. 로컬 health 실패 시 관제는 확인 실패로만 끝내지 말고 릴레이 복구+크론 재생성 복사 문구와 복사 버튼을 바로 펼치고, health ok면 그 안내는 사라지게 해줘. 완료 조건(필수): MANIFEST를 읽고 릴레이 health의 relay_version이 MANIFEST relay_version과 일치하는지 실측해줘. 다르면 자동 업데이트를 기다리지 말고 한 줄로 끌어올려줘: 고정 출처 https://forsys02.github.io/jarvis-phone/bootstrap_relay.py 에서 /tmp/bootstrap_relay.py로 내려받은 뒤 서명 검증된 MANIFEST의 bootstrap_sha256와 SHA-256이 일치할 때만 python3 /tmp/bootstrap_relay.py --relay-url <현재 공개 릴레이 주소> 를 실행해 교체·재시작 후 health 버전을 다시 실측해줘. 일치하기 전에는 설치·업데이트 완료라고 말하지 마. 공개 주소가 퀵터널이면 랑데부 비콘이 송출돼 폰이 갈아탈 수 있는지(로컬 관리자 조회 board와 관리자 상태 board_published_at) 확인해야 완료야. 크론 nyangson-keepalive 존재를 확인하기 전에는 완료라고 말하지 마. 기존 페어링·랑데부는 그대로 유지하고, 갱신 뒤 공간 안내 버전을 상태 카드에 표시해줘.
 ```
 
 ## 승인·터널·주소 규칙
 
-- 설치 승인은 안전검사 결과와 전체 설치 계획을 한 번에 묶어 받는다. 승인 범위 안에서는 단계마다 다시 묻지 않고, 해시·권한·범위·터널 도메인이 바뀌면 다시 승인받는다.
+- 설치 승인은 안전검사 결과와 핵심 설치(손+릴레이+관제) 계획(선택 항목은 분리 승인)을 한 번에 묶어 받는다. 핵심 승인 범위 안에서는 단계마다 다시 묻지 않고(선택 항목인 VM 웹드라이브·page2 부스터·파일 폴더 허용·스크립트 카탈로그 실행은 분리해 각각 별도 opt-in 승인, 범위 확장 시 재승인), 해시·권한·범위·터널 도메인이 바뀌면 다시 승인받는다.
 - 사이트 정보 공유 카드는 도메인마다 1회 뜨는 시스템 카드라 묶을 수 없다. 터널 도메인을 고정해 1회로 줄인다.
 - 주소 방식은 퀵터널+랑데부 비콘 하나다(제작자 운영 Firebase, 서명·암호화 비콘만 중계, 익명 계정 자기 칸만 쓰기, 가입·도메인 불필요). 자기 도메인·고정 주소·DDNS 전제 안내는 열외다. 설정·키는 홈 폴더에 둔다. 임의 변경 금지, 변경 시 이유와 새 주소를 먼저 알리고 승인받는다.
 - VM이 교체돼도 재페어링은 필요 없다. 퀵터널 주소가 바뀌면 랑데부 비콘으로 폰이 갈아탄다. 공간 상태 카드는 현재 URL·health·복사 버튼·비콘 송출 상태를 보여준다.
-- 단계1은 E2E 암호화가 아니다. 릴레이 VM과 제3자 터널 제공자(TLS 종료 지점)가 작업·결과를 볼 수 있는 위치임을 처음에 알리고, 민감 정보를 payload에 넣지 않는다.
+- 작업·결과·snapshot은 페어링 비밀 기반 ChaCha20-Poly1305 봉투 암호화로 터널 구간 평문이 보이지 않는다. 단 릴레이 VM 자체는 복호화 위치라 VM 운영자/Muse는 내용을 보므로, 그 한계를 처음에 알리고 비밀번호·토큰을 payload에 넣지 않는다. 페어링 claim 응답도 일회성 비밀로 암호화된다.
 - 키워드 가드는 절대 보장이 아니다. 아이콘·이미지 버튼과 다른 표현은 놓칠 수 있으므로 승인 카드에 대상 앱과 누를 라벨을 보여주고 중지 버튼을 유지한다.
-- APK는 MANIFEST 해시·서명·패키지·권한을 대조하고, 가능하면 `tools/verify_apk.py`로 재빌드본과 내부 항목 해시를 비교한다. 전체 바이트 동일성까지는 보장하지 않는다.
+- APK는 MANIFEST RSA-3072 서명을 공개키 DER SHA256 지문 `25528c1463c93d5620cc378aa59ec54338780c44fd97060206018412a1dcdb1e` 와 대조해 검증한 뒤 해시·패키지·권한을 대조한다. 해시만으로는 같은 출처 변조를 못 막으므로 서명 검증이 필요하다. 가능하면 `tools/verify_apk.py` + 소스 재빌드로 내부 항목 해시를 비교한다. 전체 바이트 동일성까지는 보장하지 않는다.
+- 내려받아 실행하는 파일(tunnel_supervisor.py, bootstrap_relay.py 등)은 출처 고정 + 서명 검증된 MANIFEST 해시(bootstrap_sha256/supervisor_sha256) SHA-256 일치 시에만 실행하고, 검증 실패·불가면 실행하지 않는다. dufs는 별도 opt-in 승인 후에만 공식 릴리스 주소·버전 고정 + 공식 체크섬 대조 일치 시 실행한다.
+- ⚠️ 공간을 공유하면 페어링 발급·승인 버튼이 위험하다(상시 경고). 공유 상태에서는 페어링 발급·작업 승인을 소유자만 가능하게 막고(fail-closed), 공유 전 페어링 링크·QR 제거를 체크한다.
+- 주소 단일 원본은 상태 파일 `relay-state.json`이다. 옛 `tunnel-url.txt`는 삭제한다.
 
-- **퀵터널 감독자(필수 게이트)**: 설치·업데이트 완료 판정에는 릴레이 내장 감독자 스레드 생존 확인이 포함된다. 감독자(`tunnel_supervisor.py`, MANIFEST `supervisor_url`)가 Muse 개입 없이 터널 생존·공개 URL health를 점검하고, 죽었거나 주소가 바뀌면 새 퀵터널을 띄워 새 URL 확보 → 릴레이에 현재 공개 주소 등록+랑데부 비콘 송출 → 상태 파일 `~/.config/nyangson/relay-state.json` 갱신까지 한큐로 돈다. 설치 완료 게이트에 keepalive 크론 확인도 포함해줘: Muse 런타임 예약 작업 id nyangson-keepalive를 1분 주기로 만들고 본문은 "냥손 keepalive: 로컬 lite health http://127.0.0.1:8787/health?lite=1 타임아웃 5초 확인, ok면 조용히 종료(알림 금지), 무응답이면 bootstrap_relay.py 한 줄로 복구 후 health 재확인, 그래도 실패면 사유 한 줄 보고"로 해줘. 이미 있으면 본문·주기만 대조해 고치고, 없으면 즉시 재생성해줘. 이건 OS crontab이 아니고 tunnel_supervisor.py install-cron으로 대신할 수 없어. 관제는 로컬 health 실패를 감지하면 확인 실패로만 끝내지 말고 "릴레이가 멈춰 있어요 — 복구해 주세요"와 bootstrap 복구+크론 nyangson-keepalive 재생성 복사 문구·복사 버튼을 바로 펼치고, health ok면 그 안내는 사라지게 해줘. 등록 한 줄: `curl -fsSL https://forsys02.github.io/jarvis-phone/tunnel_supervisor.py -o ~/.config/nyangson/tunnel_supervisor.py && python3 ~/.config/nyangson/tunnel_supervisor.py init --force  && python3 ~/.config/nyangson/tunnel_supervisor.py ensure`. Muse VM엔 OS crontab/user systemd가 없으므로 cron 등록을 전제하지 않는다. 감독자 본체는 릴레이 내장 스레드이고 Muse 예약 작업은 되살리기 감시층이다. 생존 증거(ensure ok+상태 파일 현재 주소+health public_url 일치)를 확인하기 전에는 완료라고 말하지 않는다. ensure 한 번은 전체 50초 예산 안에 반드시 끝나고(단계 타임아웃은 남은 예산에서 배분, 진행 상태는 중간 기록), health 대기 중인 후보 터널은 살아 있는 동안 새로 띄우지 않고 재사용해 재확인한다(백오프 중에도 재확인, 3분 넘게 응답 없으면 교체). 동시 ensure는 잠금으로 하나만 돈다. 상태가 `new_tunnel_health_pending`에 머물면 감독자 파일이 옛것인지부터 확인한다.
+- **퀵터널 감독자(필수 게이트)**: 설치·업데이트 완료 판정에는 릴레이 내장 감독자 스레드 생존 확인이 포함된다. 감독자(`tunnel_supervisor.py`, MANIFEST `supervisor_url`)가 Muse 개입 없이 터널 생존·공개 URL health를 점검하고, 죽었거나 주소가 바뀌면 새 퀵터널을 띄워 새 URL 확보 → 릴레이에 현재 공개 주소 등록+랑데부 비콘 송출 → 상태 파일 `~/.config/nyangson/relay-state.json` 갱신까지 한큐로 돈다. 설치 완료 게이트에 keepalive 크론 확인도 포함해줘: Muse 런타임 예약 작업 id nyangson-keepalive를 1분 주기로 만들고 본문은 "냥손 keepalive: 관리자 토큰으로 로컬 릴레이 http://127.0.0.1:8787 상태 조회(공개 health 아님, 토큰 값 표시·로그 금지) 타임아웃 5초 확인, ok면 조용히 종료(알림 금지), 무응답이면 bootstrap_relay.py(고정 출처 다운로드 후 서명 검증된 MANIFEST bootstrap_sha256와 SHA-256 일치 시에만 실행, 실패 시 실행 금지)로 복구 후 health 재확인, 그래도 실패면 사유 한 줄 보고"로 해줘. 이미 있으면 본문·주기만 대조해 고치고, 없으면 즉시 재생성해줘. 이건 OS crontab이 아니고 tunnel_supervisor.py install-cron으로 대신할 수 없어. 관제는 로컬 health 실패를 감지하면 확인 실패로만 끝내지 말고 "릴레이가 멈춰 있어요 — 복구해 주세요"와 bootstrap 복구(다운로드 파일은 서명 MANIFEST bootstrap_sha256 검증 후에만 실행)+크론 nyangson-keepalive 재생성 복사 문구·복사 버튼을 바로 펼치고, health ok면 그 안내는 사라지게 해줘. 등록 한 줄: `고정 출처 https://forsys02.github.io/jarvis-phone/tunnel_supervisor.py 에서 ~/.config/nyangson/tunnel_supervisor.py로 내려받은 뒤 서명 검증된 MANIFEST의 supervisor_sha256와 SHA-256이 일치할 때만 python3 ~/.config/nyangson/tunnel_supervisor.py init --force  && python3 ~/.config/nyangson/tunnel_supervisor.py ensure`. Muse VM엔 OS crontab/user systemd가 없으므로 cron 등록을 전제하지 않는다. 감독자 본체는 릴레이 내장 스레드이고 Muse 예약 작업은 되살리기 감시층이다. 생존 증거(ensure ok+상태 파일 현재 주소+health public_url 일치)를 확인하기 전에는 완료라고 말하지 않는다. ensure 한 번은 전체 50초 예산 안에 반드시 끝나고(단계 타임아웃은 남은 예산에서 배분, 진행 상태는 중간 기록), health 대기 중인 후보 터널은 살아 있는 동안 새로 띄우지 않고 재사용해 재확인한다(백오프 중에도 재확인, 3분 넘게 응답 없으면 교체). 동시 ensure는 잠금으로 하나만 돈다. 상태가 `new_tunnel_health_pending`에 머물면 감독자 파일이 옛것인지부터 확인한다.
 - **keepalive 크론(필수 게이트, 2026-12-24 크론 없음으로 릴레이 사망 실측)**: 감독자 스레드는 릴레이 프로세스 안에서만 돈다. 릴레이 자체가 죽으면 되살릴 층이 Muse 런타임 예약 작업(크론)뿐이므로, 설치·업데이트·공간 갱신 때 설치 Muse는 반드시 아래 크론을 만들고 존재를 확인한다. id·주기·본문이 설계도에 없어 설치 Muse가 안 만든 것이 사고 원인이었다.
   - **id**: `nyangson-keepalive` (이 id 그대로. 이미 있으면 새로 만들지 말고 본문·주기가 아래와 같은지 확인해 다르면 고친다)
   - **주기**: 1분마다
-  - **본문(그대로 넣는다)**: `냥손 keepalive: 로컬 lite health http://127.0.0.1:8787/health?lite=1 을 타임아웃 5초로 확인한다. ok면 아무것도 하지 말고 조용히 끝낸다(사용자 알림 금지). 무응답·실패면 bootstrap_relay.py 한 줄(curl -fsSL https://forsys02.github.io/jarvis-phone/bootstrap_relay.py -o /tmp/bootstrap_relay.py && python3 /tmp/bootstrap_relay.py --write-proxy-only && python3 /tmp/bootstrap_relay.py)을 실행해 복구하고 health를 다시 확인한다. 릴레이 프로세스 자체가 없어 bootstrap이 못 찾으면 알려진 relay.py 경로로 재시작한 뒤 health를 확인한다. 복구 성공이면 조용히 끝내고, 그래도 실패면 사용자에게 사유 한 줄만 보고한다.`
+  - **본문(그대로 넣는다)**: `냥손 keepalive: 관리자 토큰으로 로컬 릴레이 http://127.0.0.1:8787 상태 조회(공개 health 아님, 토큰 값 표시·로그 금지) 을 타임아웃 5초로 확인한다. ok면 아무것도 하지 말고 조용히 끝낸다(사용자 알림 금지). 무응답·실패면 bootstrap_relay.py(고정 출처 다운로드 후 서명 검증된 MANIFEST bootstrap_sha256와 SHA-256 일치 시에만 실행, 실패 시 실행 금지)(고정 출처 https://forsys02.github.io/jarvis-phone/bootstrap_relay.py 에서 /tmp/bootstrap_relay.py로 내려받은 뒤 서명 검증된 MANIFEST의 bootstrap_sha256와 SHA-256이 일치할 때만 python3 /tmp/bootstrap_relay.py --write-proxy-only && python3 /tmp/bootstrap_relay.py)을 실행해 복구하고 health를 다시 확인한다. 릴레이 프로세스 자체가 없어 bootstrap이 못 찾으면 알려진 relay.py 경로로 재시작한 뒤 health를 확인한다. 복구 성공이면 조용히 끝내고, 그래도 실패면 사용자에게 사유 한 줄만 보고한다.`
   - **혼동 금지**: 이 크론은 Muse 런타임 예약 작업이다. OS crontab이 아니며, `tunnel_supervisor.py install-cron`(OS crontab 등록 시도)은 Muse VM에 crontab이 없어 이 크론을 대신하지 못한다. install-cron을 실행했으니 크론이 있다고 판단하면 안 된다.
-  - **크론이 날아갔을 때 대처**: 크론 목록에 `nyangson-keepalive`가 없으면 위 id·1분·본문 그대로 즉시 재생성하고, 로컬 health를 확인해 릴레이가 죽어 있으면 bootstrap 복구까지 한 번에 한다. 재생성·복구 후 health ok와 크론 존재를 값으로 보고한다. 크론 없음은 "나중에"가 아니라 발견 즉시 고치는 상태다.
+  - **크론이 날아갔을 때 대처**: 크론 목록에 `nyangson-keepalive`가 없으면 위 id·1분·본문 그대로 즉시 재생성하고, 로컬 health를 확인해 릴레이가 죽어 있으면 bootstrap 복구(다운로드 파일은 서명 MANIFEST bootstrap_sha256 검증 후에만 실행)까지 한 번에 한다. 재생성·복구 후 health ok와 크론 존재를 값으로 보고한다. 크론 없음은 "나중에"가 아니라 발견 즉시 고치는 상태다.
   - **관제 열 때 크론 체크(2026-12-24 사용자 지시)**: 관제 페이지를 열 때마다(상태 카드 조회와 같은 한큐, 30초 새로고침마다 재확인) 공간 백엔드가 크론 존재를 직접 확인한다. 값으로 확인한 구조: Muse 런타임 크론 정의 사본이 `~/workspace/cron.d/<주기>/`, `~/workspace/goals/<slug>/crons/<주기>/`, `~/workspace/system-cron.d/<주기>/` 아래 `<id>__*.md`로 남고 frontmatter에 id·enabled·every가 있다. 백엔드는 이 세 곳에서 `nyangson-keepalive__*.md`를 찾아 frontmatter id 일치+enabled=true+every=1m인지 읽어 상태 카드에 `keepalive 크론 ✓` 칩으로 표시한다. 단 정의 파일은 읽기 전용 사본이라 파일을 써도 크론이 생기지 않는다. 크론 생성·수정은 Muse만 할 수 있으므로, 파일이 없거나 disabled이거나 주기가 다르면 관제는 `keepalive 크론 없음 — 재생성 필요` 경고와 아래 복사 문구·복사 버튼을 바로 펼치고, 뮤즈가 그 문구를 받으면 크론 목록으로 실제 존재를 대조해 없으면 설계도 본문 그대로 재생성한다. 공간을 갱신·점검하는 뮤즈도 열 때마다 크론 목록에서 `nyangson-keepalive`를 확인하는 것을 규칙으로 한다. 크론이 정상이고 로컬 health도 ok면 경고 안내는 공간을 차지하지 않고 사라진다.
-  - **관제 표시**: 로컬 lite health 실패(릴레이 죽음)를 감지하면 확인 실패로만 끝내지 말고 상태 카드 아래에 복구 안내를 바로 펼친다: 제목 `릴레이가 멈춰 있어요 — 복구해 주세요`, 복사 문구 한 줄(`냥손 릴레이가 죽어 있어. bootstrap_relay.py 한 줄로 복구하고, keepalive 크론 nyangson-keepalive(1분, 로컬 health 확인→죽었으면 bootstrap 복구)가 있는지 확인해 없으면 설계도 본문 그대로 재생성해줘. 복구 후 health 값과 크론 존재를 보고해줘.`)와 복사 버튼을 한 단위로 보여준다. 로컬 health가 ok로 돌아오면 이 안내는 공간을 차지하지 않고 사라진다. 크론 없음 자체는 관제가 단정하지 말고 "크론 확인 포함"으로 안내한다.
+  - **관제 표시**: 로컬 관리자 상태 조회 실패(릴레이 죽음)를 감지하면 확인 실패로만 끝내지 말고 상태 카드 아래에 복구 안내를 바로 펼친다: 제목 `릴레이가 멈춰 있어요 — 복구해 주세요`, 복사 문구 한 줄(`냥손 릴레이가 죽어 있어. bootstrap_relay.py(고정 출처 다운로드 후 서명 검증된 MANIFEST bootstrap_sha256와 SHA-256 일치 시에만 실행, 실패 시 실행 금지)로 복구하고, keepalive 크론 nyangson-keepalive(1분, 로컬 health 확인→죽었으면 bootstrap 복구(다운로드 파일은 서명 MANIFEST bootstrap_sha256 검증 후에만 실행))가 있는지 확인해 없으면 설계도 본문 그대로 재생성해줘. 복구 후 health 값과 크론 존재를 보고해줘.`)와 복사 버튼을 한 단위로 보여준다. 로컬 health가 ok로 돌아오면 이 안내는 공간을 차지하지 않고 사라진다. 크론 없음 자체는 관제가 단정하지 말고 "크론 확인 포함"으로 안내한다.
 - **접근성 판정 원본**: 접근성 켜짐/꺼짐은 hello/device_summary 캐시가 아니라 작업 직전 실제 설정값(settings_status)으로 확정한다. accessibility_off 보고 시 값 출처와 시각을 함께 남긴다. 낡은 캐시를 실제 상태로 오인해 작업이 멈추는 것을 금지한다(2026-12-24 실측: OS 설정은 켜져 있었고 바인딩도 끊기지 않았는데 accessibility_off로 보고됨).
-- **관제 상태 로직 (2026-12-24 실패 화면 자체가 실패라는 지적)**: 공간 백엔드와 릴레이는 같은 VM이다. 상태 카드의 1차 원본은 공개 터널이 아니라 로컬 릴레이 lite health(루프백)와 상태 파일 `relay-state.json`이다. 공개 주소는 표시·복사용이고, 터널이 죽어도 로컬 릴레이가 살아 있으면 관제는 온라인으로 보여야 하며 터널 상태만 따로 표시한다. 세 상태를 분리한다: 릴레이 생존(로컬), 폰 온라인(로컬 health), 공개 터널 도달(공개 lite health). 기록 주소·기록 시각은 캐시일 뿐이며 5분 넘게 낡으면 원본으로 쓰지 않는다. 열자마자 옛 기록으로 실패 화면을 먼저 그리지 않는다: 로컬 확인이 끝날 때까지 `확인 중`으로 두고, 로컬→상태 파일→비콘 광고 순서를 다 거친 뒤에만 확인 실패로 확정한다. 항상 실패로 보이는 관제 화면은 그 자체로 로직 실패다. 로컬 lite health까지 실패하면 확인 실패로 확정하기 전에 공간 백엔드가 릴레이를 되살린다: 알려진 relay.py 경로로 재시작하거나 bootstrap_relay.py 한 줄을 실행하고 로컬 health를 다시 읽는다. 릴레이 버전이 MANIFEST보다 옛것이면 30분 자동업데이트 주기를 기다리지 말고 관리자 토큰으로 POST /autoupdate/check(로컬 전용)를 찔러 즉시 확인시키고, lite health autoupdate.last_result와 supervisor_sync 값을 보고한다. 감독자 파일(tunnel_supervisor.py)은 릴레이 자동업데이트가 MANIFEST supervisor_sha256 검증 후 ~/.config/nyangson/에 동기화하므로, 터널 도달 실패인데 로컬이 살아 있으면 감독자 ensure가 새 터널을 띄울 때까지 확인 중으로 두고 기록 주소 실패만으로 확인 실패를 확정하지 않는다.
-- **관제 상태 카드 주소 원본**: 공간은 공개 주소를 자기 기록에 박아 두지 않는다. 상태 카드 백엔드는 새로고침마다 `~/.config/nyangson/relay-state.json`의 `public_url`(감독자가 갱신)과 릴레이 health의 `public_url`을 읽어 현재 주소로 쓴다. lite health 조회(타임아웃 최소 15초)가 실패하면 확인 실패로 선언하기 전에 상태 파일을 다시 읽어 주소가 바뀌었으면 새 주소로, 아니면 같은 주소로 한 번 재시도한다. 기록 주소는 캐시일 뿐 원본이 아니다. 상태 파일 주소도 실패하면 랑데부 비콘 광고(미아 찾기 게시판)를 읽어 서명검증+복호화를 통과한 새 주소로 lite health를 조회하고, 성공하면 기록 주소를 갱신 저장한다. 광고까지 실패할 때만 확인 실패다. 터널 회전 때마다 기록이 옛 주소에 멈추는 것은 이 광고 단계를 빠뜨린 구현 오류다(2026-12-24 실측).
+- **관제 상태 로직 (2026-12-24 실패 화면 자체가 실패라는 지적)**: 공간 백엔드와 릴레이는 같은 VM이다. 상태 카드의 1차 원본은 공개 터널이 아니라 관리자 토큰으로 조회하는 로컬 릴레이 상태(127.0.0.1 루프백)와 상태 파일 `relay-state.json`이다. 공개 주소는 표시·복사용이고, 터널이 죽어도 로컬 릴레이가 살아 있으면 관제는 온라인으로 보여야 하며 터널 상태만 따로 표시한다. 세 상태를 분리한다: 릴레이 생존(로컬), 폰 온라인(로컬 health), 공개 터널 도달(공개 최소 health). 기록 주소·기록 시각은 캐시일 뿐이며 5분 넘게 낡으면 원본으로 쓰지 않는다. 열자마자 옛 기록으로 실패 화면을 먼저 그리지 않는다: 로컬 확인이 끝날 때까지 `확인 중`으로 두고, 로컬→상태 파일→비콘 광고 순서를 다 거친 뒤에만 확인 실패로 확정한다. 항상 실패로 보이는 관제 화면은 그 자체로 로직 실패다. 관리자 토큰 로컬 조회까지 실패하면 확인 실패로 확정하기 전에 공간 백엔드가 릴레이를 되살린다: 알려진 relay.py 경로로 재시작하거나 bootstrap_relay.py(고정 출처 다운로드 후 서명 검증된 MANIFEST bootstrap_sha256와 SHA-256 일치 시에만 실행, 실패 시 실행 금지)을 실행하고 로컬 health를 다시 읽는다. 릴레이 버전이 MANIFEST보다 옛것이면 30분 자동업데이트 주기를 기다리지 말고 관리자 토큰으로 POST /autoupdate/check(로컬 전용)를 찔러 즉시 확인시키고, 로컬 관리자 조회 autoupdate.last_result와 supervisor_sync 값을 보고한다. 감독자 파일(tunnel_supervisor.py)은 릴레이 자동업데이트가 서명 검증된 MANIFEST supervisor_sha256와 SHA-256이 일치할 때만(불일치 시 동기화·실행 금지) ~/.config/nyangson/에 동기화하므로, 터널 도달 실패인데 로컬이 살아 있으면 감독자 ensure가 새 터널을 띄울 때까지 확인 중으로 두고 기록 주소 실패만으로 확인 실패를 확정하지 않는다.
+- **관제 상태 카드 주소 원본**: 공간은 공개 주소를 자기 기록에 박아 두지 않는다. 상태 카드 백엔드는 새로고침마다 `~/.config/nyangson/relay-state.json`의 `public_url`(감독자가 갱신)과 관리자 토큰으로 로컬 조회한 `public_url`을 읽어 현재 주소로 쓴다. 관리자 토큰 로컬 조회(127.0.0.1, 타임아웃 최소 15초)가 실패하면 확인 실패로 선언하기 전에 상태 파일을 다시 읽어 주소가 바뀌었으면 새 주소로, 아니면 같은 주소로 한 번 재시도한다. 기록 주소는 캐시일 뿐 원본이 아니다. 상태 파일 주소도 실패하면 랑데부 비콘 광고(미아 찾기 게시판)를 읽어 서명검증+복호화를 통과한 새 주소 확인 후 관리자 토큰으로 로컬 상태를 조회하고, 성공하면 기록 주소를 갱신 저장한다. 광고까지 실패할 때만 확인 실패다. 터널 회전 때마다 기록이 옛 주소에 멈추는 것은 이 광고 단계를 빠뜨린 구현 오류다(2026-12-24 실측).
 
 ## 온보딩 순서 (사용자 기준)
 
@@ -254,7 +259,7 @@
 ## 페이지 구조
 
 - page1 기본: 접근성 손 + 퀵터널 + 랑데부 비콘 랑데부(대세, 기본 온보딩).
-- page2 테테연결: Tailscale 고급 부스터(접힌 고급 옵션, 필요한 사람만).
+- page2 테테연결: Tailscale 고급 부스터. 기본 APK에 없고 별도 부스터 APK/승인이 필요하며, 핵심 설치 승인에 포함하지 않는다(접힌 고급 옵션, 필요한 사람만).
 - page3 PC 자비스: 설계 문서 [page3-pc-jarvis-design.md](page3-pc-jarvis-design.md) 참조(MCP 작업까지).
 
 ## 다음 단계 (단계1 이후)
@@ -270,13 +275,13 @@
 - 안드로이드 전용. iOS는 접근성 서비스 상당물이 없어 같은 방식이 안 된다.
 - 보안 키보드/생체인증/결제 비밀번호 화면은 읽지도 누르지도 않는다.
 - 앱 UI가 바뀌면 플레이북 갱신이 필요하다. 실패 지점에서 멈추고 묻는 구조를 유지한다.
-- 단계1 릴레이는 E2E 암호화 전 단계다. 민감 정보를 작업 payload에 넣지 않는다.
+- E2E 봉투 암호화는 터널 구간 평문을 막지만 릴레이 VM은 복호화 위치라 VM 운영자/Muse는 내용을 본다. 비밀번호·토큰을 작업 payload에 넣지 않는다.
 
 
-## 기능 카탈로그 — 관제 Muse는 여기서 확인 (0.10.37)
+## 기능 카탈로그 — 관제 Muse는 여기서 확인 (0.10.38)
 
 관제 공간/Muse는 기억이나 옛 프롬프트로 기능을 추측하지 않는다. 작업 전
-릴레이 `GET /health`를 읽으면 `capabilities`에 실제 제공 기능이 전부 들어 있다:
+관리자 토큰으로 로컬 릴레이(127.0.0.1)를 조회하면 `capabilities`에(공개 health에는 상세 없음) 실제 제공 기능이 전부 들어 있다:
 화면 액션(snapshot 모드·tap·type 직접입력·search 한큐·tap_best/scroll_find_tap
 두 번째 큐·scroll·wait_text/wait_package 이벤트 대기·back/home·open_app·deep_link·
 batch 최대 50단계), 시스템 액션(wifi/bluetooth/dnd/volume/brightness/flashlight/
@@ -288,7 +293,7 @@ youtube_play/notify), 루틴(routine_create/list/delete/set_enabled/run+checkpoi
 속도 규칙도 카탈로그 `speed_rules_for_muse`에 있다: 단계마다 snapshot 왕복 금지,
 batch 한큐+observe=diff+expect 신호, 검색 search, 후보 tap_best/scroll_find_tap,
 고정 sleep 대신 이벤트 대기, 결과·체크포인트 롱폴링, 실패 지점부터 재개,
-elapsed_ms로 구간 확인. 공간 상태 카드에는 [기능 확인]으로 health capabilities를
+elapsed_ms로 구간 확인. 공간 상태 카드에는 [기능 확인]으로 관리자 토큰 로컬 조회 capabilities를
 읽어 그룹별 액션 목록을 펼쳐 보여줄 수 있게 한다(평소엔 한 줄, 미사용 UI 무점유).
 
 ## 루틴 — 똑똑한 Tasker (0.3.0)
@@ -359,7 +364,7 @@ elapsed_ms로 구간 확인. 공간 상태 카드에는 [기능 확인]으로 he
   문제로 권장하지 않습니다.
 - 그래서 이 예시의 안전 경계는 "9시에 전화 걸 준비 화면+녹음 재생 대기 알림"까지입니다.
 
-### 파일 탐색기 — 허용 폴더 안에서만 (file_list/read/write/mkdir/rename/delete)
+### 파일 탐색기 — 핵심 승인과 분리해 별도 opt-in 승인 후에만, 허용 폴더 안에서만 (file_list/read/write/mkdir/rename/delete)
 
 - Android Scoped Storage 현실: 다른 앱이 만든 다운로드 파일(.py/.txt 등)은 권한 선언만으로 못 읽는다(READ_MEDIA_*는 미디어만). 과잉 권한(MANAGE_EXTERNAL_STORAGE)은 쓰지 않고, 사용자가 냥손 앱에서 [파일 폴더 허용]을 눌러 직접 고른 폴더 하나(SAF, 다운로드 권장)만 탐색·읽기·쓰기한다. 자동 권한 부여 없음, 허용 거두기 버튼으로 언제든 회수.
 - 액션: `file_list{path?}` 이름·크기·수정시각만(민감명/비허용 확장자는 목록에서도 숨김), `file_read{path,offset?,max_bytes?}` 텍스트만 기본 64KB·최대 128KB 페이징(truncated/next_offset), `file_write{path,text,overwrite?}` 새 파일은 바로·기존 파일은 overwrite 명시일 때만+덮어쓰기 전 `<이름>.bak` 백업, `file_stat{path,sha256?}` 존재·크기·해시 확인, `file_write`는 `append:true` 이어쓰기 지원, `file_mkdir{path}`, `file_rename{path,new_name}` 같은 폴더 안·덮어쓰기 없음, `file_delete{path}` 영구 삭제 없음 — 허용 폴더 안 `.nyangson-trash/`로 옮기는 휴지통 방식(파일만, 폴더 삭제 불가)이라 되돌릴 수 있고 삭제 위험 가드와 충돌하지 않는다.
@@ -436,9 +441,8 @@ VM이 교체되거나 무료 퀵터널 주소가 바뀌면 폰은 옛 주소만 
 
 ### page2 고급 부스터 — 무선디버깅+내장 ADB / Tailscale (0.10.1)
 
-기본(page1: 접근성+페어링)이 끝난 뒤, 필요한 사람만 여는 선택 마법사다.
-기본 온보딩에 넣지 않고, 냥손 앱의 접힌 "고급 부스터 page2" 섹션과 공간의
-접힌 카드로만 노출한다(미사용 UI 무점유). 릴레이 경유 부스터 액션은
+page2 부스터는 **기본 APK에 없습니다.** 기본(page1: 접근성+페어링)이 끝난 뒤, 필요한 사람만 **별도 부스터 APK와 별도 승인**을 받아 여는 선택 마법사다.
+기본 온보딩·핵심 설치 승인에 넣지 않고, 승인 후에만 접힌 카드로 노출한다(미사용 UI 무점유). 릴레이 경유 부스터 액션은
 `booster_status`(읽기 전용) 외에는 사용자가 앱에서 "고급 부스터 허용"을
 켠 경우에만 실행된다. 순서는 A 먼저가 좋다 — ADB가 켜지면 B의 설정 일부를
 대신할 수 있다.
@@ -484,7 +488,7 @@ VM이 교체되거나 무료 퀵터널 주소가 바뀌면 폰은 옛 주소만 
 
 **의존성**: 내장 ADB는 libadb-android 3.1.1 + spake2-android 2.2.1 +
 BouncyCastle 1.81 중 AES-GCM/HKDF/SHA256/Base64 부분만 쓴다. 빌드 시
-버전+SHA-256 고정으로 내려받아 해시를 검증하고, 저장소에는 바이너리를
+고정 출처에서 버전+SHA-256 고정으로 내려받아 해시가 일치할 때만 쓰고 불일치·검증 불가면 빌드를 중단하고, 저장소에는 바이너리를
 넣지 않는다(`android/build.sh` 참고).
 
 ### 관제 자체 업데이트·앱 버전 자동 확인 (릴레이 0.10.4, APK 0.10.6, 안내 0.10.10)
@@ -498,8 +502,7 @@ BouncyCastle 1.81 중 AES-GCM/HKDF/SHA256/Base64 부분만 쓴다. 빌드 시
   실패·해시 불일치·프로토콜 메이저 변경이면 옛 파일 그대로 두고 상태에
   이유를 남긴다. 배포본은 `docs/relay.py`(sync_versions가 복사+해시 기록).
 - 실시간 상태: 폰 폴링·결과·체크포인트마다 마지막 접속과 실제 설치 앱
-  버전을 기록한다. 공개 health에는 온라인 수·자동 업데이트 상태 집계만,
-  폰별 상세는 관리자 전용 `GET /status`. 관제는 열 때+30초마다 다시 읽고
+  버전을 기록한다. 공개 health는 최소 정보만 내고, 폰별 상세·상태는 관제 백엔드가 관리자 토큰으로 로컬 릴레이(127.0.0.1)를 조회한다. 관제는 열 때+30초마다 다시 읽고
   조회 실패 시 기록 시각을 붙여 흐리게 표시한다.
 - 앱 버전 자동 확인: 냥손이 패키지의 실제 versionName을
   `X-Nyangson-Version`으로 보고하고(하드코딩 제거), 관제가 MANIFEST
@@ -519,7 +522,7 @@ BouncyCastle 1.81 중 AES-GCM/HKDF/SHA256/Base64 부분만 쓴다. 빌드 시
   복사 문구(부트스트랩 한 줄 포함)를 펼친다.
 - 완료 게이트: 설치·업데이트·공간 갱신은 health `relay_version` ==
   MANIFEST `relay_version` 실측 + 랑데부 비콘이 현재 공개 주소로
-  송출된 것(health.board·board_published_at)까지 확인해야 완료다.
+  송출된 것(로컬 관리자 조회 board·board_published_at)까지 확인해야 완료다.
   그 전에는 완료라고 말하지 않는다.
 
 - APK 업데이트 (APK 0.10.7): 냥손 앱이 열릴 때 설치 주소
@@ -534,4 +537,6 @@ BouncyCastle 1.81 중 AES-GCM/HKDF/SHA256/Base64 부분만 쓴다. 빌드 시
 
 처음 세 번만 연습시키면 그다음부터 점점 빨라져요. 형식이 정해진 업무에서는 연습 3회로 약 402초 걸리던 일이 약 98초까지 줄었어요.
 
-완료 게이트(단일 체크리스트, 전부 확인 전 완료 선언 금지): ① APK·릴레이·공간 안내·프로토콜 버전 MANIFEST 대조 ② 접근성 켜짐+폰 온라인 ③ 릴레이 내장 감독자 스레드 생존(health public_url과 상태 파일 relay-state.json public_url 일치) ④ 랑데부 비콘 현재 주소 송출(health.board) ⑤ 첫 snapshot 성공 ⑥ keepalive 크론 `nyangson-keepalive`(Muse 런타임 예약 작업, 1분, 본문: 로컬 lite health 확인→죽었으면 bootstrap 복구) 존재 확인 — 없으면 설계도 본문 그대로 재생성하고, 날아간 것을 발견하면 즉시 재생성+health 확인까지 한다. 감독자 본체는 릴레이 내장 스레드이며 Muse VM엔 OS crontab/user systemd가 없으니 OS crontab 등록을 전제하지 않는다. `tunnel_supervisor.py install-cron`은 이 크론을 대신하지 못한다. Muse 예약 작업이 릴레이/감독자가 죽었을 때 되살리는 감시층이며, 관제는 로컬 health 실패 감지 시 확인 실패로만 끝내지 말고 bootstrap 복구+크론 재생성 복사 문구·복사 버튼을 바로 펼친다(health ok면 사라짐). 관제 상태 카드 주소 원본은 상태 파일 public_url+health public_url이며 공간 기록에 주소를 박지 않는다. 페어링 버튼은 공간 백엔드 소유자 인증을 거쳐 관리자 토큰 파일(~/.config/nyangson/admin-token)을 읽어 로컬 릴레이 pair/new를 호출하고, 공개 프록시에는 pair/new·status를 열지 않는다. 비콘 송출 확인 필드는 health.board로 통일한다.
+완료 게이트(단일 체크리스트, 전부 확인 전 완료 선언 금지): ① APK·릴레이·공간 안내·프로토콜 버전 MANIFEST 대조 ② 접근성 켜짐+폰 온라인 ③ 릴레이 내장 감독자 스레드 생존(health public_url과 상태 파일 relay-state.json public_url 일치) ④ 랑데부 비콘 현재 주소 송출(로컬 관리자 조회 board) ⑤ 첫 snapshot 성공 ⑥ keepalive 크론 `nyangson-keepalive`(Muse 런타임 예약 작업, 1분, 본문: 관리자 토큰으로 로컬 릴레이 상태 확인→죽었으면 bootstrap 복구(다운로드 파일은 서명 MANIFEST bootstrap_sha256 검증 후에만 실행)) 존재 확인 — 없으면 설계도 본문 그대로 재생성하고, 날아간 것을 발견하면 즉시 재생성+health 확인까지 한다. 감독자 본체는 릴레이 내장 스레드이며 Muse VM엔 OS crontab/user systemd가 없으니 OS crontab 등록을 전제하지 않는다. `tunnel_supervisor.py install-cron`은 이 크론을 대신하지 못한다. Muse 예약 작업이 릴레이/감독자가 죽었을 때 되살리는 감시층이며, 관제는 로컬 health 실패 감지 시 확인 실패로만 끝내지 말고 bootstrap 복구(다운로드 파일은 서명 MANIFEST bootstrap_sha256 검증 후에만 실행)+크론 재생성 복사 문구·복사 버튼을 바로 펼친다(health ok면 사라짐). 관제 상태 카드 주소 원본은 상태 파일 public_url+health public_url이며 공간 기록에 주소를 박지 않는다. 페어링 버튼은 공간 백엔드 소유자 인증을 거쳐 관리자 토큰 파일(~/.config/nyangson/admin-token)을 읽어 로컬 릴레이 pair/new를 호출하고, 공개 프록시에는 pair/new·status를 열지 않는다. 비콘 송출 확인 필드는 health.board로 통일한다.
+
+보안 게이트 보충: VM 웹드라이브와 page2 부스터는 기본 설치 완료 게이트에 포함하지 않는다(각각 별도 opt-in 승인 후에만). 핵심 승인으로 단계마다 묻지 않는 것은 핵심 범위 안에서만 유효하고 범위 확장 시 재승인한다. 주소 단일 원본은 상태 파일 relay-state.json이며 옛 tunnel-url.txt는 삭제한다. 공간 공유 상태에서는 페어링 발급·작업 승인을 소유자만 가능하게 막는다(fail-closed).

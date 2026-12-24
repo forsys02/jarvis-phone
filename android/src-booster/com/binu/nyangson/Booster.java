@@ -75,8 +75,8 @@ final class Booster {
     static void requireConsent(Context c, String action) {
         if ("booster_status".equals(action)) return;
         if (!consent(c)) {
-            throw new SecurityException("booster_consent_off: 냥손 앱 page2에서 "
-                    + "\"고급 부스터 허용\"을 먼저 켜주세요");
+            throw new SecurityException("feature_disabled: booster_consent_off"
+                    + " 냥손 앱 page2에서 \"고급 부스터 허용\"을 먼저 켜주세요");
         }
     }
 

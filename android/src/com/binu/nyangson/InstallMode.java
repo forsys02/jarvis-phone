@@ -2,6 +2,8 @@ package com.binu.nyangson;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.os.SystemClock;
+import android.provider.Settings;
 
 import java.util.HashSet;
 import java.util.Set;
@@ -22,6 +24,10 @@ final class InstallMode {
     private static final String KEY_UNTIL = "install_mode_until";
     private static final String KEY_SNAPSHOTS = "install_mode_snapshots";
     private static final String KEY_LAST_SNAPSHOT = "install_mode_last_snapshot";
+    // 재시작/시계 조작 우회 방지: 부팅 횟수 + elapsedRealtime 마감으로 판정한다.
+    // 재부팅하면 허가증은 사라지고, 벽시계를 되돌려도 연장되지 않는다.
+    private static final String KEY_BOOT_COUNT = "install_mode_boot_count";
+    private static final String KEY_UNTIL_ELAPSED = "install_mode_until_elapsed";
 
     /** 설치 흐름에서 오가는 패키지만 허용. OEM 설정/설치 프로그램 변형 포함. */
     private static final Set<String> ALLOWED_PACKAGES = new HashSet<>();
@@ -42,7 +48,8 @@ final class InstallMode {
                 "org.mozilla.firefox",
                 "com.microsoft.emmx",                // Edge
                 "com.nhn.android.search",            // 네이버
-                "com.kakao.talk",
+                // 카카오톡은 허용 목록에서 뺐다: 요약 snapshot이라도 대화
+                // 내용이 새는 경로라 설치 흐름과 무관하게 막는다.
                 "com.tailscale.ipn",                // page2 Tailscale 설치/로그인
         };
         for (String p : pkgs) ALLOWED_PACKAGES.add(p);
@@ -57,24 +64,50 @@ final class InstallMode {
 
     private InstallMode() {}
 
-    static void start(Context c) {
+    private static int bootCount(Context c) {
+        try {
+            return Settings.Global.getInt(c.getContentResolver(),
+                    Settings.Global.BOOT_COUNT, -1);
+        } catch (Exception e) {
+            return -1;
+        }
+    }
+
+    static synchronized void start(Context c) {
         prefs(c).edit()
                 .putLong(KEY_UNTIL, System.currentTimeMillis() + DURATION_MS)
+                .putLong(KEY_UNTIL_ELAPSED,
+                        SystemClock.elapsedRealtime() + DURATION_MS)
+                .putInt(KEY_BOOT_COUNT, bootCount(c))
                 .putInt(KEY_SNAPSHOTS, 0)
                 .putLong(KEY_LAST_SNAPSHOT, 0)
                 .apply();
     }
 
-    static void stop(Context c) {
+    static synchronized void stop(Context c) {
+        if (c == null) return;
         prefs(c).edit().remove(KEY_UNTIL).remove(KEY_SNAPSHOTS)
-                .remove(KEY_LAST_SNAPSHOT).apply();
+                .remove(KEY_LAST_SNAPSHOT).remove(KEY_BOOT_COUNT)
+                .remove(KEY_UNTIL_ELAPSED).apply();
     }
 
-    static boolean active(Context c) {
+    static synchronized boolean active(Context c) {
         if (c == null) return false;
-        long until = prefs(c).getLong(KEY_UNTIL, 0);
-        if (until <= System.currentTimeMillis()) {
-            if (until != 0) stop(c);  // 만료 = 자동 폐기
+        SharedPreferences p = prefs(c);
+        long untilElapsed = p.getLong(KEY_UNTIL_ELAPSED, 0);
+        if (untilElapsed == 0) {
+            // 옛 형식(벽시계만) 허가증은 신뢰하지 않고 폐기한다.
+            if (p.getLong(KEY_UNTIL, 0) != 0) stop(c);
+            return false;
+        }
+        int storedBoot = p.getInt(KEY_BOOT_COUNT, -2);
+        int nowBoot = bootCount(c);
+        if (storedBoot != nowBoot) {
+            stop(c);  // 재부팅 후 잔존 금지
+            return false;
+        }
+        if (SystemClock.elapsedRealtime() >= untilElapsed) {
+            stop(c);  // 만료 = 자동 폐기
             return false;
         }
         return true;
@@ -82,7 +115,8 @@ final class InstallMode {
 
     static long remainingMs(Context c) {
         if (!active(c)) return 0;
-        return Math.max(0, prefs(c).getLong(KEY_UNTIL, 0) - System.currentTimeMillis());
+        return Math.max(0, prefs(c).getLong(KEY_UNTIL_ELAPSED, 0)
+                - SystemClock.elapsedRealtime());
     }
 
     static boolean packageAllowed(String pkg) {
@@ -104,7 +138,7 @@ final class InstallMode {
      * 명시 snapshot에만 걸어, 액션 직후 observe가 너무 빠르다는 이유로
      * 통째로 버려지는 일은 없게 한다(상한은 그대로 센다).
      */
-    static void consumeSnapshot(Context c, boolean enforceInterval) {
+    static synchronized void consumeSnapshot(Context c, boolean enforceInterval) {
         SharedPreferences p = prefs(c);
         long now = System.currentTimeMillis();
         long last = p.getLong(KEY_LAST_SNAPSHOT, 0);

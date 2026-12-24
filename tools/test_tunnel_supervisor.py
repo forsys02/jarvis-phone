@@ -148,6 +148,55 @@ class SupervisorTest(unittest.TestCase):
         self.assertEqual(attempt["proxies"], {})
         self.assertEqual(attempt["auth"], "Bearer test-token")
 
+    def test_health_public_never_sends_admin_token(self):
+        # 관리자 토큰을 터널 너머 공개 주소로 보내지 않는다.
+        with tempfile.TemporaryDirectory() as td:
+            seen = self._fake_health_opener({})
+            ok, detail = ts.health(
+                "https://x.lhr.life", proxy_file=str(Path(td) / "none"),
+                etc_path=str(Path(td) / "none2"), env={},
+                admin_token="secret-admin-token")
+            self.assertTrue(ok)
+            self.assertIsNone(seen["attempts"][0]["auth"])
+
+    def test_health_loopback_sends_admin_token_file(self):
+        # 상세 health는 로컬 주소+관리자 토큰 파일로만 조회한다.
+        with tempfile.TemporaryDirectory() as td:
+            token_file = Path(td) / "admin-token"
+            token_file.write_text("local-admin-token\n", encoding="utf-8")
+            seen = self._fake_health_opener({})
+            ok, detail = ts.health(
+                "http://127.0.0.1:8787",
+                proxy_file=str(Path(td) / "none"),
+                etc_path=str(Path(td) / "none2"), env={},
+                admin_token_file=str(token_file))
+            self.assertTrue(ok)
+            self.assertEqual(seen["attempts"][0]["auth"],
+                             "Bearer local-admin-token")
+            self.assertEqual(detail["public_url"], "https://x.lhr.life")
+
+    def test_ensure_removes_legacy_tunnel_url_files(self):
+        # 상태 파일(relay-state.json)이 단일 원본, tunnel-url.txt 제거.
+        with tempfile.TemporaryDirectory() as td:
+            cfg = self.cfg(td)
+            paths = ts.state_paths(cfg)
+            legacy_state = paths["dir"] / "tunnel-url.txt"
+            legacy_record = Path(td) / "tunnel-url.txt"
+            legacy_state.write_text("https://old.lhr.life", encoding="utf-8")
+            legacy_record.write_text("https://old.lhr.life", encoding="utf-8")
+            import os
+            ts.write_json_atomic(paths["status"], {
+                "public_url": "https://old.lhr.life",
+                "tunnel_pid": os.getpid()})
+            result = ts.ensure(
+                cfg, health_fn=lambda url: (True, {}),
+                spawn_fn=lambda *a: 1,
+                publish_fn=lambda c, u: {"published": 0},
+                sleep_fn=lambda s: None, now_fn=lambda: 5000)
+            self.assertTrue(result["ok"])
+            self.assertFalse(legacy_state.exists())
+            self.assertFalse(legacy_record.exists())
+
     def test_parse_tunnel_url(self):
         cfg = {"provider": "localhost-run"}
         text = "connecting...\nhttps://abc123.lhr.life tunneled\n"

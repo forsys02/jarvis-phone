@@ -395,6 +395,7 @@ public class HandService extends AccessibilityService {
                 && !m.equals("touchable") && !m.equals("diff")) {
             throw new IllegalArgumentException("bad_snapshot_mode: " + mode);
         }
+        if (sensitiveForeground()) return blockedSensitiveSnapshot(m);
         int cap = maxNodes > 0 ? Math.min(maxNodes, 300)
                 : ("compact".equals(m) || "diff".equals(m) ? 80
                         : "touchable".equals(m) ? 150 : MAX_NODES);
@@ -555,6 +556,7 @@ public class HandService extends AccessibilityService {
      * 비밀번호·민감 패턴 마스킹, 긴 본문 절단. 전체 덤프보다 노출이 적다.
      */
     JSONObject snapshotSummary() throws Exception {
+        if (sensitiveForeground()) return blockedSensitiveSnapshot("summary");
         AccessibilityNodeInfo root = getRootInActiveWindow();
         JSONObject out = new JSONObject();
         out.put("mode", "summary");
@@ -616,13 +618,28 @@ public class HandService extends AccessibilityService {
         return s.length() <= max ? s : s.substring(0, max) + "…";
     }
 
-    /** 이메일·전화·긴 숫자열(카드/계좌처럼 보이는 것) 마스킹. */
+    /** 카드번호·주민번호·이메일·휴대전화 마스킹 (Security.maskSensitive). */
     static String maskSensitive(String s) {
-        if (s == null || s.isEmpty()) return s == null ? "" : s;
-        s = s.replaceAll("[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}", "***@***");
-        s = s.replaceAll("01[016789][- ]?\\d{3,4}[- ]?\\d{4}", "***-****-****");
-        s = s.replaceAll("\\d[\\d -]{11,}\\d", "***");
-        return s;
+        return Security.maskSensitive(s);
+    }
+
+    /** 민감 앱(은행·인증·결제) 하드 차단 판정. */
+    boolean sensitiveForeground() {
+        return Security.isSensitivePackage(this, currentPackage());
+    }
+
+    private JSONObject blockedSensitiveSnapshot(String mode) throws Exception {
+        JSONObject out = new JSONObject();
+        out.put("ok", false);
+        out.put("mode", mode);
+        out.put("pkg", currentPackage());
+        out.put("nodes", new JSONArray());
+        out.put("touchable", new JSONArray());
+        out.put("error", "blocked_sensitive_app");
+        out.put("blocked_sensitive_app", true);
+        out.put("generation", generation.get());
+        out.put("captured_at", System.currentTimeMillis());
+        return out;
     }
 
     // ---------- tap ----------
@@ -638,6 +655,10 @@ public class HandService extends AccessibilityService {
             // 동의 등)은 릴레이가 대신 누를 수 없다. 본인 직접 조작만.
             root.recycle();
             throw new SecurityException("own_app_tap_blocked");
+        }
+        if (Security.isSensitivePackage(this, str(root.getPackageName()))) {
+            root.recycle();
+            throw new SecurityException("blocked_sensitive_app");
         }
         AccessibilityNodeInfo found = findByText(root, query, exact);
         if (found == null) {
@@ -673,11 +694,17 @@ public class HandService extends AccessibilityService {
         root.recycle();
         boolean clicked = method != null;
         if (!clicked && !offscreen) {
+            // 제스처 폴백도 좌표 위치 노드 검사를 거친다(덮인 위험 버튼 방지).
+            String verdict = coordinateVerdict(b.centerX(), b.centerY());
+            if (verdict != null && verdict.startsWith("danger:")) {
+                throw new SecurityException("danger_guard: "
+                        + verdict.substring("danger:".length()));
+            }
             clicked = dispatchTap(b.centerX(), b.centerY());
             method = "gesture";
         }
         JSONObject out = new JSONObject();
-        out.put("tapped_text", matched);
+        out.put("tapped_text", maskSensitive(matched));
         out.put("x", b.centerX());
         out.put("y", b.centerY());
         out.put("method", method == null ? "none" : method);
@@ -718,6 +745,10 @@ public class HandService extends AccessibilityService {
         if (isOwnPackage(root)) {
             root.recycle();
             throw new SecurityException("own_app_tap_blocked");
+        }
+        if (Security.isSensitivePackage(this, str(root.getPackageName()))) {
+            root.recycle();
+            throw new SecurityException("blocked_sensitive_app");
         }
         try {
             Rect rootBounds = new Rect();
@@ -790,7 +821,7 @@ public class HandService extends AccessibilityService {
             }
             if (!clicked) throw new IllegalStateException("tap_failed: " + query);
             JSONObject out = new JSONObject();
-            out.put("tapped_text", bestLabel);
+            out.put("tapped_text", maskSensitive(bestLabel));
             out.put("x", bestBounds.centerX());
             out.put("y", bestBounds.centerY());
             out.put("score", bestScore);
@@ -844,18 +875,91 @@ public class HandService extends AccessibilityService {
                 + " (scrolls=" + cap + ")");
     }
 
+    /**
+     * 좌표 위치 노드 판정. 반환: "safe"(안전 라벨 노드가 좌표를 덮음),
+     * "danger:<라벨>"(위험/민감/자기 화면), "unknown"(라벨 조회 불가 —
+     * 캔버스 등. 호출자가 민감 액션으로 분류해 폰 확인을 거쳐야 한다).
+     * 좌표 탭이 라벨 위험 가드를 우회하지 못하게 하는 핵심 검사다.
+     */
+    String coordinateVerdict(int x, int y) {
+        AccessibilityNodeInfo root = getRootInActiveWindow();
+        if (root == null) return "unknown";
+        try {
+            String pkg = str(root.getPackageName());
+            if (getPackageName().equals(pkg)) return "danger:냥손 앱 화면";
+            if (Security.isSensitivePackage(this, pkg)) {
+                return "danger:blocked_sensitive_app";
+            }
+            // 금액 확인 다이얼로그 문맥이면 좌표와 무관하게 위험.
+            String context = confirmationDangerContext(root);
+            if (context != null) return "danger:" + context;
+            String safeLabel = null;
+            ArrayDeque<AccessibilityNodeInfo> queue = new ArrayDeque<>();
+            queue.add(AccessibilityNodeInfo.obtain(root));
+            int visited = 0;
+            while (!queue.isEmpty() && visited < 2000) {
+                AccessibilityNodeInfo n = queue.poll();
+                visited++;
+                Rect b = new Rect();
+                n.getBoundsInScreen(b);
+                boolean contains = b.width() > 0 && b.height() > 0
+                        && x >= b.left && x < b.right && y >= b.top && y < b.bottom;
+                if (contains) {
+                    if (n.isPassword()) {
+                        while (!queue.isEmpty()) queue.poll().recycle();
+                        n.recycle();
+                        return "danger:비밀번호 칸";
+                    }
+                    String danger = tapDangerLabel(n, true);
+                    if (danger != null) {
+                        while (!queue.isEmpty()) queue.poll().recycle();
+                        n.recycle();
+                        return "danger:" + danger;
+                    }
+                    String label = str(n.getText());
+                    if (label.isEmpty()) label = str(n.getContentDescription());
+                    if (label.isEmpty()) label = str(n.getHintText());
+                    if (!label.isEmpty() && (n.isClickable() || n.isEditable()
+                            || safeLabel == null)) {
+                        safeLabel = label;
+                    }
+                }
+                for (int i = 0; i < n.getChildCount(); i++) {
+                    AccessibilityNodeInfo child = n.getChild(i);
+                    if (child != null) queue.add(child);
+                }
+                n.recycle();
+            }
+            while (!queue.isEmpty()) queue.poll().recycle();
+            return safeLabel == null ? "unknown" : "safe";
+        } finally {
+            root.recycle();
+        }
+    }
+
     JSONObject tapXy(int x, int y) throws Exception {
-        // 화면 단위 검사: 현재 화면에 위험 라벨이 있으면 좌표가 어디든
-        // 거부한다. 좌표 아래 노드만 보면 라벨 없는 캔버스 버튼이나
-        // 조상 라벨로 우회할 수 있다.
-        String danger = screenDangerForCoordinateTap();
-        if (danger != null) {
-            throw new SecurityException("danger_guard_screen: " + danger);
+        return tapXy(x, y, false);
+    }
+
+    /**
+     * 좌표 탭. 위치 노드 라벨이 위험이면 무조건 거부하고, 라벨 조회
+     * 불가(unknown)면 폰 확인을 거친 경우(confirmedUnknown)에만 누른다.
+     * 확인과 실행 사이 화면이 바뀌어 위험해지면 다시 거부한다.
+     */
+    JSONObject tapXy(int x, int y, boolean confirmedUnknown) throws Exception {
+        String verdict = coordinateVerdict(x, y);
+        if (verdict.startsWith("danger:")) {
+            throw new SecurityException("danger_guard: "
+                    + verdict.substring("danger:".length()));
+        }
+        if ("unknown".equals(verdict) && !confirmedUnknown) {
+            throw new SecurityException("coordinate_tap_unverifiable");
         }
         if (!dispatchTap(x, y)) throw new IllegalStateException("tap_failed_xy");
         JSONObject out = new JSONObject();
         out.put("x", x);
         out.put("y", y);
+        out.put("coordinate_verdict", verdict);
         out.put("ok", true);
         return out;
     }
@@ -914,6 +1018,9 @@ public class HandService extends AccessibilityService {
             if (getPackageName().equals(curPkg)) {
                 // 냥손 자기 화면 입력칸(페어링 코드 등)은 본인 직접 입력만.
                 throw new SecurityException("own_app_input_blocked");
+            }
+            if (Security.isSensitivePackage(this, curPkg)) {
+                throw new SecurityException("blocked_sensitive_app");
             }
             if (field.isPassword()) {
                 throw new SecurityException("danger_blocked_password_field");
@@ -1135,6 +1242,9 @@ public class HandService extends AccessibilityService {
             throw new IllegalArgumentException("bad_direction: " + direction);
         }
         boolean forward = dir.equals("down") || dir.equals("right");
+        if (sensitiveForeground()) {
+            throw new SecurityException("blocked_sensitive_app");
+        }
         AccessibilityNodeInfo root = getRootInActiveWindow();
         if (root == null) throw new IllegalStateException("no_active_window");
         AccessibilityNodeInfo node = findScrollable(root, target == null ? "" : target.trim());
@@ -1291,6 +1401,10 @@ public class HandService extends AccessibilityService {
 
     JSONObject openApp(String pkg) throws Exception {
         if (pkg == null || pkg.isEmpty()) throw new IllegalArgumentException("pkg required");
+        if (Security.isSensitivePackage(this, pkg)) {
+            // 은행·인증·결제 앱은 Muse가 열지도 않는다. 본인이 직접 연다.
+            throw new SecurityException("blocked_sensitive_app: " + pkg);
+        }
         Intent intent = getPackageManager().getLaunchIntentForPackage(pkg);
         if (intent == null) throw new IllegalStateException("app_not_found: " + pkg);
         // 화면이 꺼져 있으면 먼저 깨운다. 잠금 해제는 본인 몫이다.
@@ -1342,6 +1456,7 @@ public class HandService extends AccessibilityService {
     }
 
     boolean hasText(String query, boolean exact) {
+        if (sensitiveForeground()) return false;  // 민감 앱 텍스트 오라클 차단
         AccessibilityNodeInfo root = getRootInActiveWindow();
         if (root == null) return false;
         AccessibilityNodeInfo found = findByText(root, query, exact);
