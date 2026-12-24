@@ -85,6 +85,11 @@ public class MainActivity extends Activity {
     private Button fileToggleButton;
     private Button settingsToggleButton;
     private Button routineToggleButton;
+    private Button stopButton;
+    private Button installStopButton;
+    private Button rotateButton;
+    private Button revokeButton;
+    private Button exactAlarmButton;
     private AlertDialog pairingConfirmDialog;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable refresher = new Runnable() {
@@ -203,12 +208,13 @@ public class MainActivity extends Activity {
             showMessage("설치 도움 시작 — 10분 동안 창 가드가 좁게 풀려요.");
             refresh();
         }));
-        installCard.addView(button("설치 도움 중지", v -> {
+        installStopButton = button("설치 도움 중지", v -> {
             boolean was = InstallMode.active(this);
             InstallMode.stop(this);
             showMessage(was ? "설치 도움을 중지했어요." : "설치 도움 중이 아니에요.");
             refresh();
-        }));
+        });
+        installCard.addView(installStopButton);
 
         pairCard = card(root);
         TextView relayLabel = new TextView(this);
@@ -263,13 +269,13 @@ public class MainActivity extends Activity {
         manualBox.addView(codeInput);
 
         manualBox.addView(button("직접 입력으로 연결 시작", v -> connect()));
-        pairCard.addView(button("중지", v -> {
+        stopButton = button("릴레이 연결 중지", v -> {
             boolean was = RelayService.running;
             RelayService.stop(this);
             showMessage(was ? "릴레이 연결을 중지했어요." : "연결 중이 아니에요.");
             refresh();
-        }));
-
+        });
+        pairCard.addView(stopButton);
 
         LinearLayout fileCard = card(root);
         // 파일 탐색기: 사용자가 직접 고른 폴더 하나만 Muse가 탐색·읽기·쓰기.
@@ -373,6 +379,10 @@ public class MainActivity extends Activity {
         }));
         securityCard.addView(button("차단 목록에서 제거 (위 칸 패키지)", v -> {
             String pkg = blockedInput.getText().toString().trim();
+            if (pkg.isEmpty()) {
+                showMessage("위 칸에 제거할 패키지 이름을 먼저 넣어주세요.");
+                return;
+            }
             java.util.Set<String> pkgs = Security.blockedPackages(this);
             if (pkgs.remove(pkg)) {
                 Security.setBlockedPackages(this, pkgs);
@@ -384,9 +394,11 @@ public class MainActivity extends Activity {
             refresh();
         }));
 
-        securityCard.addView(button("토큰 회전 (새 토큰·비밀 받기)", v -> rotateToken()));
-        securityCard.addView(button("연결 폐기 (릴레이에서 지우고 로컬 정보 삭제)",
-                v -> confirmRevoke()));
+        rotateButton = button("토큰 회전 (새 토큰·비밀 받기)", v -> rotateToken());
+        securityCard.addView(rotateButton);
+        revokeButton = button("연결 폐기 (릴레이에서 지우고 로컬 정보 삭제)",
+                v -> confirmRevoke());
+        securityCard.addView(revokeButton);
         securityCard.addView(button("지금 전체 중지 (킬 스위치)", v -> confirmKillSwitch()));
 
         TextView auditLabel = new TextView(this);
@@ -510,14 +522,18 @@ public class MainActivity extends Activity {
 
         routineCard.addView(button("예시 루틴: 아침 8시 와이파이 끄기", v -> addExample(true)));
         routineCard.addView(button("예시 루틴: 아침 9시 오늘자 뉴스공장 틀기", v -> addExample(false)));
-        routineCard.addView(button("정확 알람 권한 설정 열기", v -> {
-            if (Build.VERSION.SDK_INT >= 31) {
+        exactAlarmButton = button("정확 알람 권한 설정 열기", v -> {
+            if (Build.VERSION.SDK_INT < 31) {
+                showMessage("이 안드로이드 버전은 정확 알람 권한이 따로 필요 없어요.");
+            } else if (getSystemService(android.app.AlarmManager.class)
+                    .canScheduleExactAlarms()) {
+                showMessage("이미 정확 알람 권한이 허용돼 있어요.");
+            } else {
                 openSettings(new Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
                         Uri.parse("package:" + getPackageName())), "정확 알람 설정");
-            } else {
-                showMessage("이 안드로이드 버전은 정확 알람 권한이 따로 필요 없어요.");
             }
-        }));
+        });
+        routineCard.addView(exactAlarmButton);
 
         LinearLayout statusCard = card(root);
         status = new TextView(this);
@@ -1168,6 +1184,20 @@ public class MainActivity extends Activity {
     }
 
     private void addExample(boolean wifi) {
+        String id = wifi ? "morning-wifi-off" : "morning-news-factory";
+        org.json.JSONArray existing = RoutineStore.all(this);
+        for (int i = 0; i < existing.length(); i++) {
+            org.json.JSONObject r = existing.optJSONObject(i);
+            if (r != null && id.equals(r.optString("id", ""))
+                    && r.optBoolean("enabled", true)) {
+                showMessage("이미 켜진 예시 루틴이에요: " + r.optString("name", id));
+                return;
+            }
+        }
+        if (!Security.routineFeatureEnabled(this)) {
+            Security.setRoutineFeature(this, true);
+            showMessage("루틴 기능을 켰어요.");
+        }
         try {
             org.json.JSONObject routine = wifi
                     ? RoutineManager.exampleWifiOff()
@@ -1347,6 +1377,25 @@ public class MainActivity extends Activity {
             // 짝 요소는 한 단위로: 거두기 버튼은 허용됐을 때만 공간을 차지한다.
             fileRevokeButton.setVisibility(granted
                     ? android.view.View.VISIBLE : android.view.View.GONE);
+        }
+        // 무쓸모 메뉴는 공간을 차지하지 않는다: 지금 쓸 수 있는 것만 보인다.
+        if (stopButton != null) stopButton.setVisibility(connected
+                ? android.view.View.VISIBLE : android.view.View.GONE);
+        if (installStopButton != null) installStopButton.setVisibility(
+                InstallMode.active(this)
+                        ? android.view.View.VISIBLE : android.view.View.GONE);
+        boolean paired = Config.configured(this);
+        if (rotateButton != null) rotateButton.setVisibility(paired
+                ? android.view.View.VISIBLE : android.view.View.GONE);
+        if (revokeButton != null) revokeButton.setVisibility(paired
+                ? android.view.View.VISIBLE : android.view.View.GONE);
+        if (exactAlarmButton != null) {
+            boolean exact = Build.VERSION.SDK_INT < 31
+                    || getSystemService(android.app.AlarmManager.class)
+                            .canScheduleExactAlarms();
+            exactAlarmButton.setText(exact
+                    ? "✅ 정확 알람 권한 허용됨"
+                    : "⬜ 정확 알람 권한 설정 열기 (루틴 정시 실행)");
         }
         status.setText("상태: " + (connected ? RelayService.statusText : Config.lastStatus(this))
                 + helloStatus + install);

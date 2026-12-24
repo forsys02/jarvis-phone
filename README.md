@@ -1,6 +1,6 @@
 # 냥손 자비스
 
-구성요소 버전 — APK **0.11.1** (`docs/nyangson-0.11.1.apk`) · 릴레이 **0.10.31** · 관제 공간 안내 **0.10.38** · 프로토콜 **1.0** (숫자는 따로 올린다. 원본은 `versions.json`, 전파는 `tools/sync_versions.py`)
+구성요소 버전 — APK **0.11.2** (`docs/nyangson-0.11.2.apk`) · 릴레이 **0.10.31** · 관제 공간 안내 **0.10.38** · 프로토콜 **1.0** (숫자는 따로 올린다. 원본은 `versions.json`, 전파는 `tools/sync_versions.py`)
 
 PC 없이 내 Muse와 안드로이드 핸드폰만으로, 화면 읽기·승인 후 탭·텍스트 입력·스크롤·배치를 맡기는 하이브리드 자비스입니다.
 
@@ -28,7 +28,7 @@ PC 없이 내 Muse와 안드로이드 핸드폰만으로, 화면 읽기·승인 
 
 - 저장소: https://github.com/forsys02/jarvis-phone
 - 앱 소스: `android/` · 릴레이 소스: `relay/relay.py`
-- APK 파일: `docs/nyangson-0.11.1.apk` · 버전·SHA-256 해시: `docs/MANIFEST.json`
+- APK 파일: `docs/nyangson-0.11.2.apk` · 버전·SHA-256 해시: `docs/MANIFEST.json`
 - 설치 페이지 소스: `docs/index.html`, `docs/install.html`
 
 APK 안전검사는 설치 전 처음 1회 합니다. Muse가 위 소스 위치의 앱·릴레이 코드, APK 권한, `MANIFEST.json`의 버전·해시가 설명과 맞는지 확인해 사용자에게 설명하고, 통과 후 사용자 승인을 받아 설치 안내로 넘어갑니다. 같은 버전·같은 해시인 동안에는 단계마다 검사를 처음부터 다시 하며 멈추지 않고, 버전이나 해시가 바뀌면 그때 다시 1회 검사합니다. 설명과 다르거나 확인할 수 없으면 설치하지 않고 멈춥니다.
@@ -65,7 +65,7 @@ E2E도 처음에 말해줘: 작업·결과·snapshot은 페어링 비밀 기반 
 
 연결 후 첫 명령 예시는 Muse에게 “메모장 열어서 안녕 써줘”라고 말해보는 것입니다. 메모장을 여는 승인 탭과 화면 읽기로 연결을 확인한 뒤, 텍스트 입력 액션(`type`)으로 “안녕”까지 실제로 써집니다. 비밀번호 칸에는 입력하지 않습니다.
 
-직접 설치하려면 [`docs/install.html`](docs/install.html) 안내를 따라 APK([`docs/nyangson-0.11.1.apk`](docs/nyangson-0.11.1.apk), 버전·SHA-256은 [`docs/MANIFEST.json`](docs/MANIFEST.json))를 받으면 됩니다. 안드로이드 8 이상(minSdk 26) 전용입니다.
+직접 설치하려면 [`docs/install.html`](docs/install.html) 안내를 따라 APK([`docs/nyangson-0.11.2.apk`](docs/nyangson-0.11.2.apk), 버전·SHA-256은 [`docs/MANIFEST.json`](docs/MANIFEST.json))를 받으면 됩니다. 안드로이드 8 이상(minSdk 26) 전용입니다.
 
 ## 구조 — 뇌 / 관제판 / 손 / 신경
 
@@ -219,8 +219,8 @@ Gradle 없이 수동 빌드합니다. JDK와 Android SDK(build-tools, platforms)
 ```bash
 cd android
 ./build.sh
-# 출력: ../dist/nyangson-0.11.1.apk
-#       ../docs/nyangson-0.11.1.apk 복사 (GitHub Pages에서 바로 받게)
+# 출력: ../dist/nyangson-0.11.2.apk
+#       ../docs/nyangson-0.11.2.apk 복사 (GitHub Pages에서 바로 받게)
 #       ../docs/MANIFEST.json sha256 갱신
 ```
 
@@ -233,12 +233,12 @@ cd android
 배포본을 설치하기 전에 최소한 아래를 대조합니다.
 
 ```bash
-python3 tools/verify_apk.py docs/nyangson-0.11.1.apk --manifest docs/MANIFEST.json
+python3 tools/verify_apk.py docs/nyangson-0.11.2.apk --manifest docs/MANIFEST.json
 # 소스를 다시 빌드했다면 배포본과 내용 해시 비교(서명 파일·zip 타임스탬프 제외)
-python3 tools/verify_apk.py docs/nyangson-0.11.1.apk --manifest docs/MANIFEST.json --compare dist/nyangson-0.11.1.apk
-apksigner verify --print-certs docs/nyangson-0.11.1.apk
-aapt2 dump badging docs/nyangson-0.11.1.apk
-aapt2 dump permissions docs/nyangson-0.11.1.apk
+python3 tools/verify_apk.py docs/nyangson-0.11.2.apk --manifest docs/MANIFEST.json --compare dist/nyangson-0.11.2.apk
+apksigner verify --print-certs docs/nyangson-0.11.2.apk
+aapt2 dump badging docs/nyangson-0.11.2.apk
+aapt2 dump permissions docs/nyangson-0.11.2.apk
 ```
 
 MANIFEST 서명 공개키 지문(별도 게시): RSA-3072, 공개키 DER SHA256 `25528c1463c93d5620cc378aa59ec54338780c44fd97060206018412a1dcdb1e`. 설치 페이지에도 같은 지문이 게시돼 있습니다. 해시만으로는 같은 출처에서 MANIFEST와 APK가 함께 변조된 경우를 막지 못하므로, 먼저 MANIFEST 서명을 이 지문의 공개키로 검증하고 그다음 해시를 대조하세요.
