@@ -109,12 +109,12 @@ class RelayTest(unittest.TestCase):
             self.relay.admin_token = None
         self.assertEqual(status, 200)
         self.assertTrue(body["ok"])
-        self.assertEqual(body["version"], "0.10.41")
-        self.assertEqual(body["blueprint_version"], "0.10.53")
-        self.assertEqual(body["space_prompt_version"], "0.10.53")
+        self.assertEqual(body["version"], "0.10.42")
+        self.assertEqual(body["blueprint_version"], "0.10.54")
+        self.assertEqual(body["space_prompt_version"], "0.10.54")
         self.assertTrue(body["update_manifest_url"].endswith("/MANIFEST.json"))
         cap = body["capabilities"]
-        self.assertEqual(cap["catalog_version"], "0.10.53")
+        self.assertEqual(cap["catalog_version"], "0.10.54")
         for group in ("screen", "system", "routines"):
             self.assertIn(group, cap)
         self.assertIn("search", cap["screen"])
@@ -242,6 +242,29 @@ class RelayTest(unittest.TestCase):
                                token="control-admin")
             self.assertEqual(status, 400)
             self.assertEqual(err["error"], "unknown_control_action")
+        finally:
+            self.relay.admin_token = None
+
+    def test_control_media_play_pause_queues_task(self):
+        created, claimed = self.pair()
+        device = claimed["device_token"]
+        self.relay.admin_token = "admin-test"
+        try:
+            status, ui = call(self.base, "GET", "/control/ui",
+                              token="admin-test")
+            self.assertEqual(status, 200)
+            self.assertIn("빠른 실행", ui["html"])
+            self.assertIn("mediaPlayPause", ui["html"])
+            status, result = call(self.base, "POST", "/control/action",
+                                  {"action": "media_play_pause"},
+                                  token="admin-test")
+            self.assertEqual(status, 200)
+            self.assertTrue(result["queued"])
+            status, nxt = call(self.base, "GET", "/tasks/next?timeout=2",
+                               token=device)
+            self.assertEqual(status, 200)
+            self.assertEqual(nxt["action"], "media_play_pause")
+            self.assertIn("media_play_pause", nxt["allowed_actions"])
         finally:
             self.relay.admin_token = None
 

@@ -12,6 +12,7 @@ import android.net.Uri;
 import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.provider.Settings;
+import android.view.KeyEvent;
 
 import org.json.JSONObject;
 
@@ -38,6 +39,7 @@ final class SystemActions {
             case "flashlight_off": return flashlight(ctx, false);
             case "youtube_play": return youtube(ctx, step);
             case "notify": return notify(ctx, step.optString("text", ""));
+            case "media_play_pause": return mediaPlayPause(ctx);
             // page2 고급 부스터: 기본 빌드에는 코드가 없어 booster_not_included,
             // 부스터 빌드에서는 앱 허용 토글(기본 OFF) 게이트를 거친다.
             case "booster_status": case "booster_open":
@@ -72,6 +74,19 @@ final class SystemActions {
             case "settings_status": return settingsStatus(ctx);
             default: throw new IllegalArgumentException("unknown_system_action: " + action);
         }
+    }
+
+    private static JSONObject mediaPlayPause(Context ctx) throws Exception {
+        AudioManager am = ctx.getSystemService(AudioManager.class);
+        boolean before = am.isMusicActive();
+        long now = android.os.SystemClock.uptimeMillis();
+        am.dispatchMediaKeyEvent(new KeyEvent(now, now,
+                KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, 0));
+        am.dispatchMediaKeyEvent(new KeyEvent(now, now,
+                KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, 0));
+        return ok("media_play_pause", true)
+                .put("music_active_before", before)
+                .put("music_active_after", am.isMusicActive());
     }
 
     private interface StateCheck { boolean done(); }

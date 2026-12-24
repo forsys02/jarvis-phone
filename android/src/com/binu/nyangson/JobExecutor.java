@@ -313,7 +313,7 @@ final class JobExecutor {
                 step.put("video_id", videoId);
                 break;
             }
-            case "notify": {
+            case "notify": case "media_play_pause": {
                 String text = payload.optString("text", "").trim();
                 if (text.isEmpty()) throw new IllegalArgumentException("notify_needs_text");
                 step.put("action", action);
