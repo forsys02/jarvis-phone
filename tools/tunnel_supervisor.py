@@ -96,14 +96,24 @@ def parse_tunnel_url(text, cfg):
     return matches[-1].rstrip("/") if matches else None
 
 
-def health(base_url, timeout=5):
-    """(ok, detail) — health JSON의 ok와 relay_version/public_url을 본다."""
+def health(base_url, timeout=15):
+    """(ok, detail) — lite health의 ok와 relay_version/public_url을 본다.
+
+    전체 /health(capabilities 약 13KB)를 퀵터널 너머로 5초 타임아웃으로
+    찌르면 터널 지연(약 10초 실측)과 겹쳐 정상 터널을 죽은 것으로
+    오판하고 감독자가 터널을 계속 갈아타는 churn이 생긴다(2026-12-24).
+    lite health+15초로 그 오판을 막는다. 옛 릴레이는 lite 파라미터를
+    무시하고 전체 health를 주므로 호환된다."""
     if not base_url:
         return False, {"error": "no_url"}
     try:
-        req = urllib.request.Request(base_url.rstrip("/") + "/health",
+        req = urllib.request.Request(base_url.rstrip("/") + "/health?lite=1",
                                      headers={"User-Agent": "nyangson-supervisor"})
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        # 환경 프록시를 타면 루프백/터널 health가 프록시 경유로 느려지거나
+        # 실패한다. 감독자 점검은 직접 연결이 원칙이다.
+        opener = urllib.request.build_opener(
+            urllib.request.ProxyHandler({}))
+        with opener.open(req, timeout=timeout) as resp:
             body = json.loads(resp.read().decode("utf-8", "replace"))
         return bool(body.get("ok")), {
             "relay_version": body.get("relay_version") or body.get("version"),
@@ -208,7 +218,9 @@ def publish_beacon(cfg, public_url):
             token = None
     if token:
         req.add_header("Authorization", "Bearer " + token)
-    with urllib.request.urlopen(req, timeout=20) as resp:
+    # 루프백 호출에 관리자 토큰이 실리므로 환경 프록시 경유 금지.
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    with opener.open(req, timeout=20) as resp:
         return json.loads(resp.read().decode("utf-8"))
 
 

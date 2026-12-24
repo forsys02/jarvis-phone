@@ -28,6 +28,41 @@ class SupervisorTest(unittest.TestCase):
         self.assertEqual(ts.backoff_seconds(1), 60)
         self.assertEqual(ts.backoff_seconds(99), 600)
 
+    def test_health_uses_lite_and_no_proxy(self):
+        # 전체 health+5초 타임아웃이면 터널 지연에 정상 터널을 죽은 것으로
+        # 오판해 감독자가 터널을 계속 갈아탄다. lite+15초+프록시 금지 고정.
+        seen = {}
+
+        class Resp:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            def read(self):
+                return json.dumps({"ok": True, "relay_version": "0.10.18",
+                                   "public_url": "https://x.lhr.life",
+                                   "board": {}}).encode()
+
+        class Opener:
+            def open(self, req, timeout=None):
+                seen["url"] = req.full_url
+                seen["timeout"] = timeout
+                return Resp()
+
+        orig = ts.urllib.request.build_opener
+        ts.urllib.request.build_opener = lambda *a: (
+            seen.update(handlers=a) or Opener())
+        try:
+            ok, detail = ts.health("https://x.lhr.life")
+        finally:
+            ts.urllib.request.build_opener = orig
+        self.assertTrue(ok)
+        self.assertTrue(seen["url"].endswith("/health?lite=1"))
+        self.assertGreaterEqual(seen["timeout"], 15)
+        self.assertEqual(detail["relay_version"], "0.10.18")
+
     def test_parse_tunnel_url(self):
         cfg = {"provider": "localhost-run"}
         text = "connecting...\nhttps://abc123.lhr.life tunneled\n"

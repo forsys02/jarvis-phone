@@ -97,8 +97,8 @@ class _NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
 
-VERSION = "0.10.18"
-BLUEPRINT_VERSION = "0.10.25"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
+VERSION = "0.10.19"
+BLUEPRINT_VERSION = "0.10.26"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
 SPACE_VERSION = BLUEPRINT_VERSION  # 같은 값의 별칭
 PROTOCOL_VERSION = "1.0"  # APK-릴레이 규약. 메이저가 다르면 호환 불가
 UPDATE_MANIFEST_URL = os.environ.get(
@@ -1669,10 +1669,11 @@ class Relay:
             "pairs": len(self.store.data["pairs"]),
         }
 
-    def _device_summary_locked(self):
+    def _device_summary_locked(self, counts=None):
         devices = self._devices_locked()
         latest = devices[0] if devices else {}
-        counts = self._counts_locked()
+        if counts is None:
+            counts = self._counts_locked()
         return {
             "online": counts["online_devices"],
             **counts,
@@ -1755,7 +1756,7 @@ class Relay:
                                        "protocol": PROTOCOL_VERSION},
                         **counts,
                         "online": counts["online_devices"],
-                        "device_summary": self._device_summary_locked(),
+                        "device_summary": self._device_summary_locked(counts),
                         "public_url": self.store.data.get("public_url"),
                         "public_url_updated_at":
                             self.store.data.get("public_url_updated_at"),
@@ -1782,7 +1783,7 @@ class Relay:
                     "online": counts["online_devices"],
                     # 관제가 관리자 토큰 없이도 광고 패킷 결과를 바로 읽는
                     # 공개 요약. 기기명·pair_id·토큰은 넣지 않는다.
-                    "device_summary": self._device_summary_locked(),
+                    "device_summary": self._device_summary_locked(counts),
                     "public_url": self.store.data.get("public_url"),
                     "public_url_updated_at":
                         self.store.data.get("public_url_updated_at"),
