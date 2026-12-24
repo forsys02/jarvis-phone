@@ -139,7 +139,9 @@ public class HandService extends AccessibilityService {
                 || compact.equals("지우기")) return false;
         // 수량 안내 문구의 구매는 구매 행위가 아니다.
         t = t.replaceAll("최소\\s*구매\\s*수량", "수량")
-                .replaceAll("구매\\s*수량", "수량");
+                .replaceAll("구매\\s*수량", "수량")
+                .replaceAll("함께\\s*구매하면\\s*좋을", "함께 보면 좋을")
+                .replaceAll("함께\\s*구매", "함께 보기");
         String low = t.toLowerCase(Locale.ROOT);
         for (String d : DANGER) {
             if (low.contains(d)) return true;
