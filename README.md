@@ -1,6 +1,6 @@
 # 냥손 자비스
 
-구성요소 버전 — APK **0.10.23** (`docs/nyangson-0.10.23.apk`) · 릴레이 **0.10.27** · 관제 공간 안내 **0.10.35** · 프로토콜 **1.0** (숫자는 따로 올린다. 원본은 `versions.json`, 전파는 `tools/sync_versions.py`)
+구성요소 버전 — APK **0.10.23** (`docs/nyangson-0.10.23.apk`) · 릴레이 **0.10.28** · 관제 공간 안내 **0.10.36** · 프로토콜 **1.0** (숫자는 따로 올린다. 원본은 `versions.json`, 전파는 `tools/sync_versions.py`)
 
 PC 없이 내 Muse와 안드로이드 핸드폰만으로, 화면 읽기·승인 후 탭·텍스트 입력·스크롤·배치를 맡기는 하이브리드 자비스입니다.
 
@@ -39,7 +39,7 @@ APK 안전검사는 설치 전 처음 1회 합니다. Muse가 위 소스 위치�
 안전검사는 처음 한 번만 하고, 통과하면 같은 버전·해시인 동안 단계마다 다시 멈추지 말고 전체 설치 계획을 한 번에 승인받는 흐름으로 진행해줘. 버전·해시가 바뀌면 그때 다시 검사해줘.
 릴레이 보완은 이미 원본에 내장돼 있어: 코드 발급은 관리자 전용(로컬 전용 또는 RELAY_ADMIN_TOKEN), 페어링 시도 제한(10분 10회 실패 시 429), Muse가 결과를 읽으면 릴레이에서 화면 내용 삭제(최대 1시간 보관), 폰용 URL은 HTTPS만. 그래서 원본이냐 보완이냐 묻지 말고 이 기본값으로 진행해줘. APK는 MANIFEST 해시 그대로 쓰고, 소스 재빌드 동일성까지 확인 못 했으면 그 한계만 짧게 말해줘.
 승인은 한 번으로 묶어줘: 안전검사 결과, 릴레이/터널 방식과 도메인, 공간 생성, APK 설치 안내, 페어링, 첫 snapshot까지 전체 계획을 한 카드/한 메시지로 보여주고 한 번만 승인받아줘. 승인 범위 안에서는 단계마다 다시 묻지 마. 단 해시·권한·대상 범위·터널 도메인이 바뀌거나 예상 못한 위험이 나오면 멈추고 다시 승인받아. 사이트 정보 공유 카드와 안드로이드 설치·접근성 확인은 시스템/본인 몫이라 묶을 수 없으니, 도메인을 고정해 공유 카드를 1회로 줄여줘.
-릴레이 주소 기본값은 퀵터널+랑데부 비콘으로 해줘: 도메인·가입 없이 누구나 되게, 주소가 바뀌면 릴레이가 비콘 저장소에 서명·암호화 비콘을 송출하고 폰이 스스로 갈아타게 해줘. 랑데부 비콘은 제작자가 운영하는 Firebase RTDB(nyangson-board)입니다. 서명+AES-GCM 암호화된 주소 비콘만 중계하고 작업·결과 데이터는 폰과 릴레이가 직접 주고받으며, 비콘은 암호문이라 비콘 저장소 운영자도 릴레이 주소를 볼 수 없습니다. 페어링마다 익명 계정을 만들어 자기 칸에만 쓰므로 가입·도메인·결제가 필요 없습니다. 비콘 저장소가 닿지 않아도 페어링 자체는 성공하고, RELAY_BOARD=0으로 끌 수 있습니다. 설정·키·토큰 파일은 홈 폴더에 둬줘. 공간 상태 카드에는 현재 주소·health·복사 버튼과 비콘 송출 상태를 보여줘. 설치 완료 게이트에 릴레이 내장 감독자 스레드 생존 확인을 포함해줘: tunnel_supervisor.py(MANIFEST supervisor_url)를 ~/.config/nyangson/에 내려받아 init+ensure로 설정하고 릴레이를 재시작해, 감독자가 터널 죽음/주소 회전 시 새 터널→비콘 송출→상태 파일(~/.config/nyangson/relay-state.json) 갱신을 Muse 개입 없이 돌게 해줘. 관제 상태 카드는 공개 주소를 공간 기록에 박지 말고 새로고침마다 상태 파일 public_url과 health public_url을 읽고, health 실패 시 상태 파일을 다시 읽어 주소가 바뀌었으면 새 주소로 재시도한 뒤에만 확인 실패로 표시해줘.
+릴레이 주소 기본값은 퀵터널+랑데부 비콘으로 해줘: 도메인·가입 없이 누구나 되게, 주소가 바뀌면 릴레이가 비콘 저장소에 서명·암호화 비콘을 송출하고 폰이 스스로 갈아타게 해줘. 랑데부 비콘은 제작자가 운영하는 Firebase RTDB(nyangson-board)입니다. 서명+AES-GCM 암호화된 주소 비콘만 중계하고 작업·결과 데이터는 폰과 릴레이가 직접 주고받으며, 비콘은 암호문이라 비콘 저장소 운영자도 릴레이 주소를 볼 수 없습니다. 페어링마다 익명 계정을 만들어 자기 칸에만 쓰므로 가입·도메인·결제가 필요 없습니다. 비콘 저장소가 닿지 않아도 페어링 자체는 성공하고, RELAY_BOARD=0으로 끌 수 있습니다. 설정·키·토큰 파일은 홈 폴더에 둬줘. 공간 상태 카드에는 현재 주소·health·복사 버튼과 비콘 송출 상태를 보여줘. 설치 완료 게이트에 릴레이 내장 감독자 스레드 생존 확인을 포함해줘: tunnel_supervisor.py(MANIFEST supervisor_url)를 ~/.config/nyangson/에 내려받아 init+ensure로 설정하고 릴레이를 재시작해, 감독자가 터널 죽음/주소 회전 시 새 터널→비콘 송출→상태 파일(~/.config/nyangson/relay-state.json) 갱신을 Muse 개입 없이 돌게 해줘. 설치 완료 게이트에 keepalive 크론 확인도 포함해줘: Muse 런타임 예약 작업 id nyangson-keepalive를 1분 주기로 만들고 본문은 "냥손 keepalive: 로컬 lite health http://127.0.0.1:8787/health?lite=1 타임아웃 5초 확인, ok면 조용히 종료(알림 금지), 무응답이면 bootstrap_relay.py 한 줄로 복구 후 health 재확인, 그래도 실패면 사유 한 줄 보고"로 해줘. 이미 있으면 본문·주기만 대조해 고치고, 없으면 즉시 재생성해줘. 이건 OS crontab이 아니고 tunnel_supervisor.py install-cron으로 대신할 수 없어. 관제는 로컬 health 실패를 감지하면 확인 실패로만 끝내지 말고 "릴레이가 멈춰 있어요 — 복구해 주세요"와 bootstrap 복구+크론 nyangson-keepalive 재생성 복사 문구·복사 버튼을 바로 펼치고, health ok면 그 안내는 사라지게 해줘. 관제 상태 카드는 공개 주소를 공간 기록에 박지 말고 새로고침마다 상태 파일 public_url과 health public_url을 읽고, health 실패 시 상태 파일을 다시 읽어 주소가 바뀌었으면 새 주소로 재시도한 뒤에만 확인 실패로 표시해줘.
 랑데부 자동 재연결은 기본으로 켜져 있어: POST /pair/new가 비콘 칸을 만들어 페어링 링크에 rendezvous_url을 넣고, 릴레이가 시작·주소 변경·하루 1회 재송출해. 주소가 바뀌면 POST /rendezvous/pointer(관리자)로 즉시 재송출하고, keepalive에서는 POST /rendezvous/publish를 불러줘. 내 도메인 정적 파일/GitHub Pages 포인터(v1)를 쓰려면 rendezvous_url을 명시하면 그걸 존중해. VM 리셋으로 주소가 바뀌어도 폰이 재페어링·탭 없이 스스로 갈아타. 공간 상태 카드에 랑데부 켜짐 여부와 포인터 주소 복사 버튼도 보여줘.
 E2E 한계도 처음에 말해줘: 현재 단계1은 E2E 암호화가 아니어서 릴레이 VM과, 제3자 터널을 쓰면 TLS를 종료하는 터널 제공자가 작업·결과 내용을 볼 수 있는 위치야. 그래서 민감정보를 payload에 넣지 말아줘. 랑데부 비콘은 암호화돼 있지만 작업·결과 자체의 E2E는 아니야.
 키워드 가드 한계도 말해줘: 구매·결제 차단은 라벨 키워드+승인 카드+대상 앱 확인이라 아이콘만 있는 버튼·다른 표현·이미지 버튼까지 절대 보장하지 않아. 실행 전 대상 앱과 누를 라벨을 보여주고, 화면을 보면서 중지할 수 있게 해줘.
@@ -231,7 +231,7 @@ aapt2 dump permissions docs/nyangson-0.10.23.apk
 
 스크립트는 파일로 주고받지 않고 GitHub에 올려 링크로 받아 쓴다. 관제 Muse는 작업 전에 [`scripts/catalog.json`](scripts/catalog.json)(https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/catalog.json)을 먼저 체크하고, 있는 스크립트는 raw 링크로 내려받아 sha256 검증 후 쓴다. 목록·사용법은 [`scripts/README.md`](scripts/README.md).
 
-## 기능 카탈로그 — 관제 Muse는 여기서 확인 (0.10.35)
+## 기능 카탈로그 — 관제 Muse는 여기서 확인 (0.10.36)
 
 관제 공간/Muse는 기억이나 옛 프롬프트로 기능을 추측하지 않는다. 작업 전
 릴레이 `GET /health`를 읽으면 `capabilities`에 실제 제공 기능이 전부 들어 있다:
@@ -423,4 +423,4 @@ BouncyCastle 1.81 중 AES-GCM/HKDF/SHA256/Base64 부분만 쓴다. 빌드 시
 
 처음 세 번만 연습시키면 그다음부터 점점 빨라져요. 형식이 정해진 업무에서는 연습 3회로 약 402초 걸리던 일이 약 98초까지 줄었어요.
 
-완료 게이트(단일 체크리스트, 전부 확인 전 완료 선언 금지): ① APK·릴레이·공간 안내·프로토콜 버전 MANIFEST 대조 ② 접근성 켜짐+폰 온라인 ③ 릴레이 내장 감독자 스레드 생존(health public_url과 상태 파일 relay-state.json public_url 일치) ④ 랑데부 비콘 현재 주소 송출(health.board) ⑤ 첫 snapshot 성공. 감독자 본체는 릴레이 내장 스레드이며 Muse VM엔 OS crontab/user systemd가 없으니 cron 등록을 전제하지 않는다. Muse 예약 작업은 릴레이/감독자가 죽었을 때 되살리는 감시층으로만 쓴다. 관제 상태 카드 주소 원본은 상태 파일 public_url+health public_url이며 공간 기록에 주소를 박지 않는다. 페어링 버튼은 공간 백엔드 소유자 인증을 거쳐 관리자 토큰 파일(~/.config/nyangson/admin-token)을 읽어 로컬 릴레이 pair/new를 호출하고, 공개 프록시에는 pair/new·status를 열지 않는다. 비콘 송출 확인 필드는 health.board로 통일한다.
+완료 게이트(단일 체크리스트, 전부 확인 전 완료 선언 금지): ① APK·릴레이·공간 안내·프로토콜 버전 MANIFEST 대조 ② 접근성 켜짐+폰 온라인 ③ 릴레이 내장 감독자 스레드 생존(health public_url과 상태 파일 relay-state.json public_url 일치) ④ 랑데부 비콘 현재 주소 송출(health.board) ⑤ 첫 snapshot 성공 ⑥ keepalive 크론 `nyangson-keepalive`(Muse 런타임 예약 작업, 1분, 본문: 로컬 lite health 확인→죽었으면 bootstrap 복구) 존재 확인 — 없으면 설계도 본문 그대로 재생성하고, 날아간 것을 발견하면 즉시 재생성+health 확인까지 한다. 감독자 본체는 릴레이 내장 스레드이며 Muse VM엔 OS crontab/user systemd가 없으니 OS crontab 등록을 전제하지 않는다. `tunnel_supervisor.py install-cron`은 이 크론을 대신하지 못한다. Muse 예약 작업이 릴레이/감독자가 죽었을 때 되살리는 감시층이며, 관제는 로컬 health 실패 감지 시 확인 실패로만 끝내지 말고 bootstrap 복구+크론 재생성 복사 문구·복사 버튼을 바로 펼친다(health ok면 사라짐). 관제 상태 카드 주소 원본은 상태 파일 public_url+health public_url이며 공간 기록에 주소를 박지 않는다. 페어링 버튼은 공간 백엔드 소유자 인증을 거쳐 관리자 토큰 파일(~/.config/nyangson/admin-token)을 읽어 로컬 릴레이 pair/new를 호출하고, 공개 프록시에는 pair/new·status를 열지 않는다. 비콘 송출 확인 필드는 health.board로 통일한다.

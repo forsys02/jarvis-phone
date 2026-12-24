@@ -97,8 +97,8 @@ class _NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
 
-VERSION = "0.10.27"
-BLUEPRINT_VERSION = "0.10.35"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
+VERSION = "0.10.28"
+BLUEPRINT_VERSION = "0.10.36"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
 SPACE_VERSION = BLUEPRINT_VERSION  # 같은 값의 별칭
 PROTOCOL_VERSION = "1.0"  # APK-릴레이 규약. 메이저가 다르면 호환 불가
 UPDATE_MANIFEST_URL = os.environ.get(
@@ -407,6 +407,7 @@ CAPABILITIES = {
     "catalog_version": BLUEPRINT_VERSION,  # 카탈로그=관제 안내. 바뀌면 space 버전을 올린다
     "script_catalog": {"catalog_url": "https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/catalog.json", "page_url": "https://github.com/forsys02/jarvis-phone/tree/main/scripts",
                        "rule": "스크립트/스킬은 파일로 주고받지 않고 GitHub 링크로 받아 쓴다. 작업 전 카탈로그를 체크하고 있는 스크립트는 raw 링크+sha256 검증 후 사용, 새 스크립트는 개인정보 없이 카탈로그에 등록"},
+    "keepalive_cron": {"id": "nyangson-keepalive", "runtime": "Muse 런타임 예약 작업(OS crontab 아님, tunnel_supervisor.py install-cron으로 대신 불가)", "interval": "1분", "body": "냥손 keepalive: 로컬 lite health http://127.0.0.1:8787/health?lite=1 을 타임아웃 5초로 확인한다. ok면 조용히 끝낸다(사용자 알림 금지). 무응답·실패면 bootstrap_relay.py 한 줄로 복구하고 health를 다시 확인한다. 그래도 실패면 사유 한 줄만 보고한다.", "gate": "설치·업데이트·공간 갱신 완료 게이트에 이 크론 존재 확인 포함. 없으면 위 본문 그대로 즉시 재생성+health 확인. 관제는 로컬 health 실패 시 bootstrap 복구+크론 재생성 복사 문구를 바로 펼친다"},
     "how_to_use": "작업 전 GET /health의 capabilities와 script_catalog(GitHub 스크립트/스킬 카탈로그)를 먼저 체크한다. 이미 있는 스크립트는 파일로 받지 말고 카탈로그 raw 링크로 내려받아 sha256 검증 후 쓰고, 여기 없는 액션은 없다고 판단한다. 한 작업은 batch 한큐로 완결하고 결과는 GET /tasks/{id}?timeout=10 롱폴링으로 받는다.",
     "screen": {
         "snapshot": {"payload": {"mode": "diff|compact|touchable|summary|full (기본 full, 관제 기본은 diff/compact)"},
