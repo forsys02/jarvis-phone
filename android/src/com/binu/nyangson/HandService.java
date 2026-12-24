@@ -137,6 +137,9 @@ public class HandService extends AccessibilityService {
         if (compact.equals("deletebutton") || compact.equals("clearbutton")
                 || compact.equals("검색어삭제") || compact.equals("입력삭제")
                 || compact.equals("지우기")) return false;
+        // 수량 안내 문구의 구매는 구매 행위가 아니다.
+        t = t.replaceAll("최소\\s*구매\\s*수량", "수량")
+                .replaceAll("구매\\s*수량", "수량");
         String low = t.toLowerCase(Locale.ROOT);
         for (String d : DANGER) {
             if (low.contains(d)) return true;
