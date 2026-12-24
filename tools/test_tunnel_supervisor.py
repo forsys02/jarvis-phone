@@ -437,5 +437,13 @@ class SupervisorTest(unittest.TestCase):
         self.assertIn(line, written)
 
 
+class PlaceholderUrlTest(unittest.TestCase):
+    def test_health_placeholder_no_connect(self):
+        ok, detail = ts.health("https://relay.example.com")
+        self.assertFalse(ok)
+        self.assertEqual(detail["error"], "placeholder_url")
+        self.assertIsNone(ts.clean_url("https://relay.example.com"))
+
+
 if __name__ == "__main__":
     unittest.main()

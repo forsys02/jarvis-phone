@@ -23,10 +23,10 @@ token_file 경로만 적는다. 로그·상태 파일에 비밀값을 쓰지 않
 
 사용법:
   python3 tools/fixed_relay.py init --mode ssh-reverse \
-      --fixed-url https://relay.example.com/phone-relay \
-      --ssh-host server.example.com --ssh-user me --remote-port 18787
+      --fixed-url https://<내-릴레이-주소>/phone-relay \
+      --ssh-host <내-서버> --ssh-user me --remote-port 18787
   python3 tools/fixed_relay.py init --mode cloudflare-named \
-      --fixed-url https://relay.example.com \
+      --fixed-url https://<내-릴레이-주소> \
       --cloudflare-token-file ~/.config/nyangson/cloudflare-token
   python3 tools/fixed_relay.py ensure   # 부팅 직후 + 1분 cron에서 실행
   python3 tools/fixed_relay.py status
@@ -52,6 +52,16 @@ def expand(path):
     return Path(os.path.expandvars(str(path))).expanduser()
 
 
+_PLACEHOLDER_SUFFIXES = (".example.com", ".example.net", ".example.org",
+                         ".example", ".invalid", ".test")
+
+
+def is_placeholder_host(host):
+    host = (host or "").lower().rstrip(".")
+    return (host in ("example.com", "example.net", "example.org")
+            or host.endswith(_PLACEHOLDER_SUFFIXES))
+
+
 def validate_config(cfg):
     mode = cfg.get("mode")
     if mode not in MODES:
@@ -60,12 +70,16 @@ def validate_config(cfg):
     parsed = urllib.parse.urlparse(fixed)
     if parsed.scheme != "https" or not parsed.netloc:
         raise ValueError("fixed_url은 공개 HTTPS 주소여야 해요: %r" % fixed)
+    if is_placeholder_host(parsed.hostname):
+        raise ValueError("fixed_url에 예시 주소(example.com 등)를 쓸 수 없어요")
     local = (cfg.get("local_url") or "http://127.0.0.1:8787").rstrip("/")
     lp = urllib.parse.urlparse(local)
     if lp.scheme != "http" or lp.hostname not in ("127.0.0.1", "localhost", "::1"):
         raise ValueError("local_url은 루프백 http 주소여야 해요: %r" % local)
     if mode == "ssh-reverse":
         ssh = cfg.get("ssh") or {}
+        if is_placeholder_host(ssh.get("host")):
+            raise ValueError("ssh.host에 예시 주소를 쓸 수 없어요")
         if not ssh.get("host") or not ssh.get("remote_port"):
             raise ValueError("ssh-reverse에는 ssh.host와 ssh.remote_port가 필요해요")
     if mode == "cloudflare-named":
@@ -87,6 +101,8 @@ def load_config(path):
 
 def health(base_url, timeout=5):
     """(ok, detail) — health JSON의 ok와 relay_version을 본다."""
+    if is_placeholder_host(urllib.parse.urlparse(base_url or "").hostname):
+        return False, {"error": "placeholder_url"}
     url = base_url.rstrip("/") + "/health"
     try:
         req = urllib.request.Request(url, headers={"User-Agent": "nyangson-fixed-relay"})

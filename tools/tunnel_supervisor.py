@@ -76,6 +76,21 @@ def expand(path):
     return Path(os.path.expandvars(str(path))).expanduser()
 
 
+_PLACEHOLDER_SUFFIXES = (".example.com", ".example.net", ".example.org",
+                         ".example", ".invalid", ".test")
+
+
+def is_placeholder_url(url):
+    host = (urllib.parse.urlparse(url or "").hostname or "").lower().rstrip(".")
+    return (host in ("example.com", "example.net", "example.org")
+            or host.endswith(_PLACEHOLDER_SUFFIXES))
+
+
+def clean_url(url):
+    url = (url or "").strip().rstrip("/") if isinstance(url, str) else ""
+    return None if not url or is_placeholder_url(url) else url
+
+
 def validate_config(cfg):
     provider = cfg.get("provider") or "localhost-run"
     if provider not in PROVIDERS:
@@ -209,8 +224,8 @@ def health(base_url, timeout=15, proxy_file=None,
     실리지 않는 조회라 프록시 파일 경유를 허용하고, 프록시가 없거나
     일찍 실패하면 직접 연결로 폴백한다. 전체 시도는 timeout 안에
     묶는다(ensure 예산을 넘기지 않는다)."""
-    if not base_url:
-        return False, {"error": "no_url"}
+    if not base_url or is_placeholder_url(base_url):
+        return False, {"error": "placeholder_url" if base_url else "no_url"}
     if _is_loopback_url(base_url):
         candidates = [{}]
     else:
@@ -531,10 +546,14 @@ def _ensure_locked(cfg, paths, budget, deadline, real_deadline,
             paths["tunnel_log"].read_text(encoding="utf-8", errors="replace"), cfg)
     except OSError:
         pass
-    current_url = (candidate_url or state.get("public_url")
-                   or record.get("public_url")
-                   or local_detail.get("public_url") or log_url
-                   or cfg.get("public_url"))
+    current_url = next((u for u in (clean_url(candidate_url),
+                                     clean_url(state.get("public_url")),
+                                     clean_url(record.get("public_url")),
+                                     clean_url(local_detail.get("public_url")),
+                                     clean_url(log_url),
+                                     clean_url(cfg.get("public_url"))) if u),
+                       None)
+    candidate_url = clean_url(candidate_url)
     tunnel_alive = pid_is_tunnel(tunnel_pid) if tunnel_pid else False
     # 공개 health가 예산을 다 먹으면 복구할 시간이 없다. 송출 몫을 남긴다.
     public_cap = max(1.0, min(HEALTH_TIMEOUT,

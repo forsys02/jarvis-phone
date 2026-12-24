@@ -27,22 +27,22 @@ class FakeResp:
 class FixedRelayTest(unittest.TestCase):
     def test_validate_rejects_http_fixed_and_non_loopback_local(self):
         with self.assertRaises(ValueError):
-            fr.validate_config({"mode": "external", "fixed_url": "http://x.example.com"})
+            fr.validate_config({"mode": "external", "fixed_url": "http://x.myrelay.duckdns.org"})
         with self.assertRaises(ValueError):
-            fr.validate_config({"mode": "external", "fixed_url": "https://x.example.com",
+            fr.validate_config({"mode": "external", "fixed_url": "https://x.myrelay.duckdns.org",
                                 "local_url": "http://192.168.0.2:8787"})
 
     def test_ssh_command_reverse_only_loopback(self):
-        cfg = {"mode": "ssh-reverse", "fixed_url": "https://relay.example.com/phone-relay",
+        cfg = {"mode": "ssh-reverse", "fixed_url": "https://relay.myrelay.duckdns.org/phone-relay",
                "local_url": "http://127.0.0.1:8787",
-               "ssh": {"host": "server.example.com", "user": "me", "remote_port": 18787}}
+               "ssh": {"host": "server.myrelay.duckdns.org", "user": "me", "remote_port": 18787}}
         cmd = fr.ssh_command(cfg)
         self.assertIn("127.0.0.1:18787:127.0.0.1:8787", cmd)
         self.assertIn("ExitOnForwardFailure=yes", cmd)
-        self.assertEqual(cmd[-1], "me@server.example.com")
+        self.assertEqual(cmd[-1], "me@server.myrelay.duckdns.org")
 
     def test_cloudflare_command_uses_token_file_not_token(self):
-        cfg = {"mode": "cloudflare-named", "fixed_url": "https://relay.example.com",
+        cfg = {"mode": "cloudflare-named", "fixed_url": "https://relay.myrelay.duckdns.org",
                "cloudflare": {"token_file": "~/.config/nyangson/cf-token"}}
         cmd = fr.cloudflare_command(cfg)
         self.assertIn("--token-file", cmd)
@@ -66,9 +66,9 @@ class FixedRelayTest(unittest.TestCase):
 
     def test_ensure_starts_connector_only_when_fixed_down(self):
         with tempfile.TemporaryDirectory() as td:
-            cfg = {"mode": "ssh-reverse", "fixed_url": "https://relay.example.com",
+            cfg = {"mode": "ssh-reverse", "fixed_url": "https://relay.myrelay.duckdns.org",
                    "local_url": "http://127.0.0.1:8787", "state_dir": td,
-                   "ssh": {"host": "server.example.com", "remote_port": 18787}}
+                   "ssh": {"host": "server.myrelay.duckdns.org", "remote_port": 18787}}
             calls = {"fixed": 0}
             spawned = []
 
@@ -90,11 +90,11 @@ class FixedRelayTest(unittest.TestCase):
             self.assertEqual(result["action"], "connector_started")
             self.assertEqual(len(spawned), 1)
             status = json.loads((Path(td) / "status.json").read_text(encoding="utf-8"))
-            self.assertEqual(status["fixed_url"], "https://relay.example.com")
+            self.assertEqual(status["fixed_url"], "https://relay.myrelay.duckdns.org")
 
     def test_ensure_reports_failure_not_success(self):
         with tempfile.TemporaryDirectory() as td:
-            cfg = {"mode": "external", "fixed_url": "https://relay.example.com",
+            cfg = {"mode": "external", "fixed_url": "https://relay.myrelay.duckdns.org",
                    "local_url": "http://127.0.0.1:8787", "state_dir": td}
             result = fr.ensure(cfg, Path(td) / "cfg.json", wait_seconds=2,
                                health_fn=lambda url: ("127.0.0.1" in url, {}),
@@ -105,3 +105,14 @@ class FixedRelayTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PlaceholderGuardTest(unittest.TestCase):
+    def test_example_fixed_url_rejected(self):
+        with self.assertRaises(ValueError):
+            fr.validate_config({"mode": "external",
+                                "fixed_url": "https://relay.example.com"})
+    def test_health_placeholder_no_connect(self):
+        ok, detail = fr.health("https://relay.example.com")
+        self.assertFalse(ok)
+        self.assertEqual(detail["error"], "placeholder_url")

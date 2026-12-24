@@ -62,11 +62,11 @@ class RelayTest(unittest.TestCase):
 
     def test_pair_new_one_tap_link(self):
         status, created = call(self.base, "POST", "/pair/new",
-                               {"relay_url": "https://relay.example.com/phone-relay/"})
+                               {"relay_url": "https://relay.lhr.life/phone-relay/"})
         self.assertEqual(status, 201)
         self.assertEqual(
             created["pairing_link"],
-            "nyangson://pair?relay=https%3A%2F%2Frelay.example.com%2Fphone-relay&code="
+            "nyangson://pair?relay=https%3A%2F%2Frelay.lhr.life%2Fphone-relay&code="
             + created["code"])
         self.assertIn(created["pairing_link"], created["pairing_text"])
 
@@ -74,7 +74,7 @@ class RelayTest(unittest.TestCase):
         status, body = call(self.base, "GET", "/health")
         self.assertEqual(status, 200)
         self.assertTrue(body["ok"])
-        self.assertEqual(body["version"], "0.10.29")
+        self.assertEqual(body["version"], "0.10.30")
         self.assertEqual(body["blueprint_version"], "0.10.37")
         self.assertEqual(body["space_prompt_version"], "0.10.37")
         self.assertTrue(body["update_manifest_url"].endswith("/MANIFEST.json"))
@@ -199,7 +199,7 @@ class RelayTest(unittest.TestCase):
             {"action": "wait_text", "payload": {"text": "안녕"}},
             {"action": "back"}, {"action": "home"},
             {"action": "open_app", "payload": {"package": "com.example.memo"}},
-            {"action": "deep_link", "payload": {"uri": "https://example.com/x"}},
+            {"action": "deep_link", "payload": {"uri": "https://relay.lhr.life/x"}},
             {"action": "batch", "payload": {"steps": [
                 {"action": "open_app", "payload": {"package": "com.example.memo"}},
                 {"action": "wait_text", "payload": {"text": "메모"}},
@@ -331,14 +331,14 @@ class RelayTest(unittest.TestCase):
     def test_rendezvous_pointer_signed_and_seq_monotonic(self):
         pointer_url = "https://user.github.io/jarvis/rendezvous.json"
         status, created = call(self.base, "POST", "/pair/new", {
-            "relay_url": "https://old-tunnel.example.com",
+            "relay_url": "https://old-tunnel.lhr.life",
             "rendezvous_url": pointer_url})
         self.assertEqual(status, 201)
         self.assertEqual(created["rendezvous_url"], pointer_url)
         self.assertIn("&rendezvous=https%3A%2F%2Fuser.github.io", created["pairing_link"])
         # claim 전에는 포인터 발급 불가 (서명 키가 아직 없음)
         status, _ = call(self.base, "POST", "/rendezvous/pointer",
-                         {"relay_url": "https://new.example.com",
+                         {"relay_url": "https://new.lhr.life",
                           "pair_id": created["pair_id"]})
         self.assertEqual(status, 409)
         status, claimed = call(self.base, "POST", "/pair/claim",
@@ -347,14 +347,14 @@ class RelayTest(unittest.TestCase):
         self.assertEqual(claimed["rendezvous_url"], pointer_url)
         # http 주소는 포인터에 못 넣는다
         status, _ = call(self.base, "POST", "/rendezvous/pointer",
-                         {"relay_url": "http://new.example.com",
+                         {"relay_url": "http://new.lhr.life",
                           "pair_id": created["pair_id"]})
         self.assertEqual(status, 400)
         status, pointer = call(self.base, "POST", "/rendezvous/pointer",
-                               {"relay_url": "https://new-tunnel.example.com/",
+                               {"relay_url": "https://new-tunnel.lhr.life/",
                                 "pair_id": created["pair_id"]})
         self.assertEqual(status, 200)
-        self.assertEqual(pointer["relay_url"], "https://new-tunnel.example.com")
+        self.assertEqual(pointer["relay_url"], "https://new-tunnel.lhr.life")
         # seq 하한은 epoch 초: 상태 리셋 뒤에도 옛 seq보다 크다
         self.assertGreaterEqual(pointer["seq"], pointer["issued_at"])
         # v3: 폰과 같은 방식으로 검증. 서명 키는 claim 때 받은
@@ -377,7 +377,7 @@ class RelayTest(unittest.TestCase):
         self.assertNotEqual(pointer["sig"], forged)
         # 재발급하면 seq가 올라가 옛 포인터 재사용을 막는다
         status, pointer2 = call(self.base, "POST", "/rendezvous/pointer",
-                                {"relay_url": "https://newer.example.com"})
+                                {"relay_url": "https://newer.lhr.life"})
         self.assertEqual(status, 200)
         self.assertGreater(pointer2["seq"], pointer["seq"])
         self.assertEqual(pointer2["pair_id"], created["pair_id"])
@@ -837,7 +837,7 @@ class FakeBoard:
     """비콘 저장소 가짜: 익명 계정 발급과 자기 칸 송출만 흉내낸다."""
 
     def __init__(self, fail=False):
-        self.base_url = "https://board.example.com"
+        self.base_url = "https://board.lhr.life"
         self.fail = fail
         self.accounts = 0
         self.cells = {}
@@ -934,16 +934,16 @@ class BoardTest(unittest.TestCase):
     def test_pair_new_defaults_to_board_and_publishes_encrypted(self):
         board = FakeBoard()
         relay = self.make_relay(board)
-        created = relay.pair_new(relay_url="https://tunnel.example.com")
+        created = relay.pair_new(relay_url="https://tunnel.lhr.life")
         self.assertTrue(created["rendezvous_url"].startswith(
-            "https://board.example.com/pointers/uid"))
+            "https://board.lhr.life/pointers/uid"))
         self.assertIn("&rendezvous=", created["pairing_link"])
         claimed, err = relay.pair_claim(created["code"], "phone")
         self.assertIsNone(err)
         self.assertEqual(claimed["rendezvous_url"],
                          created["rendezvous_url"])
         outcome = relay.publish_board_pointer(
-            created["pair_id"], "https://new-tunnel.example.com")
+            created["pair_id"], "https://new-tunnel.lhr.life")
         self.assertTrue(outcome["published"])
         cell = board.cells["uid1"]
         self.assertNotIn("new-tunnel", cell)  # 주소는 암호문으로만
@@ -967,7 +967,7 @@ class BoardTest(unittest.TestCase):
                      hashlib.sha256).hexdigest())
         self.assertEqual(
             decrypt_board_pointer_v3(claimed["rendezvous_secret"], pointer),
-            "https://new-tunnel.example.com")
+            "https://new-tunnel.lhr.life")
         health = relay.health()
         self.assertTrue(health["board"]["enabled"])
         self.assertEqual(health["board"]["pairs_with_board"], 1)
@@ -991,7 +991,7 @@ class BoardTest(unittest.TestCase):
 
     def test_board_down_pairing_still_works(self):
         relay = self.make_relay(FakeBoard(fail=True))
-        created = relay.pair_new(relay_url="https://tunnel.example.com")
+        created = relay.pair_new(relay_url="https://tunnel.lhr.life")
         self.assertNotIn("rendezvous_url", created)
         claimed, err = relay.pair_claim(created["code"], "phone")
         self.assertIsNone(err)
@@ -1001,14 +1001,14 @@ class BoardTest(unittest.TestCase):
         board = FakeBoard()
         relay = self.make_relay(board)
         created = relay.pair_new(
-            relay_url="https://tunnel.example.com",
+            relay_url="https://tunnel.lhr.life",
             rendezvous_url="https://me.github.io/rendezvous.json")
         self.assertEqual(created["rendezvous_url"],
                          "https://me.github.io/rendezvous.json")
         claimed, err = relay.pair_claim(created["code"], "phone")
         self.assertIsNone(err)
         pointer, err = relay.rendezvous_pointer(
-            "https://new.example.com", created["pair_id"])
+            "https://new.lhr.life", created["pair_id"])
         self.assertIsNone(err)
         self.assertEqual(pointer["v"], 3)  # secret 있으면 v3 평문 포인터
         self.assertTrue(pointer["board"]["published"])  # 비콘 저장소에도 함께
@@ -1021,13 +1021,13 @@ class BoardTest(unittest.TestCase):
         relay = self.make_relay(board)
         created = relay.pair_new()
         relay.pair_claim(created["code"], "phone")
-        first = relay.publish_all_board("https://a.example.com")
+        first = relay.publish_all_board("https://a.lhr.life")
         self.assertEqual(first["published"], 1)
-        again = relay.publish_all_board("https://a.example.com")
+        again = relay.publish_all_board("https://a.lhr.life")
         self.assertEqual(again["published"], 0)  # 낡지 않았고 주소 같음
-        changed = relay.publish_all_board("https://b.example.com")
+        changed = relay.publish_all_board("https://b.lhr.life")
         self.assertEqual(changed["published"], 1)  # 주소 변경
-        forced = relay.publish_all_board("https://b.example.com", force=True)
+        forced = relay.publish_all_board("https://b.lhr.life", force=True)
         self.assertEqual(forced["published"], 1)
         seq = json.loads(board.cells["uid1"])["seq"]
         self.assertGreaterEqual(seq, int(time.time()) - 5)  # epoch 하한·단조
@@ -1039,7 +1039,7 @@ class BoardTest(unittest.TestCase):
         relay = self.make_relay(board)
         created = relay.pair_new()
         relay.pair_claim(created["code"], "phone")
-        relay.publish_all_board("https://a.example.com")
+        relay.publish_all_board("https://a.lhr.life")
         first = relay.advertise_board_once(
             state_file="/nonexistent/relay-state.json")
         self.assertEqual(first["advertised"], 1)  # 첫 광고는 즉시
@@ -1052,7 +1052,7 @@ class BoardTest(unittest.TestCase):
             state_file="/nonexistent/relay-state.json")
         self.assertEqual(out["advertised"], 1)
         self.assertEqual(out["verified"], 1)
-        self.assertEqual(out["address"], "https://a.example.com")
+        self.assertEqual(out["address"], "https://a.lhr.life")
 
     def test_advertise_adopts_state_candidate_when_supervisor_pending(self):
         # 감독자가 pending에 멈춰도 상태 파일의 새 주소가 닿으면
@@ -1061,30 +1061,30 @@ class BoardTest(unittest.TestCase):
         relay = self.make_relay(board)
         created = relay.pair_new()
         relay.pair_claim(created["code"], "phone")
-        relay.publish_all_board("https://old.example.com")
+        relay.publish_all_board("https://old.lhr.life")
         with tempfile.TemporaryDirectory() as td:
             state_file = os.path.join(td, "relay-state.json")
             with open(state_file, "w", encoding="utf-8") as f:
-                json.dump({"public_url": "https://new.example.com",
+                json.dump({"public_url": "https://new.lhr.life",
                            "ok": False,
                            "trouble": {"reason": "new_tunnel_health_pending"}}, f)
             out = relay.advertise_board_once(
                 state_file=state_file,
-                health_fn=lambda url: url == "https://new.example.com")
+                health_fn=lambda url: url == "https://new.lhr.life")
         self.assertTrue(out["adopted_state_url"])
-        self.assertEqual(out["address"], "https://new.example.com")
+        self.assertEqual(out["address"], "https://new.lhr.life")
         self.assertEqual(out["verified"], 1)
         self.assertEqual(relay.store.data["public_url"],
-                         "https://new.example.com")
+                         "https://new.lhr.life")
         # 닿지 않는 후보는 광고하지 않는다.
         with tempfile.TemporaryDirectory() as td:
             state_file = os.path.join(td, "relay-state.json")
             with open(state_file, "w", encoding="utf-8") as f:
-                json.dump({"public_url": "https://dead.example.com"}, f)
+                json.dump({"public_url": "https://dead.lhr.life"}, f)
             out = relay.advertise_board_once(
                 state_file=state_file, health_fn=lambda url: False,
                 force=True)
-        self.assertEqual(out["address"], "https://new.example.com")
+        self.assertEqual(out["address"], "https://new.lhr.life")
 
     def test_advertise_address_change_immediate_not_periodic(self):
         # 주소 회전 후 보드 송출·관제 기록은 새 주소인데 광고 상태만
@@ -1094,20 +1094,20 @@ class BoardTest(unittest.TestCase):
         relay = self.make_relay(board)
         created = relay.pair_new()
         relay.pair_claim(created["code"], "phone")
-        relay.publish_all_board("https://old.example.com")
+        relay.publish_all_board("https://old.lhr.life")
         first = relay.advertise_board_once(
             state_file="/nonexistent/relay-state.json")
-        self.assertEqual(first["address"], "https://old.example.com")
+        self.assertEqual(first["address"], "https://old.lhr.life")
         # 감독자가 새 주소로 송출·기록 갱신(최근 송출이라 주기 안)
-        relay.publish_all_board("https://new.example.com")
+        relay.publish_all_board("https://new.lhr.life")
         out = relay.advertise_board_once(
             state_file="/nonexistent/relay-state.json")
         self.assertTrue(out["address_changed"])
         self.assertEqual(out["advertised"], 1)
         self.assertEqual(out["verified"], 1)
-        self.assertEqual(out["address"], "https://new.example.com")
+        self.assertEqual(out["address"], "https://new.lhr.life")
         self.assertEqual(relay.board_advertise_state["address"],
-                         "https://new.example.com")
+                         "https://new.lhr.life")
         # 같은 주소면 다시 주기 안 건너뜀
         skipped = relay.advertise_board_once(
             state_file="/nonexistent/relay-state.json")
@@ -1120,17 +1120,17 @@ class BoardTest(unittest.TestCase):
         relay = self.make_relay(board)
         created = relay.pair_new()
         relay.pair_claim(created["code"], "phone")
-        relay.publish_all_board("https://old.example.com")
+        relay.publish_all_board("https://old.lhr.life")
         relay.advertise_board_once(
             state_file="/nonexistent/relay-state.json")
-        relay.store.data["public_url"] = "https://new.example.com"
+        relay.store.data["public_url"] = "https://new.lhr.life"
         board.fail = True
         out = relay.advertise_board_once(
             state_file="/nonexistent/relay-state.json")
         self.assertEqual(out["failed"], 1)
         self.assertEqual(out["backoff_seconds"], 60)
         self.assertEqual(relay.board_advertise_state["address"],
-                         "https://old.example.com")
+                         "https://old.lhr.life")
         board.fail = False
         skipped = relay.advertise_board_once(
             state_file="/nonexistent/relay-state.json")
@@ -1141,7 +1141,7 @@ class BoardTest(unittest.TestCase):
             state_file="/nonexistent/relay-state.json")
         self.assertEqual(out["advertised"], 1)
         self.assertEqual(relay.board_advertise_state["address"],
-                         "https://new.example.com")
+                         "https://new.lhr.life")
         self.assertEqual(relay.board_advertise_state["failures"], 0)
 
 
@@ -1261,15 +1261,15 @@ class SecurityTest(unittest.TestCase):
         relay = relay_mod.Relay(data, board_client=board)
         # secret 없으면 v2 비콘 (폰 옛 방식 검증/복호화)
         outcome = relay.publish_board_pointer(
-            pair_id, "https://old.example.com")
+            pair_id, "https://old.lhr.life")
         self.assertTrue(outcome["published"])
         pointer = json.loads(board.cells["uid1"])
         self.assertEqual(pointer["v"], 2)
         self.assertEqual(decrypt_board_pointer(device_token, pointer),
-                         "https://old.example.com")
+                         "https://old.lhr.life")
         # secret 없으면 v1 평문 포인터
         plain, err = relay.rendezvous_pointer(
-            "https://old.example.com", pair_id)
+            "https://old.lhr.life", pair_id)
         self.assertIsNone(err)
         self.assertEqual(plain["v"], 1)
         key = hashlib.sha256(device_token.encode()).digest()
@@ -1284,14 +1284,14 @@ class SecurityTest(unittest.TestCase):
         secret = out["rendezvous_secret"]
         self.assertRegex(secret, r"^[0-9a-f]{64}$")
         outcome = relay.publish_board_pointer(
-            pair_id, "https://new.example.com")
+            pair_id, "https://new.lhr.life")
         self.assertTrue(outcome["published"])
         pointer = json.loads(board.cells["uid1"])
         self.assertEqual(pointer["v"], 3)
         self.assertEqual(decrypt_board_pointer_v3(secret, pointer),
-                         "https://new.example.com")
+                         "https://new.lhr.life")
         plain, err = relay.rendezvous_pointer(
-            "https://new.example.com", pair_id)
+            "https://new.lhr.life", pair_id)
         self.assertIsNone(err)
         self.assertEqual(plain["v"], 3)
 
@@ -1324,7 +1324,7 @@ class SecurityTest(unittest.TestCase):
             os.stat(relay.secrets_path).st_mode & 0o777, 0o600)
         # 마이그레이션된 refresh로 실제 송출이 된다
         outcome = relay.publish_board_pointer(
-            pair_id, "https://new.example.com")
+            pair_id, "https://new.lhr.life")
         self.assertTrue(outcome["published"])
 
     def test_secrets_survive_reload_and_custom_path(self):
@@ -1337,7 +1337,7 @@ class SecurityTest(unittest.TestCase):
                                 secrets_path=secrets_path)
         created, claimed = self.claimed_pair(relay)
         relay.publish_board_pointer(created["pair_id"],
-                                    "https://a.example.com")
+                                    "https://a.lhr.life")
         relay2 = relay_mod.Relay(data, board_client=board,
                                  secrets_path=secrets_path)
         pair = relay2.pair_for_device(claimed["device_token"])
@@ -1351,7 +1351,7 @@ class SecurityTest(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         state = os.path.join(tmp.name, "relay-state.json")
         with open(state, "w", encoding="utf-8") as f:
-            json.dump({"ok": False, "public_url": "https://x.example.com",
+            json.dump({"ok": False, "public_url": "https://x.lhr.life",
                        "updated_at": 123,
                        "trouble": {"reason": "tunnel_down", "failures": 3,
                                    "since": 100,
@@ -1505,6 +1505,14 @@ class SettingsActionTest(unittest.TestCase):
             self.assertIn(a, relay_mod.ALLOWED_ACTIONS)
             self.assertNotIn(a, relay_mod.ROUTINE_STEP_ACTIONS)
         self.assertIn("screen_timeout_set", relay_mod.ROUTINE_STEP_ACTIONS)
+
+
+class PlaceholderUrlTest(unittest.TestCase):
+    def test_example_rejected(self):
+        self.assertTrue(relay_mod._is_placeholder_url("https://relay.example.com"))
+        self.assertFalse(relay_mod.Relay._valid_https_url("https://relay.example.com"))
+        self.assertFalse(relay_mod._public_health_ok("https://relay.example.com"))
+        self.assertIsNone(relay_mod._clean_public_url("https://relay.example.com"))
 
 
 if __name__ == "__main__":

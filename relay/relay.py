@@ -97,7 +97,7 @@ class _NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
 
-VERSION = "0.10.29"
+VERSION = "0.10.30"
 BLUEPRINT_VERSION = "0.10.37"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
 SPACE_VERSION = BLUEPRINT_VERSION  # 같은 값의 별칭
 PROTOCOL_VERSION = "1.0"  # APK-릴레이 규약. 메이저가 다르면 호환 불가
@@ -136,6 +136,22 @@ STATE_FILE = os.environ.get(
     "RELAY_STATE_FILE",
     os.path.join(os.path.expanduser("~"), ".config", "nyangson",
                  "relay-state.json"))
+
+# 플레이스홀더(example.com 등) 주소는 실제 주소가 아니다. 배경 작업이
+# 예시 주소로 연결을 시도해 허가 요청/피싱 표면을 만들지 않게 거부한다.
+_PLACEHOLDER_SUFFIXES = (".example.com", ".example.net", ".example.org",
+                         ".example", ".invalid", ".test")
+
+
+def _is_placeholder_url(url):
+    host = (urlparse(url or "").hostname or "").lower().rstrip(".")
+    return (host in ("example.com", "example.net", "example.org")
+            or host.endswith(_PLACEHOLDER_SUFFIXES))
+
+
+def _clean_public_url(url):
+    url = (url or "").strip().rstrip("/") if isinstance(url, str) else ""
+    return None if not url or _is_placeholder_url(url) else url
 
 
 # ---- AES-256-GCM (stdlib에 없어 최소 구현; 암호화 전용 경로) ----------
@@ -585,9 +601,12 @@ class Store:
             self.data["pairs"] = loaded.get("pairs", {})
             self.data["tasks"] = loaded.get("tasks", {})
             self.data["checkpoints"] = loaded.get("checkpoints", {})
-            for k in ("public_url", "public_url_updated_at"):
-                if loaded.get(k):
-                    self.data[k] = loaded[k]
+            public_url = _clean_public_url(loaded.get("public_url"))
+            if public_url:
+                self.data["public_url"] = public_url
+                if loaded.get("public_url_updated_at"):
+                    self.data["public_url_updated_at"] = \
+                        loaded["public_url_updated_at"]
 
     @staticmethod
     def _load_file(path):
@@ -640,6 +659,8 @@ def _public_health_ok(base_url, timeout=10, proxy_file=None,
     후보 순서는 비콘/자동업데이트와 같은 프록시 파일 →
     /etc/environment → 직접이며, 전체 시도는 timeout 안에 묶는다.
     루프백 주소는 직접 연결만 한다."""
+    if _is_placeholder_url(base_url):
+        return False
     host = urlparse(base_url or "").hostname
     if host in ("127.0.0.1", "localhost", "::1"):
         candidates = [{}]
@@ -1107,7 +1128,8 @@ class Relay:
     @staticmethod
     def _valid_https_url(url):
         return (isinstance(url, str) and url.startswith("https://")
-                and len(url) <= 2048 and not any(c.isspace() for c in url))
+                and len(url) <= 2048 and not any(c.isspace() for c in url)
+                and not _is_placeholder_url(url))
 
     def pair_new(self, relay_url=None, rendezvous_url=None):
         rendezvous = (rendezvous_url
@@ -2039,7 +2061,7 @@ class Relay:
         else:
             trouble = None
         return {"ok": record.get("ok"),
-                "public_url": record.get("public_url"),
+                "public_url": _clean_public_url(record.get("public_url")),
                 "updated_at": record.get("updated_at"),
                 "trouble": trouble}
 
@@ -2062,7 +2084,7 @@ class Relay:
                         **counts,
                         "online": counts["online_devices"],
                         "device_summary": self._device_summary_locked(counts),
-                        "public_url": self.store.data.get("public_url"),
+                        "public_url": _clean_public_url(self.store.data.get("public_url")),
                         "public_url_updated_at":
                             self.store.data.get("public_url_updated_at"),
                         "board": self.board_info_locked(),
@@ -2090,7 +2112,7 @@ class Relay:
                     # 관제가 관리자 토큰 없이도 광고 패킷 결과를 바로 읽는
                     # 공개 요약. 기기명·pair_id·토큰은 넣지 않는다.
                     "device_summary": self._device_summary_locked(counts),
-                    "public_url": self.store.data.get("public_url"),
+                    "public_url": _clean_public_url(self.store.data.get("public_url")),
                     "public_url_updated_at":
                         self.store.data.get("public_url_updated_at"),
                     "board": self.board_info_locked(),

@@ -96,7 +96,19 @@ def write_proxy_file(env=None, path=None):
     return True
 
 
+_PLACEHOLDER_SUFFIXES = (".example.com", ".example.net", ".example.org",
+                         ".example", ".invalid", ".test")
+
+
+def is_placeholder_url(url):
+    host = (urllib.parse.urlparse(url or "").hostname or "").lower().rstrip(".")
+    return (host in ("example.com", "example.net", "example.org")
+            or host.endswith(_PLACEHOLDER_SUFFIXES))
+
+
 def fetch(url, timeout=20):
+    if is_placeholder_url(url):
+        raise ValueError("placeholder_url")
     req = urllib.request.Request(url, headers={"User-Agent": "nyangson-bootstrap"})
     with urllib.request.urlopen(req, timeout=timeout) as r:
         return r.read()

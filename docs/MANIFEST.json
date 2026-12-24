@@ -17,12 +17,12 @@
   "version": "0.10.23",
   "apk_version": "0.10.23",
   "apk_version_code": 36,
-  "relay_version": "0.10.29",
+  "relay_version": "0.10.30",
   "space_version": "0.10.37",
   "protocol_version": "1.0",
   "relay_url": "relay.py",
-  "relay_sha256": "65e0d46db46a86f0de4e9ec1d2470041f840b5f06ac78e29d74ace9c3fafc970",
+  "relay_sha256": "ed40859293bcdfac38253f58fa4f045b42223d57eb44c7f160aa0b95ca034cca",
   "bootstrap_url": "bootstrap_relay.py",
   "supervisor_url": "tunnel_supervisor.py",
-  "supervisor_sha256": "b0b261da36f71af06ee0787a1b79578f5c15e51e72cb6278f78bede3ba6a2197"
+  "supervisor_sha256": "772e842e615ad765f9e60814193fb756d0b68091388698c6eaf4516c4224f4ba"
 }
