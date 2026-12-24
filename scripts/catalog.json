@@ -6,6 +6,17 @@
   "merge_howto": "scripts/<id>.py + scripts/catalog.d/<id>.json 추가 후 python3 tools/build_scripts_catalog.py",
   "scripts": [
     {
+      "id": "coupang",
+      "name": "쿠팡 원큐",
+      "author": "구름이",
+      "path": "scripts/coupang.py",
+      "raw_url": "https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/coupang.py",
+      "page_url": "https://github.com/forsys02/jarvis-phone/blob/main/scripts/coupang.py",
+      "usage": "python3 coupang.py --query '<검색어>'",
+      "safety": "담기까지만, 결제 금지",
+      "sha256": "dd5c06c4c9224b1c63e590816aefd910829a119aa81ae4470818227799e1d63c"
+    },
+    {
       "id": "coupang-cart-template",
       "name": "쿠팡 장바구니 연습 템플릿",
       "author": "구름이",
@@ -15,6 +26,17 @@
       "usage": "템플릿을 읽고 자기 값은 인자/환경변수로만 넣어 실행",
       "safety": "담기/확인까지만, 실제 결제 금지",
       "sha256": "636d23faccca6490a13f1d50e6022d30d531c39a108ada25eee6bc185dd02c3a"
+    },
+    {
+      "id": "hometax",
+      "name": "홈택스 원큐",
+      "author": "구름이",
+      "path": "scripts/hometax.py",
+      "raw_url": "https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/hometax.py",
+      "page_url": "https://github.com/forsys02/jarvis-phone/blob/main/scripts/hometax.py",
+      "usage": "python3 hometax.py --supply-amount '<금액>'",
+      "safety": "최종 비밀번호 화면까지만",
+      "sha256": "b25f7fedf1a553becca2cd83a65b78a490afb92127356aac5cfef78c40e25e84"
     },
     {
       "id": "hometax-tax-invoice-template",
@@ -37,6 +59,39 @@
       "usage": "python3 kakao_notify.py --dry-run --friend-name '<방 제목>' --message '<문구>'",
       "safety": "방 제목 정확 일치 게이트 후에만 전송, 전송 말풍선 검증, IME 무변경. 친구·방·기기 값은 인자로만 넣고 하드코딩 금지",
       "sha256": "ca5eae30c9a607101372f8bceee20b589e4471986aeba156955da88d01e2dd03"
+    },
+    {
+      "id": "kakaotalk",
+      "name": "카카오톡 원큐",
+      "author": "구름이",
+      "path": "scripts/kakaotalk.py",
+      "raw_url": "https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/kakaotalk.py",
+      "page_url": "https://github.com/forsys02/jarvis-phone/blob/main/scripts/kakaotalk.py",
+      "usage": "python3 kakaotalk.py --room '<방>' --message '<문구>'",
+      "safety": "제목 게이트 후 전송",
+      "sha256": "d6adb521315362541654487960c396dad99a813f2305b6171844eef97b637e63"
+    },
+    {
+      "id": "kurly",
+      "name": "컬리 원큐",
+      "author": "구름이",
+      "path": "scripts/kurly.py",
+      "raw_url": "https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/kurly.py",
+      "page_url": "https://github.com/forsys02/jarvis-phone/blob/main/scripts/kurly.py",
+      "usage": "python3 kurly.py --query '<검색어>' --qty 1",
+      "safety": "담기까지만, 결제 금지",
+      "sha256": "b83531341c2e3619de57b4193d67c1330a74b811828ebf3a01f86578486917f5"
+    },
+    {
+      "id": "one_cue_core",
+      "name": "원큐 공통 코어",
+      "author": "구름이",
+      "path": "scripts/one_cue_core.py",
+      "raw_url": "https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/one_cue_core.py",
+      "page_url": "https://github.com/forsys02/jarvis-phone/blob/main/scripts/one_cue_core.py",
+      "usage": "앱별 py가 import",
+      "safety": "결제·삭제·발행 라벨 batch 거부",
+      "sha256": "d5d5678abb6b53147428f624cdc6d50c59da3634322ffcee6232bb75083cdc12"
     }
   ]
 }

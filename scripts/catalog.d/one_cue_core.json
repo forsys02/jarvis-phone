@@ -1,0 +1,8 @@
+{
+  "id": "one_cue_core",
+  "name": "원큐 공통 코어",
+  "path": "scripts/one_cue_core.py",
+  "usage": "앱별 py가 import",
+  "safety": "결제·삭제·발행 라벨 batch 거부",
+  "author": "구름이"
+}

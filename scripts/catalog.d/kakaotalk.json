@@ -1,0 +1,8 @@
+{
+  "id": "kakaotalk",
+  "name": "카카오톡 원큐",
+  "path": "scripts/kakaotalk.py",
+  "usage": "python3 kakaotalk.py --room '<방>' --message '<문구>'",
+  "safety": "제목 게이트 후 전송",
+  "author": "구름이"
+}

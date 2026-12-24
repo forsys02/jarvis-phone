@@ -1,0 +1,8 @@
+{
+  "id": "kurly",
+  "name": "컬리 원큐",
+  "path": "scripts/kurly.py",
+  "usage": "python3 kurly.py --query '<검색어>' --qty 1",
+  "safety": "담기까지만, 결제 금지",
+  "author": "구름이"
+}

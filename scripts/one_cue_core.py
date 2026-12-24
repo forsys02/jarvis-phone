@@ -1,0 +1,82 @@
+#!/usr/bin/env python3
+"""원큐 공통 코어 — 앱별 py가 공유하는 로직만 둔다.
+
+케이스 취합 (2026-12-24 쿠팡·컬리·카카오톡·홈택스 연습):
+- 검색은 항상 엔터 쳐서 결과를 확인한다. 자동완성만 보고 담지 않는다.
+- 예외는 분기로 굳힌다: 팝업/수량0/최소구매수량 확인 후 복귀,
+  자동완성 오버레이, type_verify_failed 재입력 1회 후 중단.
+- 홈 키는 작업 완료 시점에만. 중간에 바탕화면으로 빠지지 않는다.
+- 단일 비행: 같은 폰에 동시 실행 금지 (락 파일).
+- 검증은 구조(snapshot) + 캡쳐 폴백 쌍으로, 값으로 보고한다.
+- 예상 밖 화면이면 멈추고 보고. 결제·삭제·발행·비밀번호는 넣지 않는다.
+- 개인 값은 인자/환경변수로만. 하드코딩 금지.
+
+앱별 py는 이 코어로 batch를 조립만 하고, 실행은 릴레이 batch 한 번이다.
+dry-run 기본: batch JSON을 출력만 한다. 실제 전송은 호출자 몫이다.
+"""
+import argparse, fcntl, json, os, sys, time
+
+DANGER_LABELS = ("결제하기", "주문하기", "구매하기", "발행하기", "송금")
+
+def single_flight(name):
+    """같은 앱 동시 실행 방지. 락을 못 잡으면 즉시 중단."""
+    path = f"/tmp/one_cue_{name}.lock"
+    fh = open(path, "w")
+    try:
+        fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        sys.exit(f"single-flight: {name} 이미 실행 중")
+    return fh
+
+def step(action, **kw):
+    d = {"action": action}
+    d.update({k: v for k, v in kw.items() if v is not None})
+    return d
+
+def open_app(package, wait_ms=10000):
+    return [step("open_app", package=package),
+            step("wait_package", package=package, timeout_ms=wait_ms)]
+
+def search_enter(query, search_label="검색", results_hint=None):
+    """검색 엔터 확인 게이트: 입력→엔터→결과 신호 대기."""
+    steps = [step("tap_text", text=search_label),
+             step("type", text=query),
+             step("key", key="enter"),
+             step("wait", ms=1500)]
+    if results_hint:
+        steps.append(step("wait_text", text=results_hint, timeout_ms=8000))
+    steps.append(step("snapshot", observe="diff"))
+    return steps
+
+def popup_branch(confirm_label="확인"):
+    """팝업/수량0/최소구매수량: 확인 탭 후 원래 흐름 복귀용 분기 단계."""
+    return [step("tap_text", text=confirm_label, optional=True),
+            step("wait", ms=800)]
+
+def verify_snapshot():
+    return [step("snapshot", observe="diff")]
+
+def finish(home=False):
+    """홈 키는 완료 시점에만, 명시했을 때만."""
+    return [step("home")] if home else []
+
+def guard_batch(batch):
+    for s in batch:
+        text = str(s.get("text", ""))
+        if any(d in text for d in DANGER_LABELS):
+            raise ValueError(f"danger label in batch: {text}")
+    if len(batch) > 50:
+        raise ValueError("batch 50단계 초과")
+    return batch
+
+def emit(app, batch, note=""):
+    guard_batch(batch)
+    print(json.dumps({"app": app, "batch": batch, "note": note,
+                      "ts": int(time.time())}, ensure_ascii=False, indent=2))
+
+def base_parser(app):
+    p = argparse.ArgumentParser(description=f"{app} 원큐")
+    p.add_argument("--dry-run", action="store_true", default=True)
+    p.add_argument("--home-at-end", action="store_true",
+                   help="완료 시점에만 홈 키")
+    return p

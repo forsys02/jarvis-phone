@@ -1,0 +1,8 @@
+{
+  "id": "coupang",
+  "name": "쿠팡 원큐",
+  "path": "scripts/coupang.py",
+  "usage": "python3 coupang.py --query '<검색어>'",
+  "safety": "담기까지만, 결제 금지",
+  "author": "구름이"
+}

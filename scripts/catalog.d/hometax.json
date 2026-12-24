@@ -1,0 +1,8 @@
+{
+  "id": "hometax",
+  "name": "홈택스 원큐",
+  "path": "scripts/hometax.py",
+  "usage": "python3 hometax.py --supply-amount '<금액>'",
+  "safety": "최종 비밀번호 화면까지만",
+  "author": "구름이"
+}
