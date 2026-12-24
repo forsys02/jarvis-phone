@@ -2,7 +2,7 @@
 
 기능 카탈로그: `GET /health`의 `capabilities`에 화면/시스템/루틴/page2 부스터 액션·payload·제한·속도 규칙·가드·미지원이 전부 들어 있다. 관제 Muse는 작업 전 이걸 읽는다.
 
-현재 릴레이 버전 — 릴레이 **0.10.10** · 관제 공간 안내 **0.10.16** · 프로토콜 **1.0** (`versions.json` 원본, `tools/sync_versions.py` 전파. health로 공간 업데이트 버튼에 제공)
+현재 릴레이 버전 — 릴레이 **0.10.11** · 관제 공간 안내 **0.10.17** · 프로토콜 **1.0** (`versions.json` 원본, `tools/sync_versions.py` 전파. health로 공간 업데이트 버튼에 제공)
 
 Muse ↔ 폰(APK) 사이 작업 큐. 폰이 밖으로 폴링하는 아웃바운드 방식이라
 폰에 인바운드 포트를 열지 않는다. Python 표준 라이브러리만 쓴다.
@@ -35,6 +35,7 @@ RELAY_PORT=8787 RELAY_DATA=./relay_data.json python3 relay.py
 | `RELAY_AUTOUPDATE_INTERVAL` | `21600` | 자동 업데이트 확인 주기(초) |
 | `RELAY_AUTOUPDATE_INITIAL_DELAY` | `20` | 부팅 후 첫 확인까지(초) |
 | `RELAY_UPDATE_MANIFEST_URL` | 공식 Pages MANIFEST | 자동 업데이트가 따를 MANIFEST |
+| `RELAY_PROXY_FILE` | `~/.config/nyangson/proxy.env` | 프록시 자동 챙김 파일(600). bootstrap/keepalive가 에이전트 환경 프록시를 기록하고 릴레이 재시도가 먼저 읽는다. 값 로그 금지 |
 
 ## API
 
@@ -226,3 +227,17 @@ python3 /tmp/bootstrap_relay.py --relay-url <현재 공개 릴레이 주소>
 `apk_version`과 자동 대조해 옛것일 때만 다운로드 버튼을 펼친다
 (설치 확인은 본인 직접). 옛 릴레이는 /hello가 없어 404를 주며,
 냥손 활성화 버튼이 그 사실을 그대로 안내한다.
+
+## 실측·프록시 주의 (2026-12-24)
+
+- 주소 강제 변경 실측 완료: 레드미 APK 0.10.9(22)·릴레이 0.10.10, seq 10
+  쪽지 게시 성공 직후 기존 터널을 끄자 폰이 탭 없이 새 주소로 갈아탔고
+  기존 터널 종료→hello 약 13.7초, 온라인은 0으로 떨어지지 않았다.
+- systemd 등 서비스 환경에는 에이전트 환경의 egress 프록시 자격이 없어
+  게시판 게시가 URLError로 실패할 수 있다(실측: 서비스에 프록시를 넣자
+  게시 성공). 릴레이 0.10.11부터 bootstrap/keepalive가 에이전트 환경
+  프록시를 `~/.config/nyangson/proxy.env`(권한 600, 값 로그 금지)에
+  기록하고, 게시판/자동업데이트 재시도는 그 파일→`/etc/environment`→
+  직접 순으로 시도한다. keepalive cron에
+  `bootstrap_relay.py --write-proxy-only`를 함께 걸면 자격 교체에도
+  따라간다. `fixed_relay.py ensure`도 같은 파일을 기록한다.

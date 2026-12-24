@@ -73,12 +73,12 @@ class RelayTest(unittest.TestCase):
         status, body = call(self.base, "GET", "/health")
         self.assertEqual(status, 200)
         self.assertTrue(body["ok"])
-        self.assertEqual(body["version"], "0.10.10")
-        self.assertEqual(body["blueprint_version"], "0.10.16")
-        self.assertEqual(body["space_prompt_version"], "0.10.16")
+        self.assertEqual(body["version"], "0.10.11")
+        self.assertEqual(body["blueprint_version"], "0.10.17")
+        self.assertEqual(body["space_prompt_version"], "0.10.17")
         self.assertTrue(body["update_manifest_url"].endswith("/MANIFEST.json"))
         cap = body["capabilities"]
-        self.assertEqual(cap["catalog_version"], "0.10.16")
+        self.assertEqual(cap["catalog_version"], "0.10.17")
         for group in ("screen", "system", "routines"):
             self.assertIn(group, cap)
         self.assertIn("search", cap["screen"])
@@ -579,6 +579,29 @@ class FetchProxyTest(unittest.TestCase):
                                        "http": "http://proxy.test:3128"})
             self.assertEqual(
                 relay_mod._proxies_from_etc_environment(path + ".none"), {})
+
+    def test_proxy_candidates_file_first_then_etc_then_direct(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            proxy_file = os.path.join(tmp, "proxy.env")
+            with open(proxy_file, "w", encoding="utf-8") as f:
+                f.write("https_proxy=http://file.test:3128\n")
+            etc = os.path.join(tmp, "environment")
+            with open(etc, "w", encoding="utf-8") as f:
+                f.write("https_proxy=http://etc.test:3128\n")
+            self.assertEqual(
+                relay_mod._proxy_candidates(proxy_file, etc),
+                [{"https": "http://file.test:3128"},
+                 {"https": "http://etc.test:3128"}, {}])
+            # 파일 없음 + etc 없음이면 직접 시도만
+            self.assertEqual(
+                relay_mod._proxy_candidates(proxy_file + ".none",
+                                            etc + ".none"), [{}])
+            # 같은 값이면 중복 재시도 없음
+            with open(etc, "w", encoding="utf-8") as f:
+                f.write("https_proxy=http://file.test:3128\n")
+            self.assertEqual(
+                relay_mod._proxy_candidates(proxy_file, etc),
+                [{"https": "http://file.test:3128"}, {}])
 
 
 class LiveStatusTest(unittest.TestCase):

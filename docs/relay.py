@@ -83,8 +83,8 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlparse, parse_qs, quote, urljoin, urlencode
 from urllib.request import ProxyHandler, Request, build_opener, urlopen
 
-VERSION = "0.10.10"
-BLUEPRINT_VERSION = "0.10.16"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
+VERSION = "0.10.11"
+BLUEPRINT_VERSION = "0.10.17"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
 SPACE_VERSION = BLUEPRINT_VERSION  # 같은 값의 별칭
 PROTOCOL_VERSION = "1.0"  # APK-릴레이 규약. 메이저가 다르면 호환 불가
 UPDATE_MANIFEST_URL = os.environ.get(
@@ -101,6 +101,15 @@ BOARD_URL = os.environ.get(
 BOARD_API_KEY = os.environ.get(
     "RELAY_BOARD_API_KEY", "AIzaSyBa1_Ux0tHPembZwezC-I5cnI9JPhVkkgM")
 BOARD_REPUBLISH_AFTER = 24 * 3600  # 포인터 신선도 7일, 하루 1회 재게시
+# 프록시 자동 챙김: systemd 등 서비스 환경에는 에이전트 환경의 egress
+# 프록시 자격이 없어 게시판/자동업데이트 연결이 URLError로 실패할 수
+# 있다(2026-12-24 실측). bootstrap/keepalive가 에이전트 환경 프록시를
+# 홈 아래 이 파일(권한 600)에 기록하고, 릴레이는 재시도 때 이 파일을
+# /etc/environment보다 먼저 읽는다. 값은 로그·상태에 남기지 않는다.
+PROXY_FILE = os.environ.get(
+    "RELAY_PROXY_FILE",
+    os.path.join(os.path.expanduser("~"), ".config", "nyangson",
+                 "proxy.env"))
 
 
 # ---- AES-256-GCM (stdlib에 없어 최소 구현; 암호화 전용 경로) ----------
@@ -265,10 +274,11 @@ class BoardClient:
             except ValueError:
                 return exc.code, None
         except Exception as exc:
-            # 낡은 프록시 환경변수일 수 있다: 시스템 설정 재읽기→직접 재시도.
-            # _proxies_from_etc_environment는 아래에 정의되지만 호출 시점엔 있다.
+            # 서비스 환경에 프록시가 없거나 낡았을 수 있다: 프록시 파일
+            # →시스템 설정 재읽기→직접 순으로 재시도. _proxy_candidates는
+            # 아래에 정의되지만 호출 시점엔 있다.
             last = exc
-            for proxies in (_proxies_from_etc_environment(), {}):
+            for proxies in _proxy_candidates():
                 try:
                     opener = build_opener(ProxyHandler(proxies))
                     req = Request(url, data=data, headers=hdrs, method=method)
@@ -1499,13 +1509,8 @@ def _version_tuple(v):
         return None
 
 
-def _proxies_from_etc_environment(path="/etc/environment"):
-    """시스템 프록시 설정을 지금 값으로 다시 읽는다.
-
-    Muse VM의 egress 프록시 자격은 교체될 수 있어, 오래 사는 릴레이
-    프로세스가 시작 때 받은 환경변수 프록시는 낡아서 실패한다. 값은
-    로그·상태에 남기지 않는다.
-    """
+def _proxies_from_file(path):
+    """KEY=VALUE 프록시 파일에서 http/https/all 프록시만 읽는다."""
     proxies = {}
     try:
         with open(path, encoding="utf-8") as f:
@@ -1522,19 +1527,43 @@ def _proxies_from_etc_environment(path="/etc/environment"):
     return proxies
 
 
+def _proxies_from_etc_environment(path="/etc/environment"):
+    """시스템 프록시 설정을 지금 값으로 다시 읽는다.
+
+    Muse VM의 egress 프록시 자격은 교체될 수 있어, 오래 사는 릴레이
+    프로세스가 시작 때 받은 환경변수 프록시는 낡아서 실패한다. 값은
+    로그·상태에 남기지 않는다.
+    """
+    return _proxies_from_file(path)
+
+
+def _proxy_candidates(proxy_file=None, etc_path="/etc/environment"):
+    """재시도 순서: 프록시 파일 → /etc/environment → 직접({}).
+
+    bootstrap/keepalive가 에이전트 환경 프록시를 프록시 파일(600)에
+    기록하므로, 서비스 환경에 프록시가 없어도 게시판/자동업데이트가
+    닿는다. 빈 후보와 중복 후보는 건너뛴다(직접 시도는 마지막 1회).
+    """
+    candidates = []
+    for proxies in (_proxies_from_file(proxy_file or PROXY_FILE),
+                    _proxies_from_etc_environment(etc_path)):
+        if proxies and proxies not in candidates:
+            candidates.append(proxies)
+    candidates.append({})
+    return candidates
+
+
 def _fetch_bytes(url, max_bytes, timeout=15):
     req = Request(url, headers={"User-Agent": "nyangson-relay-autoupdate"})
     try:
         with urlopen(req, timeout=timeout) as resp:
             data = resp.read(max_bytes + 1)
     except URLError:
-        # 낡은 프록시 환경변수로 실패했을 수 있다: 시스템 설정을 새로
-        # 읽어 다시 시도하고, 그래도 안 되면 프록시 없이 직접 시도한다.
+        # 서비스 환경 프록시가 없거나 낡았을 수 있다: 프록시 파일→
+        # 시스템 설정 재읽기→직접 순으로 다시 시도한다.
         # 어느 경로든 HTTPS+해시 검증을 거치므로 안전 규칙은 그대로다.
         last_exc = None
-        for proxies in (_proxies_from_etc_environment(), {}):
-            if proxies is None:
-                continue
+        for proxies in _proxy_candidates():
             try:
                 opener = build_opener(ProxyHandler(proxies))
                 req = Request(url, headers={

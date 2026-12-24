@@ -197,6 +197,36 @@ def publish_pointer(cfg):
     return {"pointer_out": str(out_path), "seq": pointer.get("seq")}
 
 
+PROXY_KEYS = ("http_proxy", "https_proxy", "all_proxy", "no_proxy")
+
+
+def write_proxy_file(env=None, path=None):
+    """에이전트 환경 프록시를 릴레이용 파일(600)에 기록한다.
+
+    systemd 등 서비스 환경에는 프록시 자격이 없어 릴레이 게시판 연결이
+    실패할 수 있다(2026-12-24 실측). ensure(keepalive)가 돌 때마다
+    기록해 자격 교체에도 따라간다. 환경에 프록시가 없으면 기존 파일을
+    건드리지 않고, 값은 출력·로그에 남기지 않는다.
+    """
+    env = os.environ if env is None else env
+    lines = []
+    for key in PROXY_KEYS:
+        value = env.get(key) or env.get(key.upper())
+        if value:
+            lines.append("%s=%s" % (key, value))
+    if not lines:
+        return False
+    path = Path(path) if path else Path(
+        env.get("RELAY_PROXY_FILE")
+        or Path.home() / ".config" / "nyangson" / "proxy.env").expanduser()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, path)
+    return True
+
+
 def publish_board(cfg):
     """게시판 쪽지 재게시 요청(주소 변경·하루 경과 시에만 실제 게시).
     ensure가 1분마다 불러도 릴레이가 낡은 것만 골라 게시한다."""
@@ -221,6 +251,10 @@ def ensure(cfg, config_path=DEFAULT_CONFIG, wait_seconds=25, health_fn=health,
     local = (cfg.get("local_url") or "http://127.0.0.1:8787").rstrip("/")
     result = {"fixed_url": fixed, "mode": cfg["mode"], "checked_at": int(time.time()),
               "local_ok": False, "fixed_ok": False, "action": "none"}
+    try:
+        result["proxy_file_written"] = write_proxy_file()
+    except OSError:
+        result["proxy_file_written"] = False
 
     local_ok, local_detail = health_fn(local)
     result["local_ok"], result["local"] = local_ok, local_detail
