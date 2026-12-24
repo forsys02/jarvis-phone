@@ -109,12 +109,12 @@ class RelayTest(unittest.TestCase):
             self.relay.admin_token = None
         self.assertEqual(status, 200)
         self.assertTrue(body["ok"])
-        self.assertEqual(body["version"], "0.10.42")
-        self.assertEqual(body["blueprint_version"], "0.10.54")
-        self.assertEqual(body["space_prompt_version"], "0.10.54")
+        self.assertEqual(body["version"], "0.10.43")
+        self.assertEqual(body["blueprint_version"], "0.10.55")
+        self.assertEqual(body["space_prompt_version"], "0.10.55")
         self.assertTrue(body["update_manifest_url"].endswith("/MANIFEST.json"))
         cap = body["capabilities"]
-        self.assertEqual(cap["catalog_version"], "0.10.54")
+        self.assertEqual(cap["catalog_version"], "0.10.55")
         for group in ("screen", "system", "routines"):
             self.assertIn(group, cap)
         self.assertIn("search", cap["screen"])
@@ -255,6 +255,11 @@ class RelayTest(unittest.TestCase):
             self.assertEqual(status, 200)
             self.assertIn("빠른 실행", ui["html"])
             self.assertIn("mediaPlayPause", ui["html"])
+            # 쇼케이스 팔레트·볼륨 버튼 디자인 토큰 (2026-12-25)
+            for token in ("--bg:#fbf8f3", "blur(95px)", "backdrop-filter:blur(14px)",
+                          "button.quick", "var(--accent-glow)", 'class="orb a"',
+                          "card t-orange"):
+                self.assertIn(token, ui["html"])
             status, result = call(self.base, "POST", "/control/action",
                                   {"action": "media_play_pause"},
                                   token="admin-test")

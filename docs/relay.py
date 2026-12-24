@@ -121,8 +121,8 @@ class _NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
 
-VERSION = "0.10.42"
-BLUEPRINT_VERSION = "0.10.54"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
+VERSION = "0.10.43"
+BLUEPRINT_VERSION = "0.10.55"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
 SPACE_VERSION = BLUEPRINT_VERSION  # 같은 값의 별칭
 PROTOCOL_VERSION = "1.0"  # APK-릴레이 규약. 메이저가 다르면 호환 불가
 UPDATE_MANIFEST_URL = os.environ.get(
@@ -2821,34 +2821,86 @@ CONTROL_UI_HTML = """<!doctype html>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>냥손 자비스 관제판</title>
 <style>
-:root{--bg:#fbf8f3;--card:rgba(255,255,255,.92);--text:#18202c;--muted:#526074;
---border:rgba(15,23,42,.09);--accent:#ea580c;--accent2:#f59e0b;--ok:#047857;
---warn:#ea580c;--chip:rgba(30,41,59,.055);--shadow:0 14px 36px rgba(15,23,42,.08)}
-.nyangson-control-root.dark{--bg:#0c0e14;--card:rgba(22,27,40,.88);--text:#eef1f7;--muted:#98a3b8;
---border:rgba(255,255,255,.08);--chip:rgba(255,255,255,.06)}
-.nyangson-control-root{box-sizing:border-box;background:var(--bg);color:var(--text);
-font-family:system-ui,-apple-system,"Segoe UI",sans-serif;padding:16px;min-height:100%}
+:root{--bg:#fbf8f3;--bg-elev:#fff;--card:rgba(255,255,255,.9);--text:#18202c;--muted:#526074;
+--dim:#7b889c;--border:rgba(15,23,42,.09);--border-strong:rgba(234,88,12,.42);
+--accent:#ea580c;--accent2:#f59e0b;--accent-glow:rgba(234,88,12,.28);--ok:#047857;
+--warn:#ea580c;--chip:rgba(30,41,59,.055);--code:#f3efe8;
+--shadow:0 14px 36px rgba(15,23,42,.08);--orb:.16;--radius:18px}
+.nyangson-control-root.dark{--bg:#0c0e14;--bg-elev:#131722;--card:rgba(22,27,40,.82);
+--text:#eef1f7;--muted:#98a3b8;--dim:#6e7a91;--border:rgba(255,255,255,.08);
+--accent:#ff7a3d;--accent2:#ffb347;--accent-glow:rgba(255,122,61,.38);
+--chip:rgba(255,255,255,.06);--code:rgba(8,10,16,.72);
+--shadow:0 18px 45px rgba(0,0,0,.36);--orb:.22}
+.nyangson-control-root{position:relative;overflow:hidden;box-sizing:border-box;
+background:var(--bg);color:var(--text);
+font-family:system-ui,-apple-system,"Segoe UI",sans-serif;padding:18px 16px 22px;min-height:100%}
 .nyangson-control-root *{box-sizing:border-box}
-.wrap{max-width:720px;margin:0 auto;display:grid;gap:14px}
-.card{background:var(--card);border:1px solid var(--border);border-radius:18px;
-padding:16px;box-shadow:var(--shadow)}
-.hero{border-top:4px solid var(--accent)}
-h1{font-size:20px;margin:0}h2{font-size:16px;margin:0 0 10px}
-.row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.spacer{flex:1}.muted{color:var(--muted);font-size:13px}
-button{border:1px solid var(--border);background:var(--chip);color:var(--text);
-border-radius:11px;padding:9px 14px;font-size:14px;cursor:pointer}
+.orbs{position:absolute;inset:0;pointer-events:none;overflow:hidden}
+.orb{position:absolute;border-radius:50%;filter:blur(95px);opacity:var(--orb)}
+.orb.a{width:520px;height:520px;background:#ff7a3d;left:-180px;top:-220px}
+.orb.b{width:460px;height:460px;background:#3b82f6;right:-200px;top:60px}
+.orb.c{width:420px;height:420px;background:#a855f7;left:32%;bottom:-260px}
+.wrap{position:relative;max-width:720px;margin:0 auto;display:grid;gap:14px}
+.card{position:relative;background:var(--card);border:1px solid var(--border);
+border-radius:var(--radius);padding:17px;box-shadow:var(--shadow);
+backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px)}
+.card::before{content:"";position:absolute;left:0;top:14px;bottom:14px;width:4px;
+border-radius:0 4px 4px 0;background:var(--bar,transparent)}
+.card.t-orange{--bar:linear-gradient(180deg,#ff7a3d,#ffb347)}
+.card.t-blue{--bar:linear-gradient(180deg,#60a5fa,#6366f1)}
+.card.t-purple{--bar:linear-gradient(180deg,#c084fc,#a855f7)}
+.card.t-yellow{--bar:linear-gradient(180deg,#fbbf24,#f59e0b)}
+.hero{padding-top:20px;overflow:hidden}
+.hero::before{left:0;right:0;top:0;bottom:auto;width:auto;height:4px;border-radius:0;
+background:linear-gradient(90deg,var(--accent),var(--accent2))}
+.hero #title{font-size:20px;font-weight:800}
+h1{font-size:21px;margin:0;font-weight:800;
+background:linear-gradient(120deg,var(--accent),var(--accent2));
+-webkit-background-clip:text;background-clip:text;color:transparent}
+h2{font-size:16px;margin:0 0 12px;display:flex;align-items:center;gap:8px}
+.ic{display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px;
+border-radius:10px;font-size:15px;flex:none}
+.ic.orange{background:linear-gradient(145deg,rgba(255,122,61,.2),rgba(255,179,71,.08))}
+.ic.blue{background:linear-gradient(145deg,rgba(96,165,250,.2),rgba(99,102,241,.08))}
+.ic.purple{background:linear-gradient(145deg,rgba(192,132,252,.2),rgba(168,85,247,.08))}
+.ic.yellow{background:linear-gradient(145deg,rgba(251,191,36,.22),rgba(245,158,11,.08))}
+.ic.green{background:rgba(61,220,132,.14)}
+.row{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+.spacer{flex:1}.muted{color:var(--muted);font-size:13px;line-height:1.55}
+button{border:1px solid var(--border);color:var(--text);cursor:pointer;
+background:linear-gradient(180deg,var(--bg-elev),var(--chip));
+border-radius:12px;padding:10px 16px;font-size:14px;font-weight:600;
+box-shadow:0 3px 10px rgba(15,23,42,.08),inset 0 1px 0 rgba(255,255,255,.55);
+transition:transform .12s ease,box-shadow .12s ease,filter .12s ease}
+button:hover:not(:disabled){transform:translateY(-1px);
+box-shadow:0 7px 18px rgba(15,23,42,.13),inset 0 1px 0 rgba(255,255,255,.55)}
+button:active:not(:disabled){transform:translateY(1px) scale(.985);
+box-shadow:0 2px 6px rgba(15,23,42,.12)}
+button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 button.primary{background:linear-gradient(135deg,var(--accent),var(--accent2));
-color:#fff;border:none;font-weight:600}
+color:#fff;border:1px solid rgba(255,255,255,.25);font-weight:700;
+box-shadow:0 8px 22px var(--accent-glow),inset 0 1px 0 rgba(255,255,255,.45),
+inset 0 -2px 0 rgba(0,0,0,.12)}
+button.primary:hover:not(:disabled){filter:brightness(1.05);
+box-shadow:0 12px 28px var(--accent-glow),inset 0 1px 0 rgba(255,255,255,.45)}
+button.quick{font-size:16px;padding:15px 22px;border-radius:15px}
 button:disabled{opacity:.5;cursor:default}
-.dot{width:10px;height:10px;border-radius:50%;background:#9ca3af;display:inline-block}
-.dot.on{background:#10b981}.warn{color:var(--warn);font-weight:600}
-code{word-break:break-all;background:var(--chip);padding:8px;border-radius:10px;
-display:block;font-size:12px;margin:8px 0}
-.big{font-size:22px;font-weight:700;letter-spacing:2px}
-a.btn{display:inline-block;text-decoration:none;background:linear-gradient(135deg,var(--accent),var(--accent2));
-color:#fff;border-radius:11px;padding:10px 16px;font-weight:600}
-</style></head><body style="margin:0"><div class="nyangson-control-root" id="nyangsonControlRoot"><div class="wrap">
+.dot{width:11px;height:11px;border-radius:50%;background:var(--dim);display:inline-block;
+box-shadow:0 0 0 4px rgba(123,136,156,.14)}
+.dot.on{background:#10b981;box-shadow:0 0 0 4px rgba(16,185,129,.16),0 0 12px rgba(16,185,129,.55)}
+.warn{color:#c2410c;font-weight:600;background:rgba(234,88,12,.11);
+border-radius:999px;padding:5px 12px;display:inline-block;margin:2px 0}
+code{word-break:break-all;background:var(--code);border:1px solid var(--border);
+padding:10px 12px;border-radius:12px;display:block;font-size:12px;margin:9px 0}
+.big{font-size:23px;font-weight:800;letter-spacing:2px}
+a.btn{display:inline-block;text-decoration:none;color:#fff;border-radius:12px;
+padding:11px 18px;font-weight:700;
+background:linear-gradient(135deg,var(--accent),var(--accent2));
+box-shadow:0 8px 22px var(--accent-glow),inset 0 1px 0 rgba(255,255,255,.45)}
+@media (prefers-reduced-motion:reduce){button{transition:none}}
+</style></head><body style="margin:0"><div class="nyangson-control-root" id="nyangsonControlRoot">
+<div class="orbs" aria-hidden="true"><span class="orb a"></span><span class="orb b"></span><span class="orb c"></span></div>
+<div class="wrap">
 <div class="row"><h1>🐾 냥손 자비스 관제판</h1><div class="spacer"></div>
 <button id="theme" type="button">🌙 어둡게</button></div>
 <section class="card hero" id="status"><div class="row">
@@ -2857,23 +2909,23 @@ color:#fff;border-radius:11px;padding:10px 16px;font-weight:600}
 <div class="muted" id="versions" style="margin-top:8px"></div>
 <div id="alert" style="margin-top:6px"></div>
 <div class="muted" id="addr" style="margin-top:6px"></div></section>
-<section class="card"><h2>빠른 실행</h2><div class="row">
-<button class="primary" id="mediaPlayPause" type="button">⏯ 노래 재생/일시정지</button></div>
+<section class="card t-orange"><h2><span class="ic orange">⚡</span>빠른 실행</h2><div class="row">
+<button class="primary quick" id="mediaPlayPause" type="button">⏯ 노래 재생/일시정지</button></div>
 <div class="muted" id="quickMsg" style="margin-top:8px"></div></section>
-<section class="card"><h2>한 번에 연결</h2>
+<section class="card t-blue"><h2><span class="ic blue">🔗</span>한 번에 연결</h2>
 <div id="pairArea"><button class="primary" id="pairNew" type="button">페어링 코드 발급</button></div>
 <div class="muted" style="margin-top:8px">폰에서 링크를 열면 냥손이 자동 연결돼요. 코드는 10분·1회용이에요.</div>
 </section>
-<section class="card"><h2>관리</h2><div class="row">
+<section class="card t-purple"><h2><span class="ic purple">🛠</span>관리</h2><div class="row">
 <button id="upd" type="button">업데이트 확인</button>
 <button id="beacon" type="button">랑데부 비콘 재송출</button>
 <button id="cleanup" type="button">옛 페어링 정리</button></div>
 <div class="muted" id="manageMsg" style="margin-top:8px"></div></section>
-<section class="card"><h2>설치 주소</h2>
+<section class="card t-yellow"><h2><span class="ic yellow">🐾</span>설치 주소</h2>
 <div class="muted">친구에게 이 주소를 주고 자기 Muse에게 "설치해줘"라고 하면 돼요 💕</div>
 <code>https://forsys02.github.io/jarvis-phone/</code>
 <button id="copyInstall" type="button">설치 주소 복사</button></section>
-<section class="card"><h2>🎁 제작자 초대코드</h2>
+<section class="card t-orange"><h2><span class="ic green">🎁</span>제작자 초대코드</h2>
 <div class="muted">초대코드 등록하면 10억 토큰을 받을 수 있어요.</div>
 <div class="row" style="margin-top:8px"><span class="big">TGT4YH</span>
 <button id="copyInvite" type="button">복사</button></div></section>
