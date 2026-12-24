@@ -73,12 +73,12 @@ class RelayTest(unittest.TestCase):
         status, body = call(self.base, "GET", "/health")
         self.assertEqual(status, 200)
         self.assertTrue(body["ok"])
-        self.assertEqual(body["version"], "0.10.25")
-        self.assertEqual(body["blueprint_version"], "0.10.33")
-        self.assertEqual(body["space_prompt_version"], "0.10.33")
+        self.assertEqual(body["version"], "0.10.26")
+        self.assertEqual(body["blueprint_version"], "0.10.34")
+        self.assertEqual(body["space_prompt_version"], "0.10.34")
         self.assertTrue(body["update_manifest_url"].endswith("/MANIFEST.json"))
         cap = body["capabilities"]
-        self.assertEqual(cap["catalog_version"], "0.10.33")
+        self.assertEqual(cap["catalog_version"], "0.10.34")
         for group in ("screen", "system", "routines"):
             self.assertIn(group, cap)
         self.assertIn("search", cap["screen"])
@@ -777,6 +777,33 @@ class LiveStatusTest(unittest.TestCase):
             status = relay.status()
             self.assertEqual(status["online_devices"], 1)
             self.assertEqual(len(status["devices"]), 2)
+
+    def test_busy_device_online_despite_stale_last_seen(self):
+        # 긴 작업 실행 중 폰 폴링이 멈춰 last_seen이 낡아도,
+        # 전달된 작업이 만료 전이면 온라인+작업 중이어야 한다.
+        with tempfile.TemporaryDirectory() as tmp:
+            relay = relay_mod.Relay(os.path.join(tmp, "relay_data.json"))
+            created = relay.pair_new()
+            claimed, err = relay.pair_claim(created["code"], "busy-phone")
+            self.assertIsNone(err)
+            pair = relay.pair_for_device(claimed["device_token"])
+            muse_pair = relay.pair_for_muse(created["muse_token"])
+            task, err = relay.task_create(muse_pair, {"action": "snapshot"})
+            self.assertIsNone(err)
+            got = relay.task_next(pair, 0)
+            self.assertEqual(got["status"], "delivered")
+            pair["last_seen_at"] = time.time() - 180  # 작업 중 3분 무폴링
+            health = relay.health(lite=True)
+            self.assertEqual(health["online_devices"], 1)
+            self.assertTrue(health["device_summary"]["busy"])
+            self.assertIsNotNone(health["device_summary"]["busy_since"])
+            dev = relay.status()["devices"][0]
+            self.assertTrue(dev["online"]); self.assertTrue(dev["busy"])
+            # 작업이 만료되면 다시 오프라인
+            relay.store.data["tasks"][task["id"]]["expires_at"] = time.time() - 1
+            health = relay.health(lite=True)
+            self.assertEqual(health["online_devices"], 0)
+            self.assertFalse(health["device_summary"]["busy"])
 
 
 class FakeBoard:
