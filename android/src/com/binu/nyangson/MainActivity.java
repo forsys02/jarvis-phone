@@ -47,6 +47,7 @@ public class MainActivity extends Activity {
     private static final String REPO_URL = "https://github.com/forsys02/jarvis-phone";
     // 스크립트/스킬 카탈로그. 스크립트는 파일이 아니라 이 링크로 받아 쓴다.
     private static final String SCRIPTS_URL = "https://github.com/forsys02/jarvis-phone/tree/main/scripts";
+    static final String EXTRA_REQUEST_SENSES = "request_senses_permission";
 
     private TextView checklist;
     private TextView wizardGuide;
@@ -192,6 +193,10 @@ public class MainActivity extends Activity {
                 showMessage("허용 화면을 열 수 없어요: " + e.getMessage());
             }
         }));
+
+        wizardCard.addView(button(
+                "6. 눈귀손 권한 (마이크 듣기·음악 읽기 허용)",
+                v -> requestSensesPermissions()));
 
         LinearLayout installCard = card(root);
         TextView installLabel = new TextView(this);
@@ -604,6 +609,7 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         scrollView = scroll;
         setContentView(scroll);
+        maybeRequestSensesPermission(getIntent());
     }
 
     @Override
@@ -611,6 +617,52 @@ public class MainActivity extends Activity {
         super.onNewIntent(intent);
         setIntent(intent);
         handlePairingIntent(intent);
+        maybeRequestAudioPermission(intent);
+        maybeRequestSensesPermission(intent);
+    }
+
+    /** 음악셔플 최후 폴백(직접 재생)이 부를 때만 음악 권한을 정식 요청. */
+    private void maybeRequestAudioPermission(Intent intent) {
+        if (intent == null
+                || !intent.getBooleanExtra("request_audio_permission", false)) {
+            return;
+        }
+        intent.removeExtra("request_audio_permission");
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(
+                "android.permission.READ_MEDIA_AUDIO")
+                != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(
+                    new String[]{"android.permission.READ_MEDIA_AUDIO"}, 2);
+        }
+    }
+
+    /** 눈귀손: 마이크+음악 읽기 권한을 한 번에 정식 요청한다. */
+    private void requestSensesPermissions() {
+        java.util.List<String> need = new java.util.ArrayList<>();
+        if (checkSelfPermission("android.permission.RECORD_AUDIO")
+                != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            need.add("android.permission.RECORD_AUDIO");
+        }
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(
+                "android.permission.READ_MEDIA_AUDIO")
+                != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            need.add("android.permission.READ_MEDIA_AUDIO");
+        }
+        if (need.isEmpty()) {
+            showMessage("눈귀손 권한이 이미 허용돼 있어요. 캡쳐·소리 재생·듣기를 쓸 수 있어요.");
+            return;
+        }
+        requestPermissions(need.toArray(new String[0]), 3);
+        showMessage("권한 창에서 “앱 사용 중일 때만 허용”을 눌러주세요.");
+    }
+
+    private void maybeRequestSensesPermission(Intent intent) {
+        if (intent == null
+                || !intent.getBooleanExtra(EXTRA_REQUEST_SENSES, false)) {
+            return;
+        }
+        intent.removeExtra(EXTRA_REQUEST_SENSES);
+        requestSensesPermissions();
     }
 
     /**
@@ -838,6 +890,7 @@ public class MainActivity extends Activity {
         super.onResume();
         handler.post(refresher);
         handlePairingIntent(getIntent());
+        maybeRequestAudioPermission(getIntent());
         // 업데이트 후 실행/앱 열기 즉시 광고 패킷. 폴링이 시작되기 전에도
         // 관제가 새 버전·접근성 상태를 바로 읽는다.
         advertise(false);

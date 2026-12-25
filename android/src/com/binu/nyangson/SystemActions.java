@@ -26,6 +26,11 @@ final class SystemActions {
     private SystemActions() {}
 
     static JSONObject run(Context ctx, String action, JSONObject step) throws Exception {
+        return run(ctx, action, step, null);
+    }
+
+    static JSONObject run(Context ctx, String action, JSONObject step,
+                          JobExecutor.StopCheck stop) throws Exception {
         switch (action) {
             case "wifi_on": return wifi(ctx, true);
             case "wifi_off": return wifi(ctx, false);
@@ -78,6 +83,9 @@ final class SystemActions {
             case "hotspot_off": return hotspot(ctx, false);
             case "settings_open": return settingsOpen(ctx, step.optString("screen", ""));
             case "settings_status": return settingsStatus(ctx);
+            // 눈귀손 귀·입: 소리 재생(뮤즈 음성/TTS)·듣기(마이크)·정지
+            case "audio_play": case "audio_listen": case "audio_stop":
+                return Senses.run(ctx, action, step, stop);
             default: throw new IllegalArgumentException("unknown_system_action: " + action);
         }
     }
@@ -186,16 +194,167 @@ final class SystemActions {
     private static java.util.List<String> shuffleTitles;
     private static int shuffleIndex;
 
+    /**
+     * 음악셔플 한 번에: 냥손 음악 읽기 권한(READ_MEDIA_AUDIO)이 없어도
+     * 되게, 폰에 실제 있는 재생앱이 자기 라이브러리를 셔플 재생한다.
+     * 순서(2026-12-25): 삼성뮤직 고정 우선 -> 제트오디오(삼성뮤직 없는
+     * 기기 폴백, 레드미 실측) -> HiBy/AIMP/MIUI 플레이어의 셔플 라벨
+     * -> 최후에만 냥손 직접 재생. 직접 재생 권한이 없으면 설정 화면만
+     * 열고 실패하던 옛 동작(permission_needed) 대신 정식 런타임 권한
+     * 요청을 띄우고, 작업 중 권한 창 규칙대로 자동 허용 후 재시도한다.
+     * 실측 동선: 삼성뮤직 곡 탭 -> "셔플 재생"(S23 FE),
+     * 제트오디오 서랍 -> "음악"(전체 곡) -> 옵션 더보기 -> "모두 셔플"
+     * (레드미12, 1,344곡 PLAYING 확인).
+     */
     private static synchronized JSONObject shuffleAll(Context ctx) throws Exception {
-        if (ctx.checkSelfPermission(android.Manifest.permission.READ_MEDIA_AUDIO)
-                != android.content.pm.PackageManager.PERMISSION_GRANTED
-                && android.os.Build.VERSION.SDK_INT >= 33) {
-            Intent i = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                    Uri.parse("package:" + ctx.getPackageName()))
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            ctx.startActivity(i);
-            throw new IllegalStateException(
-                    "media_shuffle_permission_needed_settings_opened");
+        HandService hand = HandService.instance;
+        StringBuilder tried = new StringBuilder();
+        if (hand != null) {
+            String[][] players = {
+                    {"com.sec.android.app.music", "삼성뮤직"},
+                    {"com.jetappfactory.jetaudio", "제트오디오"},
+                    {"com.jetappfactory.jetaudioplus", "제트오디오 플러스"},
+                    {"com.hiby.music", "HiBy"},
+                    {"com.aimp.player", "AIMP"},
+                    {"com.miui.player", "MIUI 플레이어"},
+            };
+            for (String[] player : players) {
+                if (ctx.getPackageManager()
+                        .getLaunchIntentForPackage(player[0]) == null) {
+                    continue; // 없는 앱은 건너뛰고 다음 폴백으로
+                }
+                try {
+                    return shuffleViaPlayer(ctx, hand, player[0], player[1]);
+                } catch (Exception e) {
+                    if (tried.length() > 0) tried.append(", ");
+                    tried.append(player[1]).append(": ").append(e.getMessage());
+                }
+            }
+        }
+        try {
+            JSONObject out = shuffleInternal(ctx);
+            out.put("player", "냥손 직접 재생");
+            out.put("player_package", ctx.getPackageName());
+            if (tried.length() > 0) out.put("players_tried", tried.toString());
+            return out;
+        } catch (IllegalStateException e) {
+            if (tried.length() > 0) {
+                throw new IllegalStateException(e.getMessage()
+                        + " (players_tried=" + tried + ")");
+            }
+            throw e;
+        }
+    }
+
+    private static JSONObject shuffleViaPlayer(Context ctx, HandService hand,
+            String pkg, String name) throws Exception {
+        hand.openApp(pkg);
+        if ("com.sec.android.app.music".equals(pkg)) {
+            // 곡 탭에 "셔플 재생"이 바로 있다. 다른 탭이면 곡 탭 먼저.
+            if (!tapWait(hand, new String[]{"셔플 재생", "Shuffle play"}, 1200)) {
+                if (!tapWait(hand, new String[]{"곡", "Songs", "Tracks"}, 3000)) {
+                    throw new IllegalStateException("samsung_songs_tab_not_found");
+                }
+                if (!tapWait(hand, new String[]{"셔플 재생", "Shuffle play"}, 3000)) {
+                    throw new IllegalStateException("samsung_shuffle_not_found");
+                }
+            }
+        } else if (pkg.startsWith("com.jetappfactory.jetaudio")) {
+            // 서랍 -> 음악(전체 곡 목록) -> 옵션 더보기 -> 모두 셔플.
+            // 이미 음악 목록이면 서랍을 열어도 같은 동선이 성립한다.
+            if (!tapWait(hand, new String[]{"모두 셔플", "Shuffle all"}, 800)) {
+                tapWait(hand, new String[]{"제트오디오", "jetAudio"}, 2500);
+                if (!tapWait(hand, new String[]{"음악", "Songs", "Music"}, 3000)) {
+                    throw new IllegalStateException("jetaudio_songs_not_found");
+                }
+                if (!tapWait(hand, new String[]{"옵션 더보기", "More options"}, 3000)) {
+                    throw new IllegalStateException("jetaudio_options_not_found");
+                }
+                if (!tapWait(hand, new String[]{"모두 셔플", "Shuffle all"}, 3000)) {
+                    throw new IllegalStateException("jetaudio_shuffle_not_found");
+                }
+            }
+        } else {
+            // 그 밖의 실제 플레이어: 화면의 셔플 라벨만 누른다(추측 동선 금지).
+            if (!tapWait(hand, new String[]{"셔플 재생", "모두 셔플",
+                    "Shuffle play", "Shuffle all", "셔플", "Shuffle"}, 3000)) {
+                throw new IllegalStateException("shuffle_label_not_found");
+            }
+        }
+        AudioManager am = ctx.getSystemService(AudioManager.class);
+        boolean playing = awaitState(am::isMusicActive, 4000);
+        if (!playing) {
+            throw new IllegalStateException("shuffle_play_not_verified");
+        }
+        return ok("media_shuffle_all", true)
+                .put("player", name)
+                .put("player_package", pkg)
+                .put("verified", true)
+                .put("music_active_after", true);
+    }
+
+    /** 라벨이 뜰 때까지 기다려 누른다. 권한 창이 뜨면 자동 허용 규칙 적용. */
+    private static boolean tapWait(HandService hand, String[] labels,
+            long timeoutMs) throws Exception {
+        long deadline = System.currentTimeMillis() + timeoutMs;
+        while (true) {
+            try {
+                hand.autoResolvePermissionDialog();
+            } catch (Exception ignored) {}
+            for (String label : labels) {
+                if (hand.hasText(label, true)) {
+                    try {
+                        hand.tapText(label, true);
+                        return true;
+                    } catch (Exception ignored) {
+                        // 전이 중 낡은 노드면 다음 폴링에서 다시 찾는다.
+                    }
+                }
+            }
+            if (System.currentTimeMillis() >= deadline) return false;
+            hand.awaitGeneration(hand.generation(),
+                    Math.min(250, Math.max(0,
+                            deadline - System.currentTimeMillis())));
+        }
+    }
+
+    /**
+     * 최후 폴백(냥손 직접 재생)용 음악 권한: 설정 화면만 열고 실패하지
+     * 않고 정식 런타임 요청을 띄운다. 작업 중 권한 창은 손이 규칙대로
+     * "앱 사용 중일 때만 허용"을 자동 누르고, 허용되면 그대로 진행한다.
+     */
+    private static void requestAudioPermission(Context ctx) throws Exception {
+        Intent i = new Intent(ctx, MainActivity.class)
+                .putExtra("request_audio_permission", true)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                        | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        ctx.startActivity(i);
+        HandService hand = HandService.instance;
+        long deadline = System.currentTimeMillis() + 8000;
+        while (System.currentTimeMillis() < deadline) {
+            if (ctx.checkSelfPermission(
+                    android.Manifest.permission.READ_MEDIA_AUDIO)
+                    == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                return;
+            }
+            if (hand != null) {
+                try {
+                    hand.autoResolvePermissionDialog();
+                } catch (Exception ignored) {}
+                hand.awaitGeneration(hand.generation(), 250);
+            } else {
+                Thread.sleep(250);
+            }
+        }
+        throw new IllegalStateException("media_shuffle_permission_denied");
+    }
+
+    private static JSONObject shuffleInternal(Context ctx) throws Exception {
+        if (android.os.Build.VERSION.SDK_INT >= 33
+                && ctx.checkSelfPermission(
+                        android.Manifest.permission.READ_MEDIA_AUDIO)
+                        != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            requestAudioPermission(ctx);
         }
         java.util.List<android.net.Uri> uris = new java.util.ArrayList<>();
         java.util.List<String> titles = new java.util.ArrayList<>();
@@ -763,6 +922,15 @@ final class SystemActions {
                 == Settings.System.SCREEN_BRIGHTNESS_MODE_AUTOMATIC);
         o.put("write_settings_granted", Settings.System.canWrite(ctx));
         o.put("overlay_granted", Settings.canDrawOverlays(ctx));
+        o.put("microphone_granted", ctx.checkSelfPermission(
+                android.Manifest.permission.RECORD_AUDIO)
+                == android.content.pm.PackageManager.PERMISSION_GRANTED);
+        o.put("media_audio_granted", android.os.Build.VERSION.SDK_INT < 33
+                || ctx.checkSelfPermission(
+                android.Manifest.permission.READ_MEDIA_AUDIO)
+                == android.content.pm.PackageManager.PERMISSION_GRANTED);
+        o.put("screenshot_supported",
+                android.os.Build.VERSION.SDK_INT >= 30);
         return o;
     }
 

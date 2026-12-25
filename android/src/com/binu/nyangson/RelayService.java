@@ -271,7 +271,15 @@ public class RelayService extends Service {
 
     private void startForegroundCompat(Notification n) {
         if (Build.VERSION.SDK_INT >= 34) {
-            startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
+            int type = ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE;
+            // 눈귀손 마이크: 권한이 있을 때만 microphone 타입을 얹는다.
+            // 권한 없이 얹으면 Android 14+가 서비스 시작을 거부한다.
+            // 권한을 새로 허용한 뒤에는 서비스 재시작 때 타입이 붙는다.
+            if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)
+                    == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                type |= ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE;
+            }
+            startForeground(NOTIF_ID, n, type);
         } else {
             startForeground(NOTIF_ID, n);
         }

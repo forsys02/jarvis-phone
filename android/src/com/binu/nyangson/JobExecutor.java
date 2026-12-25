@@ -75,13 +75,18 @@ final class JobExecutor {
             }
             if (raw.length() > 50) throw new IllegalArgumentException("batch_too_many_steps");
             int snapshots = 0;
+            int screenshots = 0;
+            int listens = 0;
             for (int i = 0; i < raw.length(); i++) {
                 JSONObject item = raw.getJSONObject(i);
                 String stepAction = item.optString("action", "").trim();
                 if ("batch".equals(stepAction) || "program_run".equals(stepAction)
                         || stepAction.startsWith("routine_")
                         || stepAction.startsWith("file_")
-                        || stepAction.startsWith("adb_")) {
+                        || stepAction.startsWith("adb_")
+                        || ("program_run".equals(action)
+                        && ("screenshot".equals(stepAction)
+                        || "audio_listen".equals(stepAction)))) {
                     throw new SecurityException("program_action_not_allowed: " + stepAction);
                 }
                 if (allowed != null && allowed.length() > 0
@@ -89,11 +94,15 @@ final class JobExecutor {
                     throw new SecurityException("action_not_allowed: " + stepAction);
                 }
                 if ("snapshot".equals(stepAction)) snapshots++;
+                if ("screenshot".equals(stepAction)) screenshots++;
+                if ("audio_listen".equals(stepAction)) listens++;
                 JSONObject stepPayload = item.optJSONObject("payload");
                 steps.put(stepFor(stepAction,
                         stepPayload == null ? new JSONObject() : stepPayload));
             }
             if (snapshots > 2) throw new IllegalArgumentException("batch_too_many_snapshots");
+            if (screenshots > 1) throw new IllegalArgumentException("batch_too_many_screenshots");
+            if (listens > 1) throw new IllegalArgumentException("batch_too_many_audio_listen");
         } else {
             steps.put(stepFor(action, payload));
         }
@@ -489,6 +498,63 @@ final class JobExecutor {
             case "settings_status":
                 step.put("action", action);
                 break;
+            case "screenshot": {
+                int maxWidth = payload.optInt("max_width", 720);
+                int quality = payload.optInt("quality", 70);
+                if (maxWidth < 320 || maxWidth > 1440
+                        || quality < 40 || quality > 90) {
+                    throw new IllegalArgumentException("bad_screenshot_params");
+                }
+                step.put("action", action);
+                step.put("max_width", maxWidth);
+                step.put("quality", quality);
+                break;
+            }
+            case "audio_play": {
+                String text = payload.optString("text", "").trim();
+                String b64 = payload.optString("audio_base64", "").trim();
+                if ((!text.isEmpty() && !b64.isEmpty())
+                        || (text.isEmpty() && b64.isEmpty())) {
+                    throw new IllegalArgumentException(
+                            "audio_play_needs_text_or_audio_base64");
+                }
+                if (text.length() > Senses.MAX_TEXT
+                        || b64.length() > 4_200_000) {
+                    throw new IllegalArgumentException("audio_play_too_large");
+                }
+                String format = payload.optString("format", "mp3")
+                        .trim().toLowerCase();
+                if (!format.matches("mp3|m4a|wav|ogg|aac|flac")) {
+                    throw new IllegalArgumentException("bad_audio_format: " + format);
+                }
+                step.put("action", action);
+                step.put("text", text);
+                step.put("audio_base64", b64);
+                step.put("format", format);
+                step.put("language", payload.optString("language", "ko-KR"));
+                step.put("rate", Math.max(0.5, Math.min(2.0,
+                        payload.optDouble("rate", 1.0))));
+                step.put("pitch", Math.max(0.5, Math.min(2.0,
+                        payload.optDouble("pitch", 1.0))));
+                step.put("wait", payload.optBoolean("wait", false));
+                break;
+            }
+            case "audio_listen": {
+                int duration = payload.optInt("duration_ms", 5000);
+                int sampleRate = payload.optInt("sample_rate", 16000);
+                if (duration < 1000 || duration > 30_000
+                        || (sampleRate != 8000 && sampleRate != 16000
+                        && sampleRate != 44100 && sampleRate != 48000)) {
+                    throw new IllegalArgumentException("bad_audio_listen_params");
+                }
+                step.put("action", action);
+                step.put("duration_ms", duration);
+                step.put("sample_rate", sampleRate);
+                break;
+            }
+            case "audio_stop":
+                step.put("action", action);
+                break;
             case "checkpoint": {
                 step.put("action", action);
                 step.put("question", payload.optString("question", ""));
@@ -768,6 +834,8 @@ final class JobExecutor {
             case "media_volume_up": case "media_volume_down":
             case "media_volume_mute": case "media_shuffle_all":
             case "youtube_play": case "dnd_on": case "dnd_off":
+            case "screenshot": case "audio_play": case "audio_listen":
+            case "audio_stop":
             case "search_text": case "tap_best": case "scroll_find_tap":
                 return 0;
             case "tap_text": case "tap_xy": case "type_text": case "scroll":
@@ -840,6 +908,7 @@ final class JobExecutor {
             case "mobile_data_on": case "mobile_data_off":
             case "hotspot_on": case "hotspot_off":
             case "settings_open": case "settings_status":
+            case "audio_play": case "audio_listen": case "audio_stop":
                 return true;
             default:
                 return false;
@@ -941,6 +1010,7 @@ final class JobExecutor {
             String cur = hand.currentPackage();
             if (Security.isSensitivePackage(ctx, cur)) {
                 switch (action) {
+                    case "screenshot":
                     case "tap_text": case "tap_xy": case "type_text":
                     case "search_text": case "tap_best":
                     case "scroll_find_tap": case "scroll":
@@ -1045,12 +1115,19 @@ final class JobExecutor {
             throws Exception {
         if (isSystemAction(action)) {
             if (ctx == null) throw new IllegalStateException("system_action_needs_context");
-            return SystemActions.run(ctx, action, step);
+            return SystemActions.run(ctx, action, step, stop);
         }
         if ("checkpoint".equals(action)) {
             return checkpoint(ctx, hand, step, stop, routineId);
         }
         switch (action) {
+            case "screenshot":
+                if (InstallMode.active(ctx)) {
+                    throw new SecurityException(
+                            "install_mode_action_blocked: screenshot");
+                }
+                return hand.screenshot(step.optInt("max_width", 720),
+                        step.optInt("quality", 70));
             case "snapshot":
                 if (InstallMode.active(ctx)) {
                     return installModeSnapshot(ctx, hand, true);

@@ -109,12 +109,12 @@ class RelayTest(unittest.TestCase):
             self.relay.admin_token = None
         self.assertEqual(status, 200)
         self.assertTrue(body["ok"])
-        self.assertEqual(body["version"], "0.10.52")
-        self.assertEqual(body["blueprint_version"], "0.10.64")
-        self.assertEqual(body["space_prompt_version"], "0.10.64")
+        self.assertEqual(body["version"], "0.10.54")
+        self.assertEqual(body["blueprint_version"], "0.10.66")
+        self.assertEqual(body["space_prompt_version"], "0.10.66")
         self.assertTrue(body["update_manifest_url"].endswith("/MANIFEST.json"))
         cap = body["capabilities"]
-        self.assertEqual(cap["catalog_version"], "0.10.64")
+        self.assertEqual(cap["catalog_version"], "0.10.66")
         for group in ("screen", "system", "routines"):
             self.assertIn(group, cap)
         self.assertIn("search", cap["screen"])
@@ -734,6 +734,51 @@ class RelayTest(unittest.TestCase):
         for body, want in bad:
             status, _ = call(self.base, "POST", "/tasks", body, token=muse)
             self.assertEqual(status, want, body)
+
+    def test_senses_actions_and_guards(self):
+        # 눈귀손: 캡쳐/소리 재생/듣기 허용, 상한·형식·예약 실행 가드.
+        import base64 as _b64
+        created, _ = self.pair()
+        muse = created["muse_token"]
+        voice = _b64.b64encode(b"fake-mp3-bytes").decode()
+        ok_bodies = [
+            {"action": "screenshot", "payload": {"max_width": 720}},
+            {"action": "audio_play", "payload": {"text": "헬로 형님"}},
+            {"action": "audio_play", "payload": {
+                "audio_base64": voice, "format": "mp3", "wait": True}},
+            {"action": "audio_listen", "payload": {"duration_ms": 5000}},
+            {"action": "audio_stop"},
+        ]
+        for body in ok_bodies:
+            status, _ = call(self.base, "POST", "/tasks", body, token=muse)
+            self.assertEqual(status, 201, body)
+        bad = [
+            {"action": "screenshot", "payload": {"max_width": 9999}},
+            {"action": "audio_play", "payload": {}},
+            {"action": "audio_play", "payload": {
+                "text": "x", "audio_base64": voice}},
+            {"action": "audio_play", "payload": {
+                "audio_base64": "!!!not-base64!!!"}},
+            {"action": "audio_play", "payload": {
+                "audio_base64": voice, "format": "exe"}},
+            {"action": "audio_listen", "payload": {"duration_ms": 60000}},
+            {"action": "batch", "payload": {"steps": [
+                {"action": "screenshot"}, {"action": "screenshot"}]}},
+            # 캡쳐/듣기는 루틴·명령집합 예약 실행 금지.
+            {"action": "program_run", "payload": {"program": {
+                "format": "nyangson-program/1", "id": "p1", "steps": [
+                    {"action": "audio_listen", "payload": {}}]}}},
+        ]
+        for body in bad:
+            status, _ = call(self.base, "POST", "/tasks", body, token=muse)
+            self.assertIn(status, (400, 403), body)
+        # base64 결과는 마스킹에 깨지지 않는다.
+        mask_sensitive = relay_mod.mask_sensitive
+        blob = "1234567890123456" * 4
+        self.assertEqual(mask_sensitive({"image_base64": blob})["image_base64"],
+                         blob)
+        self.assertEqual(mask_sensitive({"audio_base64": blob})["audio_base64"],
+                         blob)
 
     def test_condition_long_poll_wakes_immediately(self):
         created, claimed = self.pair()

@@ -44,7 +44,9 @@ final class Security {
             "adb_pair", "adb_connect", "adb_shell", "adb_grant_self",
             "tailscale_on", "tailscale_off",
             "wireless_debug_on", "wireless_debug_off",
-            "routine_create", "routine_delete"));
+            "routine_create", "routine_delete",
+            // 눈귀손: 화면 이미지 캡쳐와 마이크 듣기는 민감 액션이다.
+            "screenshot", "audio_listen"));
 
     static boolean isSensitiveAction(String action) {
         return action != null && SENSITIVE_ACTIONS.contains(action);

@@ -122,8 +122,8 @@ class _NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
 
-VERSION = "0.10.52"
-BLUEPRINT_VERSION = "0.10.64"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
+VERSION = "0.10.54"
+BLUEPRINT_VERSION = "0.10.66"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
 SPACE_VERSION = BLUEPRINT_VERSION  # 같은 값의 별칭
 PROTOCOL_VERSION = "1.0"  # APK-릴레이 규약. 메이저가 다르면 호환 불가
 UPDATE_MANIFEST_URL = os.environ.get(
@@ -421,8 +421,10 @@ def mask_sensitive(value):
         value = _RRN_RE.sub(r"\1-*******", value)
         return _CARD_RE.sub(_mask_card_match, value)
     if isinstance(value, dict):
-        return {mask_sensitive(k) if isinstance(k, str) else k:
-                mask_sensitive(v) for k, v in value.items()}
+        # 캡쳐/음성 base64는 숫자열 마스킹이 깨뜨리므로 그대로 둔다.
+        return {k: (v if k in ("image_base64", "audio_base64")
+                    else mask_sensitive(v))
+                for k, v in value.items()}
     if isinstance(value, list):
         return [mask_sensitive(v) for v in value]
     return value
@@ -694,6 +696,8 @@ ALLOWED_ACTIONS = {"snapshot", "tap", "type", "search", "tap_best",
                    "airplane_on", "airplane_off", "location_on", "location_off",
                    "mobile_data_on", "mobile_data_off", "hotspot_on",
                    "hotspot_off", "settings_open", "settings_status",
+                   # 눈귀손: 캡쳐(눈)·소리 재생/듣기/정지(귀·입)
+                   "screenshot", "audio_play", "audio_listen", "audio_stop",
                    "routine_create", "routine_list", "routine_delete",
                    "routine_set_enabled", "routine_run", "program_run",
                    # page2 고급 부스터 (필요한 사람만, 앱 허용 게이트)
@@ -711,7 +715,7 @@ CAPABILITIES = {
     "screen": {
         "snapshot": {"payload": {"mode": "diff|compact|touchable|summary|full (기본 full, 관제 기본은 diff/compact)"},
                      "returns": "화면 구조·라벨·클릭 영역·generation·screen_hash·captured_at, 비밀번호 마스킹, 최대 200노드 우선순위 절단",
-                     "note": "이미지 분석이 아니라 접근성 구조 분석. 스크린샷 없음"},
+                     "note": "접근성 구조 분석. 이미지 캡쳐는 screenshot 액션(눈귀손)"},
         "tap": {"payload": {"label": "정확한 라벨 우선", "exact": True, "x/y": "좌표는 최후수단",
                             "user_approved_allow": "옛 호환 표시(필수 아님). 시스템 권한 창 허용은 묻지 말고 자동이다: 사용자에게 허용 눌러/아니야 선택권을 제시하지 마라. 작업 중 권한 창이 뜨면 APK가 앱 사용 중일 때만 허용(표기 변형 포함)을 우선 누르고, 그 옵션이 없을 때만 허용을 누른다. 이번만 허용은 팝업이 다시 뜨므로 절대 누르지 마라(릴레이+APK 거부). 직접 탭을 보낼 때도 같은 우선순위를 쓰고 허용 라벨 정확 일치만, 좌표 탭 금지. 권한 창이 아닌 화면에서는 APK가 거부하고 실행은 감사 로그에 남는다. 구매·결제·삭제·송금·비밀번호 등 다른 가드는 그대로다"}},
 
@@ -733,6 +737,17 @@ CAPABILITIES = {
         "batch": {"payload": {"steps": "최대 50단계, 중첩 금지, snapshot 최대 2", "observe": "diff 기본|compact|touchable|full|summary|none"},
                   "speed": "act+observe 한큐, 단계마다 expect_text/expect_absent_text/expect_package 신호·if_package 창 조건, 실패 지점 관찰 동봉·전체 재실행 금지, 단계별 elapsed_ms"},
     },
+    "senses": {
+        "note": "눈귀손: 캡쳐(눈)+구조/터치(손)+소리 재생·듣기(귀·입). screenshot/audio_listen은 민감 액션이라 폰 확인(확인 토글 ON 기본)을 거치고, 루틴·명령집합(program) 예약 실행에서는 제외된다. 결과의 image_base64/audio_base64는 result_ttl 뒤 삭제되니 바로 가져간다",
+        "screenshot": {"payload": {"max_width": "320~1440, 기본 720", "quality": "JPEG 40~90, 기본 70"},
+                       "returns": "image_base64(JPEG)·width·height·bytes·pkg·generation·captured_at. Android 11+ 접근성 캡쳐, 민감 앱·설치 모드 차단, batch 최대 1",
+                       "speed": "구조(snapshot diff/compact) 먼저, 아이콘·이미지·캔버스처럼 구조로 안 보일 때만 캡쳐"},
+        "audio_play": {"payload": {"audio_base64": "Muse 음성 파일(mp3 등, 디코드 최대 3MB) 또는 text 중 하나", "format": "mp3|m4a|wav|ogg|aac|flac, 기본 mp3", "text": "기기 TTS로 읽을 문장(최대 1000자)", "language": "기본 ko-KR", "rate/pitch": "0.5~2.0", "wait": "true면 재생 끝까지 기다림"},
+                       "returns": "source(audio_base64|tts)·duration_ms·playing·finished·verified. 삼성뮤직 등 외부 앱을 거치지 않고 냥손이 직접 재생"},
+        "audio_listen": {"payload": {"duration_ms": "1000~30000, 기본 5000", "sample_rate": "8000|16000|44100|48000, 기본 16000"},
+                         "returns": "audio_base64(WAV PCM16 mono)·duration_ms·rms·peak·captured_at. RECORD_AUDIO 권한 필요(없으면 권한 요청 화면을 열고 실패), 상시 녹음 없음, batch 최대 1"},
+        "audio_stop": "audio_play 재생(음성 파일/TTS) 정지",
+    },
     "system": {
         "wifi_on/wifi_off": "패널+접근성 토글 후 실제 상태 검증",
         "bluetooth_on/bluetooth_off": "패널+접근성 토글 후 실제 상태 검증",
@@ -743,7 +758,7 @@ CAPABILITIES = {
         "notify": {"payload": {"text": "알림 문구"}},
         "media_play_pause/media_play/media_pause/media_next/media_previous/media_stop/media_fast_forward/media_rewind": "각종 미디어 버튼 시뮬레이션(KEYCODE_MEDIA_* DOWN/UP을 활성 미디어 세션으로 dispatch). payload 없음. 결과에 dispatched·verified·music_active_before/after. 활성 세션이 없으면 아무 일도 없을 수 있다. 관제 빠른 실행 버튼도 같은 액션을 작업 큐로 보내고 실행 결과까지 기다려 표시한다",
         "media_volume_up/media_volume_down/media_volume_mute": "미디어 볼륨 한 단계 올리기/내리기/음소거 토글(STREAM_MUSIC 직접 조절). payload 없음. 결과에 volume_before/after/max/percent",
-        "media_shuffle_all": "폰에 있는 모든 음악(MediaStore IS_MUSIC)을 셔플해 냥손이 직접 재생. payload 없음. 결과에 track_count·title·artist. 음악 읽기 권한(READ_MEDIA_AUDIO) 없으면 permission_needed로 실패하고 권한 화면을 연다. 관제 빠른 실행 음악셔플 버튼도 같은 액션",
+        "media_shuffle_all": "폰에 실제 있는 재생앱으로 모든 음악 셔플 재생 한 번에: 삼성뮤직 고정 우선(곡 탭 셔플 재생), 없으면 제트오디오(서랍 음악->옵션 더보기->모두 셔플), 그 외 HiBy/AIMP/MIUI 셔플 라벨, 최후에만 냥손 직접 재생. 냥손 음악 읽기 권한이 없어도 재생앱 경로로 되며 permission_needed로 죽지 않는다. payload 없음. 결과에 player·player_package·verified(직접 재생이면 track_count·title). 관제 빠른 실행 음악셔플 버튼도 같은 액션",
         "settings_status": {"returns": "wifi/bluetooth/airplane/location/mobile_data/auto_rotate/screen_timeout/brightness 현재 값+write_settings_granted"},
         "screen_timeout_set": {"payload": {"seconds": "15~1800"}, "method": "직접 API(WRITE_SETTINGS 허용 필요, 없으면 허용 화면 열고 멈춤)"},
         "auto_rotate_on/off": "직접 API(WRITE_SETTINGS 필요)",
@@ -841,8 +856,8 @@ CAPABILITIES = {
         "undo": "wireless_debug_off, tailscale_off, 앱 page2 되돌리기 버튼, 부스터 허용 끄기",
         "warnings": ["개발자 옵션을 켜면 일부 은행·결제 앱이 막을 수 있음", "Wi-Fi 없으면 무선디버깅 시작 불가", "Android 11~12는 허용 네트워크를 재부팅 후 잊을 수 있음", "VPN은 1개만이라 다른 VPN·광고차단과 충돌 가능", "\"VPN 없이 연결 차단\"은 기본 끔 유지"],
     },
-    "not_supported": ["임의 셸 명령(화이트리스트 외)", "스크린샷·이미지 분석", "구매·결제·삭제·송금·비밀번호/인증번호 자동 입력",
-                      "자동 전화 걸기·통화 중 음성 재생", "음성 인식/TTS(냥손 자체)", "외부 주소 adbd 연결", "iOS",
+    "not_supported": ["임의 셸 명령(화이트리스트 외)", "상시 녹음·백그라운드 청취", "구매·결제·삭제·송금·비밀번호/인증번호 자동 입력",
+                      "자동 전화 걸기·통화 중 음성 재생", "음성 인식(STT)은 릴레이 밖 Muse가 audio_listen WAV를 받아 처리", "외부 주소 adbd 연결", "iOS",
                       "파일 영구 삭제, 허용 폴더 밖 파일 읽기·쓰기"],
 }
 
@@ -856,7 +871,9 @@ ROUTINE_STEP_ACTIONS = (ALLOWED_ACTIONS - {"batch", "routine_create", "routine_l
                         "file_rename", "file_delete", "file_stat",
                         "airplane_on", "airplane_off", "mobile_data_on",
                         "mobile_data_off", "hotspot_on", "hotspot_off",
-                        "location_on", "location_off", "settings_open"}) | {"checkpoint"}
+                        "location_on", "location_off", "settings_open",
+                        # 눈귀손 캡쳐/듣기는 예약·프로그램 실행 금지(반복 수집 방지).
+                        "screenshot", "audio_listen"}) | {"checkpoint"}
 # ---- 명령집합(program): 안전한 액션 목록만 해석한다 -------------------
 # py/셸/임의 코드는 실행하지 않는다. JSON과 XML은 같은 의미이며 릴레이가
 # 컴파일(검증+정규화)해 steps로 폰에 보내고, APK가 다시 검증하며 실행한다.
@@ -973,7 +990,9 @@ PERMISSION_ALLOW_LABELS = {
     "while using the app", "허용", "allow",
 }
 PERMISSION_ONLY_THIS_TIME_LABELS = {"이번만 허용", "only this time"}
-MAX_BODY = 256 * 1024
+# 눈귀손 음성 파일(audio_play 최대 3MB→base64 약 4MB)과 캡쳐/녹음
+# 결과(base64)를 실을 수 있게 6MB. 액션별 상한은 _danger_check가 건다.
+MAX_BODY = 6 * 1024 * 1024
 
 
 def _hash(value: str) -> str:
@@ -1801,6 +1820,12 @@ class Relay:
             if sum(1 for st in steps if isinstance(st, dict)
                    and st.get("action") == "snapshot") > 2:
                 return "batch_too_many_snapshots"
+            if sum(1 for st in steps if isinstance(st, dict)
+                   and st.get("action") == "screenshot") > 1:
+                return "batch_too_many_screenshots"
+            if sum(1 for st in steps if isinstance(st, dict)
+                   and st.get("action") == "audio_listen") > 1:
+                return "batch_too_many_audio_listen"
             for st in steps:
                 if not isinstance(st, dict):
                     return "batch_step_must_be_object"
@@ -1947,6 +1972,40 @@ class Relay:
         elif action == "notify":
             if not str(payload.get("text", "")).strip():
                 return "notify_needs_text"
+        elif action == "screenshot":
+            try:
+                max_width = int(payload.get("max_width", 720))
+                quality = int(payload.get("quality", 70))
+            except (TypeError, ValueError):
+                return "bad_screenshot_params"
+            if not 320 <= max_width <= 1440 or not 40 <= quality <= 90:
+                return "bad_screenshot_params"
+        elif action == "audio_play":
+            text = str(payload.get("text", "") or "").strip()
+            b64 = str(payload.get("audio_base64", "") or "").strip()
+            if bool(text) == bool(b64):
+                return "audio_play_needs_text_or_audio_base64"
+            if len(text) > 1000 or len(b64) > 4_200_000:
+                return "audio_play_too_large"
+            if str(payload.get("format", "mp3")).lower() not in (
+                    "mp3", "m4a", "wav", "ogg", "aac", "flac"):
+                return "bad_audio_format"
+            if b64:
+                import base64 as _b64
+                try:
+                    if len(_b64.b64decode(b64, validate=True)) > 3 * 1024 * 1024:
+                        return "audio_play_too_large"
+                except Exception:
+                    return "bad_audio_base64"
+        elif action == "audio_listen":
+            try:
+                duration = int(payload.get("duration_ms", 5000))
+                sample_rate = int(payload.get("sample_rate", 16000))
+            except (TypeError, ValueError):
+                return "bad_audio_listen_params"
+            if not 1000 <= duration <= 30_000 or sample_rate not in (
+                    8000, 16000, 44100, 48000):
+                return "bad_audio_listen_params"
         elif action == "checkpoint":
             if str(payload.get("on_timeout", "stop_and_report")) not in (
                     "stop_and_report", "continue"):

@@ -505,6 +505,85 @@ public class HandService extends AccessibilityService {
         return null;
     }
 
+
+    // ---------- screenshot (눈) ----------
+
+    /**
+     * 접근성 스크린샷. 구조(snapshot)로 안 보이는 아이콘·이미지·캔버스
+     * 화면을 볼 때만 쓴다. 민감 앱·설치 모드는 JobExecutor 가드가 막고,
+     * 여기서도 민감 전경을 다시 막는다. JPEG로 줄여 base64로 돌려준다.
+     * Android 11(API 30) 미만은 접근성 캡쳐 API가 없어 정직하게 실패한다.
+     */
+    JSONObject screenshot(int maxWidth, int quality) throws Exception {
+        if (android.os.Build.VERSION.SDK_INT < 30) {
+            throw new IllegalStateException("screenshot_needs_android11");
+        }
+        if (sensitiveForeground()) {
+            throw new SecurityException("blocked_sensitive_app");
+        }
+        final java.util.concurrent.CountDownLatch latch =
+                new java.util.concurrent.CountDownLatch(1);
+        final Object[] box = new Object[2];  // [ScreenshotResult, errorCode]
+        takeScreenshot(android.view.Display.DEFAULT_DISPLAY,
+                java.util.concurrent.Executors.newSingleThreadExecutor(),
+                new TakeScreenshotCallback() {
+                    @Override public void onSuccess(ScreenshotResult result) {
+                        box[0] = result; latch.countDown();
+                    }
+                    @Override public void onFailure(int errorCode) {
+                        box[1] = errorCode; latch.countDown();
+                    }
+                });
+        if (!latch.await(5, TimeUnit.SECONDS)) {
+            throw new IllegalStateException("screenshot_timeout");
+        }
+        if (box[0] == null) {
+            throw new IllegalStateException("screenshot_failed: " + box[1]);
+        }
+        ScreenshotResult result = (ScreenshotResult) box[0];
+        android.hardware.HardwareBuffer buffer = result.getHardwareBuffer();
+        android.graphics.Bitmap bitmap = null;
+        try {
+            bitmap = android.graphics.Bitmap.wrapHardwareBuffer(
+                    buffer, result.getColorSpace());
+            if (bitmap == null) throw new IllegalStateException("screenshot_no_bitmap");
+            bitmap = bitmap.copy(android.graphics.Bitmap.Config.ARGB_8888, false);
+            int w = bitmap.getWidth(), h = bitmap.getHeight();
+            int capW = Math.max(320, Math.min(1440, maxWidth));
+            if (w > capW) {
+                int capH = Math.max(1, Math.round(h * (capW / (float) w)));
+                android.graphics.Bitmap scaled = android.graphics.Bitmap
+                        .createScaledBitmap(bitmap, capW, capH, true);
+                bitmap.recycle(); bitmap = scaled; w = capW; h = capH;
+            }
+            int q = Math.max(40, Math.min(90, quality));
+            byte[] jpeg;
+            while (true) {
+                java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+                bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, q, out);
+                jpeg = out.toByteArray();
+                if (jpeg.length <= 700 * 1024 || q <= 40) break;
+                q -= 15;
+            }
+            JSONObject o = new JSONObject();
+            o.put("ok", true);
+            o.put("mime", "image/jpeg");
+            o.put("width", w); o.put("height", h);
+            o.put("bytes", jpeg.length);
+            o.put("quality", q);
+            o.put("pkg", currentPackage() == null
+                    ? JSONObject.NULL : currentPackage());
+            o.put("generation", generation.get());
+            o.put("captured_at", System.currentTimeMillis());
+            o.put("image_base64", android.util.Base64.encodeToString(
+                    jpeg, android.util.Base64.NO_WRAP));
+            return o;
+        } finally {
+            if (bitmap != null && !bitmap.isRecycled()) bitmap.recycle();
+            if (buffer != null) buffer.close();
+        }
+    }
+
     // ---------- snapshot ----------
 
     JSONObject snapshot() throws Exception {
@@ -1371,6 +1450,23 @@ public class HandService extends AccessibilityService {
         return null;
     }
 
+    private static boolean hasClickableAncestor(AccessibilityNodeInfo n) {
+        AccessibilityNodeInfo p = n.getParent();
+        int depth = 0;
+        while (p != null && depth++ < 4) {
+            boolean clickable = p.isClickable();
+            AccessibilityNodeInfo next = p.getParent();
+            p.recycle();
+            if (clickable) {
+                if (next != null) next.recycle();
+                return true;
+            }
+            p = next;
+        }
+        if (p != null) p.recycle();
+        return false;
+    }
+
     private AccessibilityNodeInfo findByText(AccessibilityNodeInfo root, String query, boolean exact) {
         ArrayDeque<AccessibilityNodeInfo> queue = new ArrayDeque<>();
         queue.add(AccessibilityNodeInfo.obtain(root));
@@ -1390,6 +1486,9 @@ public class HandService extends AccessibilityService {
                 int score = 0;
                 if (text.equals(query) || desc.equals(query)) score += 100;
                 if (n.isClickable()) score += 40;
+                // 라벨 자체는 안 눌리고 행(조상)이 눌리는 목록(제트오디오
+                // 서랍 "음악" 등)이 같은 글자의 헤더보다 우선하게 한다.
+                else if (hasClickableAncestor(n)) score += 35;
                 if (visible) score += 30;
                 if (isEditable(n)) score -= 50; // 검색창을 결과로 오인 금지
                 // 같은 점수면 작은(버튼다운) 쪽 우선.
