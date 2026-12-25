@@ -7,7 +7,7 @@
 
 감독자 본체는 릴레이 내장 스레드가 15초마다 ensure를 돌린다(Muse VM엔 OS crontab 없음). 이 CLI는 수동 점검용:
 
-  터널 생존·공개 URL health 점검
+  터널 생존 점검(공개 주소에 접속하지 않는다 — 아래 로컬 체크 원칙)
     → 죽었거나 주소가 바뀌면 새 퀵터널을 띄워 새 URL 확보
     → 릴레이에 현재 공개 주소 등록 + 랑데부 비콘 송출
       (POST /rendezvous/publish, 주소 변경 시 릴레이가 즉시 재송출)
@@ -37,6 +37,18 @@ tunnel-url.txt는 ensure/init 때 제거한다(두 원본이 어긋나는 것 �
 나오므로 감독자는 공개 주소에서 ok/버전만 보고, 상세(public_url/board)는
 루프백 주소+관리자 토큰 파일로만 조회한다. 관리자 토큰을 터널 너머
 공개 주소로 보내지 않는다.
+
+로컬 체크 원칙(2026-12-26 사용자 지시 "로컬 체크로 바꿔서 카드 없애줘"):
+Muse 승인 카드는 호스트 단위라, VM 쪽이 자기 퀵터널 공개 주소
+(lhr.life 등)에 접속할 때마다 주소 회전마다 새 카드가 뜬다. 폰이
+릴레이에 접속하는 건 카드와 무관하다. 그래서 퀵터널 생존 판정은
+공개 주소 fetch 없이 로컬 증거로만 한다: 로컬 릴레이 health ok +
+터널 프로세스 생존(pid_is_tunnel, ssh는 ServerAlive·
+ExitOnForwardFailure라 프로세스 생존≈포워딩 생존) + 터널 로그/상태에
+기록된 현재 주소. 제공자 회전으로 로그에 새 주소가 찍히면 fetch
+없이 그 주소를 채택한다. 새 터널 검증도 로그 주소 확보+프로세스
+생존으로 끝낸다. 공개 주소 fetch가 남는 곳은 fixed provider뿐이다
+(고정 호스트라 승인 카드는 평생 1회).
 """
 import argparse
 import fcntl
@@ -79,11 +91,11 @@ PUBLISH_TIMEOUT = 10
 PUBLISH_RESERVE_SECONDS = 6
 # 후보 터널이 이만큼 넘게 health를 못 받으면 죽은 것으로 보고 교체한다.
 CANDIDATE_MAX_AGE_SECONDS = 180
-# 공개 health 일시 실패 1회로 살아 있는 터널을 갈아타지 않는다.
-# 새 터널 = 새 lhr.life 주소 = 폰/브라우저가 새 origin으로 봐서
-# 사이트 권한을 다시 묻는다(2026-12-26 사용자 신고). 터널 프로세스가
-# 살아 있으면 연속 이 횟수만큼 실패해야 재시작한다(15초 틱 기준
-# 최대 약 15초 지연). 프로세스가 죽었으면 즉시 재시작한다.
+# 터널 프로세스는 살아 있는데 현재 주소를 아직 모르는 상태(기동 직후
+# 로그에 주소가 찍히기 전 등)를 이 횟수만큼은 기다린다. 새 터널 =
+# 새 lhr.life 주소 = 승인 카드 반복이라, 살아 있는 터널을 성급히
+# 갈아타지 않는다(2026-12-26 사용자 신고). 프로세스가 죽었으면
+# 즉시 재시작한다.
 PUBLIC_FAIL_RESTART_THRESHOLD = 2
 
 
@@ -380,15 +392,16 @@ def decide(state, local_ok, public_ok, tunnel_alive, now):
     if not local_ok:
         return "local_down"
     if public_ok:
-        # 공개 health 성공이 터널 생존의 증거다(PID 판정보다 우선).
+        # public_ok는 로컬 증거 판정(로컬 health+터널 프로세스+로그
+        # 주소) 또는 fixed 공개 health 결과다. 공개 주소 fetch 아님.
         return "ok"
     if state.get("next_retry_at") and now < state["next_retry_at"] \
             and not public_ok:
         return "wait_backoff"
     if tunnel_alive and int(state.get("public_fail_streak") or 0) \
             < PUBLIC_FAIL_RESTART_THRESHOLD:
-        # 살아 있는 터널은 일시 health 실패로 갈아타지 않는다.
-        # 갈아타면 주소가 바뀌어 권한 팝업이 반복된다.
+        # 살아 있는 터널은 주소 미확보 일시 상태로 갈아타지 않는다.
+        # 갈아타면 주소가 바뀌어 승인 카드가 반복된다.
         return "wait_public_retry"
     return "restart_tunnel"
 
@@ -686,21 +699,28 @@ def _ensure_locked(cfg, paths, budget, deadline, real_deadline,
                            None)
     candidate_url = clean_url(candidate_url)
     tunnel_alive = pid_is_tunnel(tunnel_pid) if tunnel_pid else False
-    # 공개 health가 예산을 다 먹으면 복구할 시간이 없다. 송출 몫을 남긴다.
-    public_cap = max(1.0, min(HEALTH_TIMEOUT,
-                              remaining() - publish_reserve))
-    public_ok, public_detail = (call_health(current_url, public_cap)
-                                if current_url and local_ok
-                                else (False, {"error": "no_url"}))
-    if not public_ok and local_ok and log_url and log_url != current_url \
-            and (cfg.get("provider") or "") != "fixed":
-        # 제공자가 같은 터널에서 주소를 회전시키면 로그에만 새 주소가
-        # 남는다. health가 되는 주소는 그 자체가 증거이므로 채택한다.
-        log_ok, _log_detail = call_health(log_url, public_cap)
-        if log_ok:
+    provider = cfg.get("provider") or "localhost-run"
+    if provider == "fixed":
+        # 고정 호스트는 승인 카드가 평생 1회라 공개 health로 고정
+        # 경로 자체의 생존을 확인한다(퀵터널과 다른 판단 근거).
+        public_cap = max(1.0, min(HEALTH_TIMEOUT,
+                                  remaining() - publish_reserve))
+        public_ok, public_detail = (call_health(current_url, public_cap)
+                                    if current_url and local_ok
+                                    else (False, {"error": "no_url"}))
+        result["public_evidence"] = "fixed_public_health"
+    else:
+        # 로컬 체크 원칙: 퀵터널 공개 주소에는 접속하지 않는다.
+        # 제공자가 같은 터널에서 주소를 회전시키면 로그에 새 주소가
+        # 찍힌다 — 살아 있는 터널의 로그 주소는 그 자체가 증거라
+        # fetch 없이 채택한다.
+        if local_ok and tunnel_alive and log_url \
+                and log_url != current_url:
             current_url = log_url
-            public_ok = True
             result["adopted_log_url"] = log_url
+        public_ok = bool(local_ok and current_url and tunnel_alive)
+        public_detail = {"evidence": "local_health+tunnel_process+log_url"}
+        result["public_evidence"] = public_detail["evidence"]
     result["public_url_before"] = current_url
     result["public_ok_before"] = public_ok
     result["tunnel_alive"] = tunnel_alive
@@ -804,13 +824,12 @@ def _ensure_locked(cfg, paths, budget, deadline, real_deadline,
                     candidate_since = candidate_since or int(now_fn())
                     write_progress(new_url, "new_tunnel_health_pending",
                                    error="new_tunnel_health_pending")
-            if new_url:
-                cap = max(0.5, min(HEALTH_TIMEOUT,
-                                   remaining() - publish_reserve))
-                ok, _detail = call_health(new_url, cap)
-                if ok:
-                    verified = True
-                    break
+            if new_url and new_pid and pid_alive(new_pid):
+                # 로컬 체크 원칙: 새 주소에 접속해 검증하지 않는다.
+                # 제공자가 로그에 주소를 찍었다는 것+터널 프로세스
+                # 생존이 포워딩 성립의 증거다(승인 카드 0회).
+                verified = True
+                break
             if new_pid and not pid_alive(new_pid):
                 break
             left = remaining() - publish_reserve

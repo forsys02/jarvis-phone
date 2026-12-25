@@ -109,7 +109,7 @@ class RelayTest(unittest.TestCase):
             self.relay.admin_token = None
         self.assertEqual(status, 200)
         self.assertTrue(body["ok"])
-        self.assertEqual(body["version"], "0.10.63")
+        self.assertEqual(body["version"], "0.10.64")
         self.assertEqual(body["blueprint_version"], "0.10.73")
         self.assertEqual(body["space_prompt_version"], "0.10.73")
         self.assertTrue(body["update_manifest_url"].endswith("/MANIFEST.json"))
@@ -1653,6 +1653,59 @@ class BoardTest(unittest.TestCase):
         self.assertEqual(out["verified"], 1)
         self.assertEqual(relay.board_advertise_state["address"],
                          "https://new.lhr.life")
+    def test_advertise_default_never_fetches_public_url(self):
+        # 로컬 체크 원칙(2026-12-26): 기본 광고 경로는 공개 주소에
+        # 접속하지 않는다(회전마다 승인 카드). 판정은 감독자 상태
+        # 파일 증거로만 한다.
+        board = FakeBoard()
+        relay = self.make_relay(board)
+        created = relay.pair_new()
+        relay.pair_claim(created["code"], "phone")
+        relay.publish_all_board("https://old.lhr.life")
+        calls = {"n": 0}
+
+        def counting(url, **kw):
+            calls["n"] += 1
+            return True
+
+        orig = relay_mod._public_health_ok
+        relay_mod._public_health_ok = counting
+        self.addCleanup(setattr, relay_mod, "_public_health_ok", orig)
+        # 신선한 감독자 기록의 새 주소 채택도 fetch 없이
+        with tempfile.TemporaryDirectory() as td:
+            state_file = os.path.join(td, "relay-state.json")
+            with open(state_file, "w", encoding="utf-8") as f:
+                json.dump({"public_url": "https://new.lhr.life",
+                           "ok": True, "updated_at": time.time()}, f)
+            out = relay.advertise_board_once(state_file=state_file)
+        self.assertTrue(out["adopted_state_url"], out)
+        self.assertEqual(out["address"], "https://new.lhr.life")
+        self.assertEqual(out["advertised"], 1)
+        self.assertEqual(calls["n"], 0)
+        # 낡은 기록의 주소는 채택하지 않는다(감독자 사망 가능)
+        with tempfile.TemporaryDirectory() as td:
+            state_file = os.path.join(td, "relay-state.json")
+            with open(state_file, "w", encoding="utf-8") as f:
+                json.dump({"public_url": "https://stale.lhr.life",
+                           "ok": True,
+                           "updated_at": time.time() - 3600}, f)
+            out = relay.advertise_board_once(
+                state_file=state_file, force=True)
+        self.assertEqual(out["address"], "https://new.lhr.life")
+        self.assertEqual(calls["n"], 0)
+        # 신선한 기록이 고정 경로 사망을 보고하면 재송출 중단
+        with tempfile.TemporaryDirectory() as td:
+            state_file = os.path.join(td, "relay-state.json")
+            with open(state_file, "w", encoding="utf-8") as f:
+                json.dump({"public_url": "https://new.lhr.life",
+                           "ok": False, "updated_at": time.time(),
+                           "trouble": {"reason":
+                                       "fixed_address_unhealthy"}}, f)
+            out = relay.advertise_board_once(
+                state_file=state_file, force=True)
+        self.assertEqual(out["error"], "address_unhealthy")
+        self.assertEqual(calls["n"], 0)
+
 
 
 class SecurityTest(unittest.TestCase):

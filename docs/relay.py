@@ -122,7 +122,7 @@ class _NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
 
-VERSION = "0.10.63"
+VERSION = "0.10.64"
 BLUEPRINT_VERSION = "0.10.73"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
 SPACE_VERSION = BLUEPRINT_VERSION  # 같은 값의 별칭
 PROTOCOL_VERSION = "1.0"  # APK-릴레이 규약. 메이저가 다르면 호환 불가
@@ -1164,6 +1164,12 @@ def _public_health_ok(base_url, timeout=10, proxy_file=None,
                       etc_path="/etc/environment"):
     """공개 주소 lite health 확인(리다이렉트 금지).
 
+    주의(2026-12-26 로컬 체크 원칙): 기본 광고 경로는 이 함수를
+    부르지 않는다. VM 쪽이 자기 퀵터널 공개 주소에 접속하면 주소
+    회전마다 Muse 승인 카드가 뜬다. 광고 판정은 감독자 상태 파일
+    증거로 하고, 이 함수는 health_fn 명시 주입(테스트·수동 점검)
+    전용으로만 남긴다.
+
     토큰이 실리지 않는 조회라 프록시 파일 경유를 허용한다. Muse VM은
     egress 프록시가 필수라 직접 연결만 하면 광고 루프가 새 주소를
     영원히 검증 못 해 옛 주소를 광고한다(2026-12-24 척척이 실측).
@@ -1558,10 +1564,14 @@ class Relay:
                              health_fn=None, force=False):
         """비콘 광고 한 번: 감독자와 분리된 광고 루프가 주기 호출한다.
 
-        주소 원본 우선순위: 감독자 상태 파일의 새 주소(health 검증 통과
-        시) > 릴레이가 아는 현재 주소 > fallback. 감독자가 pending에
-        멈춰 있어도 상태 파일에 남은 후보 주소가 실제로 닿으면 광고가
+        주소 원본 우선순위: 감독자 상태 파일의 새 주소(신선한 상태
+        증거) > 릴레이가 아는 현재 주소 > fallback. 감독자가 pending에
+        멈춰 있어도 상태 파일에 남은 후보 주소가 신선하면 광고가
         그 주소를 게시판에 올려 폰/관제가 광고만 보고 찾을 수 있다.
+        로컬 체크 원칙(2026-12-26): 공개 주소에 접속해 검증하지
+        않는다(주소 회전마다 Muse 승인 카드). 판정은 감독자 상태
+        파일 증거(ok·updated_at 신선도·trouble 사유)로만 하고,
+        health_fn 명시 주입 시에만 그 함수를 쓴다(테스트·수동).
         송출 뒤에는 게시판을 다시 읽어 seq가 올라갔는지 확인한다
         (확실히 광고). 현재 주소가 마지막 광고 주소와 다르면 10분
         주기를 기다리지 않고 즉시 재송출한다(주소 회전 직후 광고가
@@ -1572,13 +1582,24 @@ class Relay:
             return {"advertised": 0, "skipped": True,
                     "error": "board_disabled"}
         state_url = None
+        state_record = {}
         try:
             with open(state_file or STATE_FILE, encoding="utf-8") as f:
                 record = json.load(f)
             if isinstance(record, dict):
+                state_record = record
                 state_url = (record.get("public_url") or "").strip().rstrip("/")
         except (OSError, ValueError):
             pass
+        # 감독자 상태 증거: 신선한 기록(감독자 15초 틱, 여유 180초)만
+        # 현재 상태로 믿는다. 낡은 기록은 감독자 사망일 수 있어
+        # 채택·차단 어느 쪽 근거로도 쓰지 않는다.
+        state_at = state_record.get("updated_at")
+        state_fresh = isinstance(state_at, (int, float)) \
+            and _now() - state_at <= 180
+        state_reason = ((state_record.get("trouble") or {}).get("reason")
+                        if isinstance(state_record.get("trouble"), dict)
+                        else None)
         with self.store.lock:
             store_url = (self.store.data.get("public_url") or "").rstrip("/")
             published = [p.get("board_published_at")
@@ -1589,11 +1610,17 @@ class Relay:
         adopted = False
         if state_url and state_url != address \
                 and self._valid_https_url(state_url):
-            check = health_fn or _public_health_ok
-            try:
-                healthy = bool(check(state_url))
-            except Exception:
-                healthy = False
+            if health_fn is not None:
+                try:
+                    healthy = bool(health_fn(state_url))
+                except Exception:
+                    healthy = False
+            else:
+                # 신선한 감독자 기록이 ok이거나 새 터널 후보 대기
+                # 중이면 그 주소는 로그에서 확보한 현재 주소다.
+                healthy = bool(state_fresh and (
+                    state_record.get("ok")
+                    or state_reason == "new_tunnel_health_pending"))
             if healthy:
                 address = state_url
                 adopted = True
@@ -1616,13 +1643,23 @@ class Relay:
         if not adopted:
             # 죽은 주소를 verified로 재송출하지 않는다(2026-12-26
             # 척척이 장애: 터널 사망 중 옛 주소를 계속 광고).
-            # health가 죽으면 광고를 중단하고, 감독자가 새 주소를
-            # 만들면 주소 변경 감지로 즉시 재송출된다.
-            check = health_fn or _public_health_ok
-            try:
-                healthy = bool(check(address))
-            except Exception:
-                healthy = False
+            # 공개 주소 fetch 대신 감독자 상태 증거로 판정한다:
+            # 신선한 기록이 같은 주소를 가리키며 고정 경로 사망·
+            # 로컬 릴레이 사망을 보고하면 광고를 중단하고, 감독자가
+            # 새 주소를 만들면 주소 변경 감지로 즉시 재송출된다.
+            # 퀵터널 사망은 감독자가 같은 틱에 재시작해 기록이
+            # pending/새 주소로 전진하므로 옛 주소 재송출 창이 짧다.
+            if health_fn is not None:
+                try:
+                    healthy = bool(health_fn(address))
+                except Exception:
+                    healthy = False
+            else:
+                healthy = not (
+                    state_fresh and state_url == address
+                    and not state_record.get("ok")
+                    and state_reason in ("fixed_address_unhealthy",
+                                         "local_relay_down"))
             if not healthy:
                 self.board_advertise_state = {
                     "last_advertised_at":

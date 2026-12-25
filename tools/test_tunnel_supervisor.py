@@ -52,9 +52,11 @@ class SupervisorTest(unittest.TestCase):
             cfg2 = dict(cfg, tunnel_nokey=True)
             self.assertIn("nokey@localhost.run", ts.tunnel_command(cfg2))
 
-    def test_transient_public_failure_keeps_tunnel_and_address(self):
-        # 공개 health 1회 실패: 새 터널을 띄우지 않고 주소 유지,
-        # 장애(trouble)로도 기록하지 않는다. 다음 틱 성공하면 streak 0.
+    def test_local_check_never_fetches_public_url(self):
+        # 로컬 체크 원칙(2026-12-26): 퀵터널 공개 주소에는 접속하지
+        # 않는다(주소 회전마다 Muse 승인 카드). 공개 health가
+        # 실패할 상황이어도 호출 자체가 0회이고, 로컬 증거(로컬
+        # health+터널 프로세스+기록 주소)로 ok 판정·주소 유지.
         import os
         with tempfile.TemporaryDirectory() as td:
             cfg = self.cfg(td)
@@ -80,10 +82,12 @@ class SupervisorTest(unittest.TestCase):
                 r1 = ts.ensure(cfg, health_fn=health_fn, now_fn=lambda: 7000, **kw)
             finally:
                 ts.pid_is_tunnel = orig
-            self.assertEqual(r1["action"], "wait_public_retry")
+            self.assertTrue(r1["ok"], r1)
+            self.assertEqual(r1["action"], "none")
             self.assertEqual(spawned, [])
             self.assertEqual(r1["public_url"], "https://stable.lhr.life")
             self.assertNotIn("trouble", r1)
+            self.assertEqual(calls["public"], 0)
             ts.pid_is_tunnel = lambda pid: True
             try:
                 r2 = ts.ensure(cfg, health_fn=health_fn, now_fn=lambda: 7015, **kw)
@@ -92,6 +96,7 @@ class SupervisorTest(unittest.TestCase):
             self.assertTrue(r2["ok"], r2)
             self.assertEqual(r2["public_fail_streak"], 0)
             self.assertEqual(spawned, [])
+            self.assertEqual(calls["public"], 0)
 
     def test_fixed_provider_never_spawns_tunnel(self):
         # 고정 주소 모드: 옛 퀵터널 기록이 있어도 고정 주소만 쓰고,
@@ -289,11 +294,16 @@ class SupervisorTest(unittest.TestCase):
             ts.write_json_atomic(paths["status"], {
                 "public_url": "https://old.lhr.life",
                 "tunnel_pid": os.getpid()})
-            result = ts.ensure(
-                cfg, health_fn=lambda url: (True, {}),
-                spawn_fn=lambda *a: 1,
-                publish_fn=lambda c, u: {"published": 0},
-                sleep_fn=lambda s: None, now_fn=lambda: 5000)
+            orig = ts.pid_is_tunnel
+            ts.pid_is_tunnel = lambda pid: True
+            try:
+                result = ts.ensure(
+                    cfg, health_fn=lambda url: (True, {}),
+                    spawn_fn=lambda *a: 1,
+                    publish_fn=lambda c, u: {"published": 0},
+                    sleep_fn=lambda s: None, now_fn=lambda: 5000)
+            finally:
+                ts.pid_is_tunnel = orig
             self.assertTrue(result["ok"])
             self.assertFalse(legacy_state.exists())
             self.assertFalse(legacy_record.exists())
@@ -319,11 +329,16 @@ class SupervisorTest(unittest.TestCase):
             import os
             ts.write_json_atomic(paths["status"], {
                 "public_url": "https://old.lhr.life", "tunnel_pid": os.getpid()})
-            result = ts.ensure(
-                cfg, health_fn=health_fn,
-                spawn_fn=lambda *a: spawned.append(a) or 1,
-                publish_fn=lambda c, u: published.append(u) or {"published": 0},
-                sleep_fn=lambda s: None, now_fn=lambda: 5000)
+            orig = ts.pid_is_tunnel
+            ts.pid_is_tunnel = lambda pid: True
+            try:
+                result = ts.ensure(
+                    cfg, health_fn=health_fn,
+                    spawn_fn=lambda *a: spawned.append(a) or 1,
+                    publish_fn=lambda c, u: published.append(u) or {"published": 0},
+                    sleep_fn=lambda s: None, now_fn=lambda: 5000)
+            finally:
+                ts.pid_is_tunnel = orig
             self.assertTrue(result["ok"])
             self.assertEqual(result["action"], "none")
             self.assertEqual(spawned, [])
@@ -346,8 +361,9 @@ class SupervisorTest(unittest.TestCase):
 
             def spawn_fn(cmd, log_path, pid_path):
                 log_path.write_text("https://new123.lhr.life\n", encoding="utf-8")
-                pid_path.write_text("4242", encoding="utf-8")
-                return 4242
+                import os
+                pid_path.write_text(str(os.getpid()), encoding="utf-8")
+                return os.getpid()
 
             result = ts.ensure(
                 cfg, health_fn=health_fn, spawn_fn=spawn_fn,
@@ -375,8 +391,9 @@ class SupervisorTest(unittest.TestCase):
 
             def spawn_fn(cmd, log_path, pid_path):
                 log_path.write_text("https://new123.lhr.life\n", encoding="utf-8")
-                pid_path.write_text("4242", encoding="utf-8")
-                return 4242
+                import os
+                pid_path.write_text(str(os.getpid()), encoding="utf-8")
+                return os.getpid()
 
             def publish_fn(c, u):
                 raise RuntimeError("board down")
@@ -440,27 +457,28 @@ class SupervisorTest(unittest.TestCase):
             self.assertEqual(record["public_url"], "https://new123.lhr.life")
             self.assertTrue(record["ok"])
 
-    def test_no_response_health_ends_within_budget_state_advances(self):
-        # health가 응답 없이 타임아웃만 먹어도 ensure는 예산 안에 끝나고
-        # 상태 파일에 후보 주소+pending 사유가 전진 기록된다.
+    def test_public_health_never_called_new_tunnel_verified_by_log(self):
+        # 로컬 체크 원칙: 공개 health가 응답 없이 타임아웃만 먹는
+        # 상황이어도 호출 자체가 없어 새 터널 검증이 로그 주소+
+        # 프로세스 생존으로 즉시 끝나고 예산을 먹지 않는다.
         with tempfile.TemporaryDirectory() as td:
+            calls = {"public": 0}
+
             def impl(url, timeout, clock):
                 if "127.0.0.1" in url:
                     return True, {}
+                calls["public"] += 1
                 clock["now"] += timeout or 15
                 return False, {"error": "TimeoutError"}
 
             cfg, paths, clock, published, result = self._virtual(td, impl)
-            self.assertFalse(result["ok"])
-            self.assertEqual(result["error"], "new_tunnel_health_pending")
-            self.assertLessEqual(clock["now"] - 10000, 50.01)
-            status = json.loads(paths["status"].read_text(encoding="utf-8"))
-            self.assertEqual(status["candidate_url"], "https://new123.lhr.life")
-            self.assertEqual(status["trouble"]["reason"],
-                             "new_tunnel_health_pending")
-            self.assertGreater(status["checked_at"], 10000)
+            self.assertTrue(result["ok"], result)
+            self.assertEqual(calls["public"], 0)
+            self.assertLessEqual(clock["now"] - 10000, 5)
+            self.assertEqual(published, ["https://new123.lhr.life"])
             record = json.loads(Path(cfg["state_file"]).read_text(encoding="utf-8"))
             self.assertEqual(record["public_url"], "https://new123.lhr.life")
+            self.assertTrue(record["ok"])
 
     def test_candidate_reused_not_respawned_despite_backoff(self):
         # pending 후보가 살아 있으면 백오프 중이어도 재확인만 하고
@@ -496,7 +514,7 @@ class SupervisorTest(unittest.TestCase):
                 spawn_impl=lambda *a: spawned.append(a) or 1,
                 state=state)
             self.assertTrue(result["ok"], result)
-            self.assertTrue(result.get("candidate_reused"))
+            # 로컬 증거로 즉시 ok라 후보 재사용 경로까지 안 간다.
             self.assertEqual(spawned, [])
             self.assertEqual(published, ["https://cand.lhr.life"])
             status = json.loads(paths["status"].read_text(encoding="utf-8"))
@@ -549,13 +567,18 @@ class SupervisorTest(unittest.TestCase):
             self.assertTrue(result["ok"], result)
             self.assertEqual(len(spawned), 1)
 
-    def test_address_rotation_during_wait(self):
-        # 대기 중 로그에 새 주소가 또 나오면 최신 주소로 검증한다.
+    def test_address_rotation_adopted_from_log_without_fetch(self):
+        # 제공자 회전: 로그에 새 주소가 찍히면 다음 틱에 fetch 없이
+        # 채택·송출한다(공개 접속 0회 = 승인 카드 0회). 새 터널도
+        # 띄우지 않는다.
         with tempfile.TemporaryDirectory() as td:
+            calls = {"public": 0}
+
             def impl(url, timeout, clock):
                 if "127.0.0.1" in url:
                     return True, {}
-                return "second" in url, {}
+                calls["public"] += 1
+                return False, {}
 
             def spawn_impl(cmd, log_path, pid_path, clock):
                 log_path.write_text("https://first.lhr.life\n", encoding="utf-8")
@@ -568,22 +591,40 @@ class SupervisorTest(unittest.TestCase):
             ts.write_json_atomic(paths["status"], {
                 "public_url": "https://dead.lhr.life", "tunnel_pid": 999999})
             clock = {"now": 10000.0}
-            published = []
+            published, spawned = [], []
 
-            def sleep_fn(s):
-                clock["now"] += s
-                with open(paths["tunnel_log"], "a", encoding="utf-8") as f:
-                    f.write("https://second.lhr.life\n")
+            def spawn_fn(c, l, p):
+                spawned.append(c)
+                return spawn_impl(c, l, p, clock)
 
-            result = ts.ensure(
-                cfg, wait_seconds=50,
+            kw = dict(
+                wait_seconds=50,
                 health_fn=lambda url, timeout=None: impl(url, timeout, clock),
-                spawn_fn=lambda c, l, p: spawn_impl(c, l, p, clock),
+                spawn_fn=spawn_fn,
                 publish_fn=lambda c, u, timeout=None: published.append(u) or {"published": 1},
-                sleep_fn=sleep_fn, now_fn=lambda: clock["now"])
+                sleep_fn=lambda s: clock.update(now=clock["now"] + s),
+                now_fn=lambda: clock["now"])
+            result = ts.ensure(cfg, **kw)
+            self.assertTrue(result["ok"], result)
+            self.assertEqual(result["public_url"], "https://first.lhr.life")
+            # 제공자가 같은 터널에서 주소를 회전시킴(로그에만 남음)
+            with open(paths["tunnel_log"], "a", encoding="utf-8") as f:
+                f.write("https://second.lhr.life\n")
+            clock["now"] += 15
+            orig = ts.pid_is_tunnel
+            ts.pid_is_tunnel = lambda pid: True
+            try:
+                result = ts.ensure(cfg, **kw)
+            finally:
+                ts.pid_is_tunnel = orig
             self.assertTrue(result["ok"], result)
             self.assertEqual(result["public_url"], "https://second.lhr.life")
-            self.assertEqual(published, ["https://second.lhr.life"])
+            self.assertEqual(result.get("adopted_log_url"),
+                             "https://second.lhr.life")
+            self.assertEqual(published, ["https://first.lhr.life",
+                                         "https://second.lhr.life"])
+            self.assertEqual(len(spawned), 1)  # 회전으로 새 터널 안 띄움
+            self.assertEqual(calls["public"], 0)
 
     def test_concurrent_ensure_skipped_by_lock(self):
         with tempfile.TemporaryDirectory() as td:

@@ -32,6 +32,7 @@ import tempfile
 import threading
 import time
 import urllib.error
+import subprocess
 import urllib.request
 from http.server import ThreadingHTTPServer
 from pathlib import Path
@@ -272,13 +273,28 @@ class Env:
             self.stop_relay()
         except Exception:
             pass
+        for t in self.tunnels.values():
+            proc = t.get("proc")
+            if proc is not None:
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
         self.tmp.cleanup()
 
     # -- 가짜 터널
     def new_tunnel(self, pending=0):
         self.tunnel_counter += 1
         url = "https://t%d.lhr.life" % self.tunnel_counter
-        self.tunnels[url] = {"alive": True, "pending": pending}
+        # 로컬 체크 원칙: 감독자는 공개 주소 fetch 없이 터널
+        # 프로세스 생존+로그 주소로 판정한다. 가짜 터널도 실제
+        # 프로세스(cmdline에 ssh localhost.run)로 모델링한다.
+        proc = subprocess.Popen(
+            [sys.executable, "-c",
+             "import time; time.sleep(600)  # ssh localhost.run"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.tunnels[url] = {"alive": True, "pending": pending,
+                             "proc": proc}
         return url
 
     def tunnel_alive(self, url):
@@ -288,6 +304,13 @@ class Env:
     def kill_tunnel(self, url):
         if url in self.tunnels:
             self.tunnels[url]["alive"] = False
+            proc = self.tunnels[url].get("proc")
+            if proc is not None:
+                try:
+                    proc.kill()
+                    proc.wait(timeout=5)
+                except Exception:
+                    pass
 
     def health_fn(self, url):
         if "127.0.0.1" in url:
@@ -305,7 +328,7 @@ class Env:
         url = self.new_tunnel(pending=getattr(self, "spawn_pending", 0))
         with open(log_path, "a", encoding="utf-8") as f:
             f.write("tunneled %s\n" % url)
-        pid = 900000 + self.tunnel_counter
+        pid = self.tunnels[url]["proc"].pid
         Path(pid_path).write_text(str(pid), encoding="utf-8")
         return pid
 
@@ -344,6 +367,11 @@ class Env:
         assert ok, reason
         assert self.phone.hello()
         # 감독자 상태/관제 기록을 현재 주소로 맞춰 둔다
+        paths = ts.state_paths(self.cfg)
+        with open(paths["tunnel_log"], "a", encoding="utf-8") as f:
+            f.write("tunneled %s\n" % url)
+        paths["tunnel_pid"].write_text(
+            str(self.tunnels[url]["proc"].pid), encoding="utf-8")
         self.supervisor_tick()
         return url
 
@@ -416,7 +444,10 @@ def tunnel_rotation(env, r):
     url = env.setup_pair()
     r.seq_before = env.beacon_seq()
     new_url = env.new_tunnel()
-    env.kill_tunnel(url)
+    # 회전은 같은 터널 프로세스에서 주소만 바뀐다: 옛 주소는 폰
+    # 기준 사망, 프로세스는 살아 있어 감독자가 로그 주소 채택.
+    env.tunnels[url]["alive"] = False
+    env.tunnels[new_url]["proc"] = env.tunnels[url]["proc"]
     paths = ts.state_paths(env.cfg)
     with open(paths["tunnel_log"], "a", encoding="utf-8") as f:
         f.write("tunneled %s\n" % new_url)

@@ -463,7 +463,7 @@ def control_mirror_info(config_dir, home, state_url, now=None):
 
 def diagnose(home=None, env=None, port=None, manifest_url=DEFAULT_MANIFEST,
              manifest_file=None, no_network=False, timeout=10.0,
-             public_probe_fn=None):
+             public_probe_fn=None, public_probe_opt_in=False):
     env = os.environ if env is None else env
     home = Path(home).expanduser() if home else Path.home()
     config_dir = Path(env.get("NYANGSON_CONFIG_DIR")
@@ -569,6 +569,13 @@ def diagnose(home=None, env=None, port=None, manifest_url=DEFAULT_MANIFEST,
         probe = {"ok": False, "skipped": True, "reason": "no_network"}
     elif public_probe_fn is not None:
         probe = public_probe_fn(state.get("public_url"))
+    elif not public_probe_opt_in:
+        # 로컬 체크 원칙(2026-12-26): 자기 퀵터널 공개 주소 접속은
+        # 주소 회전마다 Muse 승인 카드를 띄운다. 기본 진단은
+        # 상태 파일 신선도·로컬 health 증거만 쓰고, 공개 프로브는
+        # --public-probe 명시 opt-in 때만 한다.
+        probe = {"ok": False, "skipped": True,
+                 "reason": "public_probe_opt_in_only"}
     else:
         probe = public_probe(state.get("public_url"),
                              config_dir / "proxy.env",
@@ -717,12 +724,16 @@ def main(argv=None):
     ap.add_argument("--manifest-file", help="로컬 MANIFEST 파일로 대조")
     ap.add_argument("--no-network", action="store_true",
                     help="MANIFEST 조회 생략(로컬만)")
+    ap.add_argument("--public-probe", action="store_true",
+                    help="공개 주소 라이브 프로브도 한다(기본 끔: "
+                         "퀵터널 주소 회전마다 승인 카드가 뜰 수 있음)")
     ap.add_argument("--timeout", type=float, default=10.0)
     args = ap.parse_args(argv)
     report = diagnose(home=args.home, port=args.port,
                       manifest_url=args.manifest_url,
                       manifest_file=args.manifest_file,
-                      no_network=args.no_network, timeout=args.timeout)
+                      no_network=args.no_network, timeout=args.timeout,
+                      public_probe_opt_in=args.public_probe)
     print(report["summary"], file=sys.stderr)
     print(json.dumps(report, ensure_ascii=False, indent=2))
     return 0
