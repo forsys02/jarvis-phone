@@ -69,7 +69,7 @@ final class Security {
             "brightness_auto_on", "brightness_auto_off",
             "airplane_on", "airplane_off", "location_on", "location_off",
             "mobile_data_on", "mobile_data_off",
-            "hotspot_on", "hotspot_off", "settings_open"));
+            "hotspot_on", "hotspot_off", "settings_open", "screen_off"));
 
     static boolean isSettingsAction(String action) {
         return action != null && SETTINGS_ACTIONS.contains(action);

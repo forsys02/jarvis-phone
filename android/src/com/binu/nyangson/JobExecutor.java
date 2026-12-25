@@ -499,7 +499,7 @@ final class JobExecutor {
             case "location_on": case "location_off":
             case "mobile_data_on": case "mobile_data_off":
             case "hotspot_on": case "hotspot_off":
-            case "settings_status":
+            case "settings_status": case "screen_off":
                 step.put("action", action);
                 break;
             case "screenshot": {
@@ -956,7 +956,7 @@ final class JobExecutor {
             case "media_volume_mute": case "media_shuffle_all":
             case "youtube_play": case "dnd_on": case "dnd_off":
             case "screenshot": case "audio_play": case "audio_listen":
-            case "audio_stop": case "camera_capture":
+            case "audio_stop": case "camera_capture": case "screen_off":
             case "search_text": case "tap_best": case "scroll_find_tap":
                 return 0;
             case "tap_text": case "tap_xy": case "type_text": case "scroll":
@@ -1028,7 +1028,7 @@ final class JobExecutor {
             case "location_on": case "location_off":
             case "mobile_data_on": case "mobile_data_off":
             case "hotspot_on": case "hotspot_off":
-            case "settings_open": case "settings_status":
+            case "settings_open": case "settings_status": case "screen_off":
             case "audio_play": case "audio_listen": case "audio_stop":
             case "camera_capture":
                 return true;

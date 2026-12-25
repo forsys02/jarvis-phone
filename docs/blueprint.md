@@ -1,6 +1,6 @@
-# 냥손 자비스 — 설계도 (단계1, 관제 안내 0.10.68)
+# 냥손 자비스 — 설계도 (단계1, 관제 안내 0.10.69)
 
-구성요소 버전 — APK **0.11.13** · 릴레이 **0.10.56** · 관제 공간 안내 **0.10.68** · 프로토콜 **1.0**. 숫자는 서로 같을 필요가 없고 바뀐 것만 올린다. 관제 메뉴 안내는 안내 버전이 바뀔 때만 공간을 갱신한다.
+구성요소 버전 — APK **0.11.14** · 릴레이 **0.10.57** · 관제 공간 안내 **0.10.69** · 프로토콜 **1.0**. 숫자는 서로 같을 필요가 없고 바뀐 것만 올린다. 관제 메뉴 안내는 안내 버전이 바뀔 때만 공간을 갱신한다.
 버전 원본은 루트 `versions.json`, 전파는 `tools/sync_versions.py`다. 최신 대조는 서명 검증된 `docs/MANIFEST.json`의 구성요소별 필드와 관리자 토큰으로 로컬 조회한 릴레이 상태로 한다(공개 health는 최소 정보만). 표시가 뒤처져 보여도 APK 해시가 일치하면 그 APK로 진행하고, 멈추는 경우는 MANIFEST와 APK 해시가 서로 다를 때만이다.
 
 폰+Muse만으로 폰을 맡기는 하이브리드 구조의 단계1 설계도.
@@ -285,7 +285,7 @@ python3 ~/.config/nyangson/diagnose.py
 13) 스킨 토글 — 관제 맨 위 제목 줄 오른쪽에 [🌙 어둡게] 토글 버튼 하나를 둬. 처음 열면 밝은 종이 스킨이 기본이고, 누르면 어두운 스킨으로 바뀌며 버튼은 [☀️ 밝게]가 돼. 다시 누르면 밝게 돌아오고, 고른 스킨은 공간 상태에 저장해 다시 열어도 유지해줘. 양쪽 모두 카드·버튼·글자 대비가 읽히게 해줘.
 
 작업 규칙:
-- 작업 전 작업 전 GitHub 스크립트/스킬 카탈로그(https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/catalog.json)를 먼저 체크해 이미 있는 스크립트는 파일로 받지 말고 고정 raw 링크로 내려받아 카탈로그에 고정된 sha256과 대조해 일치할 때만 쓰고(불일치·검증 불가면 실행 금지), 관리자 토큰으로 로컬 릴레이(127.0.0.1)를 조회한 capabilities 기능 카탈로그를(공개 health에는 상세 없음) 먼저 읽어 실제 제공 기능·payload·제한·속도 규칙을 확인해. 카탈로그에 없는 액션은 없다고 판단해. 허용 액션은 화면(snapshot/tap/type/search/tap_best/scroll_find_tap/scroll/wait/wait_text/wait_package/back/home/open_app/deep_link/batch), 시스템(wifi_on/off, bluetooth_on/off, dnd_on/off, volume_set, brightness_set, flashlight_on/off, youtube_play, notify), 파일(file_list/file_read/file_write/file_mkdir/file_rename/file_delete — 사용자가 앱에서 직접 고른 폴더 하나 안에서만, 삭제는 휴지통 이동만), 루틴(routine_create/list/delete/set_enabled/run, 단계 안 checkpoint), page2 부스터(booster_status/booster_open/adb_pair/adb_connect/adb_shell 화이트리스트/adb_grant_self/wireless_debug_on/off/tailscale_on/off, 앱 허용 게이트)야. type은 payload.value를 입력칸에 써줘(비밀번호 칸 차단). batch로 앱열기→대기→입력→snapshot을 한큐로 묶어줘. 구매·결제·삭제·송금·비밀번호·인증번호 입력은
+- 작업 전 작업 전 GitHub 스크립트/스킬 카탈로그(https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/catalog.json)를 먼저 체크해 이미 있는 스크립트는 파일로 받지 말고 고정 raw 링크로 내려받아 카탈로그에 고정된 sha256과 대조해 일치할 때만 쓰고(불일치·검증 불가면 실행 금지), 관리자 토큰으로 로컬 릴레이(127.0.0.1)를 조회한 capabilities 기능 카탈로그를(공개 health에는 상세 없음) 먼저 읽어 실제 제공 기능·payload·제한·속도 규칙을 확인해. 카탈로그에 없는 액션은 없다고 판단해. 허용 액션은 화면(snapshot/tap/type/search/tap_best/scroll_find_tap/scroll/wait/wait_text/wait_package/back/home/open_app/deep_link/batch), 시스템(wifi_on/off, bluetooth_on/off, dnd_on/off, volume_set, brightness_set, flashlight_on/off, youtube_play, notify, screen_off), 파일(file_list/file_read/file_write/file_mkdir/file_rename/file_delete — 사용자가 앱에서 직접 고른 폴더 하나 안에서만, 삭제는 휴지통 이동만), 루틴(routine_create/list/delete/set_enabled/run, 단계 안 checkpoint), page2 부스터(booster_status/booster_open/adb_pair/adb_connect/adb_shell 화이트리스트/adb_grant_self/wireless_debug_on/off/tailscale_on/off, 앱 허용 게이트)야. type은 payload.value를 입력칸에 써줘(비밀번호 칸 차단). batch로 앱열기→대기→입력→snapshot을 한큐로 묶어줘. 구매·결제·삭제·송금·비밀번호·인증번호 입력은
   절대 자동으로 하지 말고, 그런 요청은 승인 카드를 만들지 말고 직접 누르라고 안내해.
 - 속도 규칙(0.9.0+): 검색은 search 한큐(잔제 교체+IME 엔터, 재클릭 없음), 후보 선택은 tap_best/scroll_find_tap으로 폰 안에서 점수 매겨 바로 눌러줘. batch는 최대 50단계, observe=diff 기본(compact/touchable/full/summary/none 선택), 단계마다 expect_text/expect_absent_text/expect_package 신호를 이벤트로 기다리고 if_package로 창이 다르면 건너뛰어줘. snapshot은 full을 기본으로 쓰지 말고 diff/compact/touchable을 먼저 써줘.
 - 결과 대기는 짧게 폴링하지 말고 GET /tasks/{id}?timeout=10 롱폴링으로 기다려줘. 체크포인트도 GET /checkpoints?timeout=10, 판단 대기는 GET /checkpoints/{id}?timeout=5 롱폴링이야.
@@ -377,14 +377,14 @@ python3 ~/.config/nyangson/diagnose.py
 - E2E 봉투 암호화는 터널 구간 평문을 막지만 릴레이 VM은 복호화 위치라 VM 운영자/Muse는 내용을 본다. 비밀번호·토큰을 작업 payload에 넣지 않는다.
 
 
-## 기능 카탈로그 — 관제 Muse는 여기서 확인 (0.10.68)
+## 기능 카탈로그 — 관제 Muse는 여기서 확인 (0.10.69)
 
 관제 공간/Muse는 기억이나 옛 프롬프트로 기능을 추측하지 않는다. 작업 전
 관리자 토큰으로 로컬 릴레이(127.0.0.1)를 조회하면 `capabilities`에(공개 health에는 상세 없음) 실제 제공 기능이 전부 들어 있다:
 화면 액션(snapshot 모드·screenshot 캡쳐·tap·type 직접입력·search 한큐·tap_best/scroll_find_tap
 두 번째 큐·scroll·wait_text/wait_package 이벤트 대기·back/home·open_app·deep_link·
 batch 최대 50단계), 시스템 액션(wifi/bluetooth/dnd/volume/brightness/flashlight/
-youtube_play/notify), 루틴(routine_create/list/delete/set_enabled/run+checkpoint),
+youtube_play/notify/screen_off), 루틴(routine_create/list/delete/set_enabled/run+checkpoint),
 각 payload·제한·속도 규칙·가드·미지원 목록까지다. 카탈로그에 없는 액션은 없는
 기능으로 판단한다(셸·구매/결제/삭제/송금/비밀번호·자동 전화·상시 녹음·
 외부 주소 adbd 연결·iOS 미지원. 캡쳐·소리 재생/듣기는 눈귀손 액션, page2 부스터는 아래 절).
@@ -411,7 +411,9 @@ elapsed_ms로 구간 확인. 공간 상태 카드에는 [기능 확인]으로 �
   set_enabled/run`으로 관리합니다.
 - 시스템 액션: `wifi_on/off`, `bluetooth_on/off`, `dnd_on/off`, `volume_set`,
   `brightness_set`, `flashlight_on/off`, `youtube_play`(query/url/video_id),
-  `notify`. Android 10+는 와이파이/블루투스를 앱이 직접 못 꺼서 시스템 패널을
+  `notify`, `screen_off`(접근성 전역 잠금으로 화면 끄기+꺼짐 검증, 이미
+  꺼져 있으면 already. 잠금 해제는 사람 몫이라 screen_on은 없고,
+  batch/program에서는 마지막 단계에 둔다. 루틴 예약 실행 허용). Android 10+는 와이파이/블루투스를 앱이 직접 못 꺼서 시스템 패널을
   열고 접근성으로 스위치를 눌러 실제 상태를 검증합니다.
 - 체크포인트: 단계에서 멈춰 snapshot+질문을 릴레이 `/checkpoints`에 올리고
   Muse 판단을 기다립니다(continue/branch/stop/ask_user). 응답이 없으면
@@ -489,6 +491,7 @@ elapsed_ms로 구간 확인. 공간 상태 카드에는 [기능 확인]으로 �
 - 설정 화면 경유+접근성 탭+상태 검증: `wifi_on/off`(Android 10+ 앱 직접 토글 불가, 시스템 패널), `bluetooth_on/off`(설정 화면).
 - 보안 설정: `airplane_on/off`/`location_on/off`/`mobile_data_on/off`는 WRITE_SECURE_SETTINGS(page2 부스터로 부여된 경우)면 직접, 아니면 해당 설정 화면+탭+검증(모바일 데이터는 기기별 화면 차이로 실패할 수 있음).
 - 안 되는 것: `hotspot_on/off`는 직접 API가 없어 테더링 설정 화면+탭 동선만이고 상태 검증 API도 없어 `verified=false`로 보고한다.
+- `screen_off`: 접근성 전역 잠금(`GLOBAL_ACTION_LOCK_SCREEN`, Android 9+)으로 화면을 끄고 `PowerManager.isInteractive=false`까지 검증한다(payload 없음, 이미 꺼져 있으면 `already=true`, 결과 `screen_on=false·verified`). 잠금 해제/PIN은 사람 몫이라 `screen_on` 액션은 두지 않는다. batch/program에서는 마지막 단계에 둔다(뒤 단계는 꺼진 화면에서 실패). 루틴 예약 실행은 허용한다(취침 루틴). 설치 모드에서는 차단되고, 설정 변경 기능 토글이 꺼져 있으면 거부된다. `settings_status`에도 `screen_on` 현재 값이 실린다.
 - `settings_status`로 현재 값 일괄 확인, `settings_open{screen}`은 허용 목록(wifi/bluetooth/display/sound/location/airplane/data/hotspot/battery/apps/accessibility/date/language/nfc)만. 보안/잠금/개발자 옵션 화면은 가드로 제외한다. 연결 토글(비행기/데이터/핫스팟/위치)은 루틴 예약 실행에서 제외한다.
 
 ### 설치 모드 허가증 (0.6.0)

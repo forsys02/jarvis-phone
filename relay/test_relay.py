@@ -109,12 +109,12 @@ class RelayTest(unittest.TestCase):
             self.relay.admin_token = None
         self.assertEqual(status, 200)
         self.assertTrue(body["ok"])
-        self.assertEqual(body["version"], "0.10.56")
-        self.assertEqual(body["blueprint_version"], "0.10.68")
-        self.assertEqual(body["space_prompt_version"], "0.10.68")
+        self.assertEqual(body["version"], "0.10.57")
+        self.assertEqual(body["blueprint_version"], "0.10.69")
+        self.assertEqual(body["space_prompt_version"], "0.10.69")
         self.assertTrue(body["update_manifest_url"].endswith("/MANIFEST.json"))
         cap = body["capabilities"]
-        self.assertEqual(cap["catalog_version"], "0.10.68")
+        self.assertEqual(cap["catalog_version"], "0.10.69")
         for group in ("screen", "system", "routines"):
             self.assertIn(group, cap)
         self.assertIn("search", cap["screen"])
@@ -1928,7 +1928,7 @@ class SettingsActionTest(unittest.TestCase):
     def test_allowed(self):
         for a in ("wifi_on", "screen_timeout_set", "auto_rotate_on",
                   "airplane_off", "location_on", "mobile_data_on",
-                  "hotspot_on", "settings_status"):
+                  "hotspot_on", "settings_status", "screen_off"):
             payload = {"seconds": 120} if a == "screen_timeout_set" else {}
             self.assertIsNone(self.check(a, payload), a)
         self.assertIsNone(self.check("settings_open", {"screen": "wifi"}))
@@ -1946,6 +1946,11 @@ class SettingsActionTest(unittest.TestCase):
             self.assertIn(a, relay_mod.ALLOWED_ACTIONS)
             self.assertNotIn(a, relay_mod.ROUTINE_STEP_ACTIONS)
         self.assertIn("screen_timeout_set", relay_mod.ROUTINE_STEP_ACTIONS)
+        # screen_off는 취침 루틴용으로 예약 실행 허용, 카탈로그에 실린다
+        self.assertIn("screen_off", relay_mod.ROUTINE_STEP_ACTIONS)
+        note = relay_mod.CAPABILITIES["system"]["screen_off"]["note"]
+        self.assertIn("GLOBAL_ACTION_LOCK_SCREEN", note)
+        self.assertIn("마지막 단계", note)
 
 
 class PlaceholderUrlTest(unittest.TestCase):

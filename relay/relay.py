@@ -122,8 +122,8 @@ class _NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
 
-VERSION = "0.10.56"
-BLUEPRINT_VERSION = "0.10.68"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
+VERSION = "0.10.57"
+BLUEPRINT_VERSION = "0.10.69"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
 SPACE_VERSION = BLUEPRINT_VERSION  # 같은 값의 별칭
 PROTOCOL_VERSION = "1.0"  # APK-릴레이 규약. 메이저가 다르면 호환 불가
 UPDATE_MANIFEST_URL = os.environ.get(
@@ -695,7 +695,7 @@ ALLOWED_ACTIONS = {"snapshot", "tap", "type", "search", "tap_best",
                    "brightness_auto_on", "brightness_auto_off",
                    "airplane_on", "airplane_off", "location_on", "location_off",
                    "mobile_data_on", "mobile_data_off", "hotspot_on",
-                   "hotspot_off", "settings_open", "settings_status",
+                   "hotspot_off", "settings_open", "settings_status", "screen_off",
                    # 눈귀손: 캡쳐(눈)·소리 재생/듣기/정지(귀·입)
                    "screenshot", "audio_play", "audio_listen", "audio_stop", "camera_capture",
                    "routine_create", "routine_list", "routine_delete",
@@ -764,7 +764,9 @@ CAPABILITIES = {
         "media_play_pause/media_play/media_pause/media_next/media_previous/media_stop/media_fast_forward/media_rewind": "각종 미디어 버튼 시뮬레이션(KEYCODE_MEDIA_* DOWN/UP을 활성 미디어 세션으로 dispatch). payload 없음. 결과에 dispatched·verified·music_active_before/after. 활성 세션이 없으면 아무 일도 없을 수 있다. 관제 빠른 실행 버튼도 같은 액션을 작업 큐로 보내고 실행 결과까지 기다려 표시한다",
         "media_volume_up/media_volume_down/media_volume_mute": "미디어 볼륨 한 단계 올리기/내리기/음소거 토글(STREAM_MUSIC 직접 조절). payload 없음. 결과에 volume_before/after/max/percent",
         "media_shuffle_all": "폰에 실제 있는 재생앱으로 모든 음악 셔플 재생 한 번에: 삼성뮤직 고정 우선(곡 탭 셔플 재생), 없으면 제트오디오(서랍 음악->옵션 더보기->모두 셔플), 그 외 HiBy/AIMP/MIUI 셔플 라벨, 최후에만 냥손 직접 재생. 냥손 음악 읽기 권한이 없어도 재생앱 경로로 되며 permission_needed로 죽지 않는다. payload 없음. 결과에 player·player_package·verified(직접 재생이면 track_count·title). 관제 빠른 실행 음악셔플 버튼도 같은 액션",
-        "settings_status": {"returns": "wifi/bluetooth/airplane/location/mobile_data/auto_rotate/screen_timeout/brightness 현재 값+write_settings_granted"},
+        "settings_status": {"returns": "screen_on/wifi/bluetooth/airplane/location/mobile_data/auto_rotate/screen_timeout/brightness 현재 값+write_settings_granted"},
+        "screen_off": {"payload": {}, "returns": "screen_on=false·verified·method=accessibility_lock, 이미 꺼져 있으면 already=true",
+                       "note": "접근성 전역 잠금(GLOBAL_ACTION_LOCK_SCREEN, Android 9+)으로 화면을 끄고 isInteractive=false까지 검증한다. payload 없음. 잠금 해제/PIN은 사람 몫이라 screen_on은 없다. batch/program에서는 마지막 단계에 둔다(뒤 단계는 꺼진 화면에서 실패). 루틴 예약 실행 허용(취침 루틴). 설치 모드에서는 차단"},
         "screen_timeout_set": {"payload": {"seconds": "15~1800"}, "method": "직접 API(WRITE_SETTINGS 허용 필요, 없으면 허용 화면 열고 멈춤)"},
         "auto_rotate_on/off": "직접 API(WRITE_SETTINGS 필요)",
         "brightness_auto_on/off": "직접 API(WRITE_SETTINGS 필요)",

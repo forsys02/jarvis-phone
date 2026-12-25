@@ -1,6 +1,6 @@
-# 냥손 (Nyangson) 0.11.13 — 자비스 폰 단계1
+# 냥손 (Nyangson) 0.11.14 — 자비스 폰 단계1
 
-현재 배포 APK: `docs/nyangson-0.11.13.apk` (부스터는 같은 폴더의
+현재 배포 APK: `docs/nyangson-0.11.14.apk` (부스터는 같은 폴더의
 `-booster` 접미사 별도 산출물, MANIFEST `booster_apk_url` 참조)
 
 설계: `~/workspace/proactivity/jarvis-phone-only-design-20261223.md` 단계1
@@ -106,7 +106,7 @@ POST {relay}/tasks/{id}/result      Authorization: Bearer <device_token>
 5. 이후 안 쳐다봐도 됨. 중지는 앱 버튼 또는 상시 알림의 중지 버튼.
 | `RoutineStore`/`RoutineScheduler`/`RoutineReceiver` | 루틴 폰 저장, AlarmManager 예약(정확 알람 폴백 표시), 재부팅·시간대 복구, 감사 로그 |
 | `RoutineManager` | routine_create/list/delete/set_enabled/run 처리, 예시 루틴(08:00 와이파이 끄기, 09:00 오늘자 뉴스공장) |
-| `SystemActions` | wifi/bluetooth(패널+접근성 검증)/dnd/volume/brightness/flashlight/youtube_play/notify |
+| `SystemActions` | wifi/bluetooth(패널+접근성 검증)/dnd/volume/brightness/flashlight/youtube_play/notify/screen_off(접근성 전역 잠금+꺼짐 검증) |
 
 ### 설치 모드 허가증 (0.6.0)
 

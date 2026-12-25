@@ -51,6 +51,8 @@ deep_link/exception_resolve, 시스템·미디어 액션, checkpoint.
 settings_open, 비행기/데이터/핫스팟/위치 토글,
 screenshot/audio_listen/camera_capture(눈귀손 캡쳐·듣기·카메라는 예약 실행 금지).
 audio_play/audio_stop은 허용한다(루틴 음성 안내).
+screen_off(화면 끄기)도 허용한다(취침 루틴). 마지막 단계에 둔다 —
+뒤 단계는 꺼진 화면에서 실패한다. 잠금 해제는 사람 몫이라 screen_on은 없다.
 구매·결제·삭제·송금·비밀번호·인증번호 가드는 릴레이+APK 양쪽 그대로다.
 
 ## 예외 루틴 (뇌 호출 전 자동 분기)

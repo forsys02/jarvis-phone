@@ -83,6 +83,7 @@ final class SystemActions {
             case "hotspot_off": return hotspot(ctx, false);
             case "settings_open": return settingsOpen(ctx, step.optString("screen", ""));
             case "settings_status": return settingsStatus(ctx);
+            case "screen_off": return screenOff(ctx);
             // 눈귀손 귀·입: 소리 재생(뮤즈 음성/TTS)·듣기(마이크)·정지
             case "audio_play": case "audio_listen": case "audio_stop":
             case "camera_capture":
@@ -899,6 +900,42 @@ final class SystemActions {
         return ok("settings_screen", screen);
     }
 
+    /**
+     * screen_off: 접근성 전역 잠금(GLOBAL_ACTION_LOCK_SCREEN, Android 9+)
+     * 으로 화면을 끄고 PowerManager.isInteractive=false까지 검증한다.
+     * 이미 꺼져 있으면 already=true로 통과(멱등). 잠금 해제/PIN은 사람 몫이라
+     * screen_on 액션은 두지 않는다. batch에서는 마지막 단계에 둔다 —
+     * 뒤 단계는 꺼진 화면에서 실패한다.
+     */
+    private static JSONObject screenOff(Context ctx) throws Exception {
+        android.os.PowerManager pm = ctx.getSystemService(
+                android.os.PowerManager.class);
+        if (pm != null && !pm.isInteractive()) {
+            return ok("screen_on", false).put("already", true)
+                    .put("verified", true)
+                    .put("method", "accessibility_lock");
+        }
+        if (Build.VERSION.SDK_INT < 28) {
+            throw new IllegalStateException(
+                    "screen_off_unsupported_android_version");
+        }
+        HandService hand = HandService.instance;
+        if (hand == null) {
+            throw new IllegalStateException("screen_off_accessibility_off");
+        }
+        boolean dispatched = hand.global(
+                android.accessibilityservice.AccessibilityService
+                        .GLOBAL_ACTION_LOCK_SCREEN);
+        if (!dispatched) {
+            throw new IllegalStateException("screen_off_dispatch_failed");
+        }
+        if (pm == null || !awaitState(() -> !pm.isInteractive(), 3000)) {
+            throw new IllegalStateException("screen_off_verify_failed");
+        }
+        return ok("screen_on", false).put("verified", true)
+                .put("method", "accessibility_lock");
+    }
+
     private static JSONObject settingsStatus(Context ctx) throws Exception {
         WifiManager wm = (WifiManager) ctx.getApplicationContext()
                 .getSystemService(Context.WIFI_SERVICE);
@@ -921,6 +958,9 @@ final class SystemActions {
         o.put("brightness_auto_on", Settings.System.getInt(ctx.getContentResolver(),
                 Settings.System.SCREEN_BRIGHTNESS_MODE, 0)
                 == Settings.System.SCREEN_BRIGHTNESS_MODE_AUTOMATIC);
+        android.os.PowerManager pm = ctx.getSystemService(
+                android.os.PowerManager.class);
+        o.put("screen_on", pm != null && pm.isInteractive());
         o.put("write_settings_granted", Settings.System.canWrite(ctx));
         o.put("overlay_granted", Settings.canDrawOverlays(ctx));
         o.put("microphone_granted", ctx.checkSelfPermission(
