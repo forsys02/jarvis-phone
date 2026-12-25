@@ -15,6 +15,10 @@
 //   "힌트"로만 읽어 로컬 재조회를 한 번 더 시도하고, 그래도 실패하면
 //   힌트 나이와 함께 오류를 던진다. 힌트를 상태로 반환하지 않는다.
 // - state 응답의 checked_at이 120초보다 낡으면 stale로 거부한다.
+// - in-flight 단일비행 가드는 state 조회에만 건다. media_* 같은 액션을
+//   "아직 처리 중"으로 거부하면 버튼이 폰에 닿지 않는다(2026-12-25 실측).
+// - media_*는 토글이라 멱등이 아니다. 실패 재시도로 두 번 보내면
+//   재생→일시정지→재생으로 상쇄되므로 액션은 재시도하지 않는다.
 
 export type NyangsonControlBackendDeps = {
   // 어댑터: 파일 내용을 읽는다. 없으면 null.
@@ -148,14 +152,16 @@ export function createNyangsonControlBackend(
       if (!(CONTROL_ACTIONS as readonly string[]).includes(action)) {
         throw new Error("unknown_control_action");
       }
-      return withFreshRetry(async () => {
+      const run = async () => {
         const resp = await relayFetch("/control/action", {
           method: "POST",
           body: JSON.stringify({ action, payload: payload ?? {} }),
         });
         const result = await resp.json();
         return action === "state" ? assertFresh(result) : result;
-      });
+      };
+      // state만 재시도한다. 액션(특히 media 토글)은 중복 실행 금지.
+      return action === "state" ? withFreshRetry(run) : run();
     },
 
     async getKeepaliveStatus() {

@@ -121,8 +121,8 @@ class _NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
 
-VERSION = "0.10.47"
-BLUEPRINT_VERSION = "0.10.59"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
+VERSION = "0.10.48"
+BLUEPRINT_VERSION = "0.10.60"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
 SPACE_VERSION = BLUEPRINT_VERSION  # 같은 값의 별칭
 PROTOCOL_VERSION = "1.0"  # APK-릴레이 규약. 메이저가 다르면 호환 불가
 UPDATE_MANIFEST_URL = os.environ.get(
@@ -2734,7 +2734,7 @@ class Relay:
 
         임의 액션 제출은 열지 않는다. MEDIA_ACTIONS 고정 액션만
         기존 작업 큐·위험 가드(task_create)를 그대로 거친다.
-        큐 접수에서 끝내지 않고 폰 실행 결과까지 기다려(기본 8초)
+        큐 접수에서 끝내지 않고 폰 실행 결과까지 기다려(기본 4초, 공간 액션 타임아웃보다 짧게)
         done/failed와 결과 요약을 돌려준다. 실패가 조용히 묻히지 않게.
         """
         with self.store.lock:
@@ -2759,9 +2759,9 @@ class Relay:
         if err:
             return None, err
         try:
-            wait = 8.0 if wait_seconds is None else float(wait_seconds)
+            wait = 4.0 if wait_seconds is None else float(wait_seconds)
         except (TypeError, ValueError):
-            wait = 8.0
+            wait = 4.0
         wait = max(0.0, min(wait, 10.0))
         done, err = self.task_get(pair, task["id"], timeout=wait)
         if err:
