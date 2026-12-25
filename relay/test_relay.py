@@ -109,12 +109,12 @@ class RelayTest(unittest.TestCase):
             self.relay.admin_token = None
         self.assertEqual(status, 200)
         self.assertTrue(body["ok"])
-        self.assertEqual(body["version"], "0.10.51")
-        self.assertEqual(body["blueprint_version"], "0.10.63")
-        self.assertEqual(body["space_prompt_version"], "0.10.63")
+        self.assertEqual(body["version"], "0.10.52")
+        self.assertEqual(body["blueprint_version"], "0.10.64")
+        self.assertEqual(body["space_prompt_version"], "0.10.64")
         self.assertTrue(body["update_manifest_url"].endswith("/MANIFEST.json"))
         cap = body["capabilities"]
-        self.assertEqual(cap["catalog_version"], "0.10.63")
+        self.assertEqual(cap["catalog_version"], "0.10.64")
         for group in ("screen", "system", "routines"):
             self.assertIn(group, cap)
         self.assertIn("search", cap["screen"])
@@ -347,6 +347,14 @@ class RelayTest(unittest.TestCase):
             self.assertFalse(result["queued"])
             self.assertTrue(
                 result["result"]["steps"][0]["verified"])
+            # control-result 이중 조회: 관제가 읽은 뒤 Muse가 같은
+            # task를 읽어도 결과가 남아 있어야 한다(첫 조회 삭제 금지).
+            status, again = call(
+                self.base, "GET", "/tasks/%s" % result["task_id"],
+                token=created["muse_token"])
+            self.assertEqual(status, 200)
+            self.assertEqual(again["status"], "done")
+            self.assertTrue(again["result"]["steps"][0]["verified"])
         finally:
             self.relay.admin_token = None
 
@@ -466,7 +474,7 @@ class RelayTest(unittest.TestCase):
             status, _ = call(self.base, "POST", "/tasks", body, token=muse)
             self.assertEqual(status, want, body)
 
-    def test_result_purged_after_muse_reads_it(self):
+    def test_result_kept_for_second_reader_until_ttl(self):
         created, claimed = self.pair()
         muse, device = created["muse_token"], claimed["device_token"]
         _, task = call(self.base, "POST", "/tasks",
@@ -477,8 +485,7 @@ class RelayTest(unittest.TestCase):
         _, fetched = call(self.base, "GET", "/tasks/" + task["id"], token=muse)
         self.assertEqual(fetched["result"], {"screen": "secret-ish"})
         _, again = call(self.base, "GET", "/tasks/" + task["id"], token=muse)
-        self.assertIsNone(again["result"])
-        self.assertTrue(again["result_purged"])
+        self.assertEqual(again["result"], {"screen": "secret-ish"})
 
     def test_admin_token_and_claim_rate_limit(self):
         tmp = tempfile.TemporaryDirectory()

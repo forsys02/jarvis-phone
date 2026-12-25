@@ -45,6 +45,7 @@ final class SystemActions {
             case "media_volume_up": case "media_volume_down":
             case "media_volume_mute":
                 return mediaKey(ctx, action);
+            case "media_shuffle_all": return shuffleAll(ctx);
             // page2 고급 부스터: 기본 빌드에는 코드가 없어 booster_not_included,
             // 부스터 빌드에서는 앱 허용 토글(기본 OFF) 게이트를 거친다.
             case "booster_status": case "booster_open":
@@ -92,6 +93,14 @@ final class SystemActions {
             throws Exception {
         AudioManager am = ctx.getSystemService(AudioManager.class);
         boolean before = am.isMusicActive();
+        if (shufflePlayer != null && ("media_next".equals(action)
+                || "media_previous".equals(action)
+                || "media_play_pause".equals(action)
+                || "media_pause".equals(action)
+                || "media_play".equals(action)
+                || "media_stop".equals(action))) {
+            return shuffleControl(ctx, action, before);
+        }
         int keyCode;
         String keyName;
         switch (action) {
@@ -168,6 +177,99 @@ final class SystemActions {
                 .put("verified", verified)
                 .put("music_active_before", before)
                 .put("music_active_after", am.isMusicActive());
+    }
+
+
+    // ---- 음악셔플: 폰의 모든 음악을 셔플해 냥손이 직접 재생 ----
+    private static android.media.MediaPlayer shufflePlayer;
+    private static java.util.List<android.net.Uri> shuffleQueue;
+    private static java.util.List<String> shuffleTitles;
+    private static int shuffleIndex;
+
+    private static synchronized JSONObject shuffleAll(Context ctx) throws Exception {
+        if (ctx.checkSelfPermission(android.Manifest.permission.READ_MEDIA_AUDIO)
+                != android.content.pm.PackageManager.PERMISSION_GRANTED
+                && android.os.Build.VERSION.SDK_INT >= 33) {
+            Intent i = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.parse("package:" + ctx.getPackageName()))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            ctx.startActivity(i);
+            throw new IllegalStateException(
+                    "media_shuffle_permission_needed_settings_opened");
+        }
+        java.util.List<android.net.Uri> uris = new java.util.ArrayList<>();
+        java.util.List<String> titles = new java.util.ArrayList<>();
+        String[] proj = {android.provider.MediaStore.Audio.Media._ID,
+                android.provider.MediaStore.Audio.Media.TITLE,
+                android.provider.MediaStore.Audio.Media.ARTIST};
+        try (android.database.Cursor c = ctx.getContentResolver().query(
+                android.provider.MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+                proj, android.provider.MediaStore.Audio.Media.IS_MUSIC + "!=0",
+                null, null)) {
+            if (c != null) while (c.moveToNext()) {
+                long id = c.getLong(0);
+                uris.add(android.content.ContentUris.withAppendedId(
+                        android.provider.MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id));
+                titles.add(c.getString(1) + " - " + c.getString(2));
+            }
+        }
+        if (uris.isEmpty()) throw new IllegalStateException("media_shuffle_no_tracks");
+        java.util.List<Integer> order = new java.util.ArrayList<>();
+        for (int i = 0; i < uris.size(); i++) order.add(i);
+        java.util.Collections.shuffle(order);
+        shuffleQueue = new java.util.ArrayList<>();
+        shuffleTitles = new java.util.ArrayList<>();
+        for (int i : order) { shuffleQueue.add(uris.get(i)); shuffleTitles.add(titles.get(i)); }
+        shuffleIndex = 0;
+        playShuffleAt(ctx, 0);
+        return ok("media_shuffle_all", true)
+                .put("track_count", shuffleQueue.size())
+                .put("title", shuffleTitles.get(0))
+                .put("verified", shufflePlayer != null && shufflePlayer.isPlaying())
+                .put("music_active_after", true);
+    }
+
+    private static synchronized void playShuffleAt(Context ctx, int index) throws Exception {
+        if (shufflePlayer != null) { shufflePlayer.release(); shufflePlayer = null; }
+        shuffleIndex = ((index % shuffleQueue.size()) + shuffleQueue.size())
+                % shuffleQueue.size();
+        android.media.MediaPlayer mp = new android.media.MediaPlayer();
+        mp.setAudioAttributes(new android.media.AudioAttributes.Builder()
+                .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                .setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC)
+                .build());
+        mp.setDataSource(ctx, shuffleQueue.get(shuffleIndex));
+        mp.setOnCompletionListener(done -> {
+            try { playShuffleAt(ctx.getApplicationContext(), shuffleIndex + 1); }
+            catch (Exception ignored) {}
+        });
+        mp.prepare();
+        mp.start();
+        shufflePlayer = mp;
+    }
+
+    private static synchronized JSONObject shuffleControl(Context ctx, String action,
+            boolean before) throws Exception {
+        switch (action) {
+            case "media_next": playShuffleAt(ctx, shuffleIndex + 1); break;
+            case "media_previous": playShuffleAt(ctx, shuffleIndex - 1); break;
+            case "media_pause": if (shufflePlayer.isPlaying()) shufflePlayer.pause(); break;
+            case "media_play": shufflePlayer.start(); break;
+            case "media_play_pause":
+                if (shufflePlayer.isPlaying()) shufflePlayer.pause();
+                else shufflePlayer.start();
+                break;
+            case "media_stop":
+                shufflePlayer.stop(); shufflePlayer.release(); shufflePlayer = null;
+                return ok(action, true).put("dispatched", true).put("verified", true)
+                        .put("music_active_before", before)
+                        .put("music_active_after", false);
+        }
+        return ok(action, true).put("dispatched", true).put("verified", true)
+                .put("title", shuffleTitles.get(shuffleIndex))
+                .put("track_count", shuffleQueue.size())
+                .put("music_active_before", before)
+                .put("music_active_after", shufflePlayer.isPlaying());
     }
 
     private interface StateCheck { boolean done(); }

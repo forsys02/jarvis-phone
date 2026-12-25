@@ -122,8 +122,8 @@ class _NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
 
-VERSION = "0.10.51"
-BLUEPRINT_VERSION = "0.10.63"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
+VERSION = "0.10.52"
+BLUEPRINT_VERSION = "0.10.64"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
 SPACE_VERSION = BLUEPRINT_VERSION  # 같은 값의 별칭
 PROTOCOL_VERSION = "1.0"  # APK-릴레이 규약. 메이저가 다르면 호환 불가
 UPDATE_MANIFEST_URL = os.environ.get(
@@ -679,7 +679,7 @@ MEDIA_ACTIONS = ("media_play_pause", "media_play", "media_pause",
                  "media_next", "media_previous", "media_stop",
                  "media_fast_forward", "media_rewind",
                  "media_volume_up", "media_volume_down",
-                 "media_volume_mute")
+                 "media_volume_mute", "media_shuffle_all")
 ALLOWED_ACTIONS = {"snapshot", "tap", "type", "search", "tap_best",
                    "scroll_find_tap", "scroll", "wait",
                    "wait_text", "wait_package", "back", "home", "open_app",
@@ -743,6 +743,7 @@ CAPABILITIES = {
         "notify": {"payload": {"text": "알림 문구"}},
         "media_play_pause/media_play/media_pause/media_next/media_previous/media_stop/media_fast_forward/media_rewind": "각종 미디어 버튼 시뮬레이션(KEYCODE_MEDIA_* DOWN/UP을 활성 미디어 세션으로 dispatch). payload 없음. 결과에 dispatched·verified·music_active_before/after. 활성 세션이 없으면 아무 일도 없을 수 있다. 관제 빠른 실행 버튼도 같은 액션을 작업 큐로 보내고 실행 결과까지 기다려 표시한다",
         "media_volume_up/media_volume_down/media_volume_mute": "미디어 볼륨 한 단계 올리기/내리기/음소거 토글(STREAM_MUSIC 직접 조절). payload 없음. 결과에 volume_before/after/max/percent",
+        "media_shuffle_all": "폰에 있는 모든 음악(MediaStore IS_MUSIC)을 셔플해 냥손이 직접 재생. payload 없음. 결과에 track_count·title·artist. 음악 읽기 권한(READ_MEDIA_AUDIO) 없으면 permission_needed로 실패하고 권한 화면을 연다. 관제 빠른 실행 음악셔플 버튼도 같은 액션",
         "settings_status": {"returns": "wifi/bluetooth/airplane/location/mobile_data/auto_rotate/screen_timeout/brightness 현재 값+write_settings_granted"},
         "screen_timeout_set": {"payload": {"seconds": "15~1800"}, "method": "직접 API(WRITE_SETTINGS 허용 필요, 없으면 허용 화면 열고 멈춤)"},
         "auto_rotate_on/off": "직접 API(WRITE_SETTINGS 필요)",
@@ -811,7 +812,7 @@ CAPABILITIES = {
         "pair_revoke_rotate": "POST /pair/revoke(기기 토큰=자기 페어링, 관리자 토큰+pair_id=해당 페어링)는 페어링·비밀·대기 작업·체크포인트를 삭제한다. POST /pair/rotate(기기 토큰)는 새 device_token과 rendezvous_secret을 발급하고 옛것을 즉시 무효화한다. GET /pairs·POST /pairs/cleanup은 관리자 전용(미claim 만료+90일 무접속 정리)",
         "e2e_envelope": "ChaCha20-Poly1305(RFC 8439) 봉투 {e2e:1,nonce:b64(12B),ct:b64(암호문+태그16)}. 키=SHA256(secret_bytes+b'nyangson-e2e-v1'), secret_bytes=rendezvous_secret hex 디코드(claim은 SHA256(pairing_secret utf8) 원본). AAD=(pair_id+'|'+direction) utf8, direction=task/result/hello/claim(rotate 응답은 hello). 폰이 X-Nyangson-E2E: 1로 폴링하면 작업 응답이 봉투, 결과/hello는 봉투로 보내고 응답도 봉투, claim은 e2e_claim=1이면 pairing_link의 s 비밀로 응답 암호화(봉투에 pair_id 동봉). 복호화 실패는 400, 평문 폴백 없음. 헤더 없는 옛 폰은 기존 평문 경로",
         "manifest_signature": "MANIFEST는 RSA-3072 PKCS#1 v1.5+SHA-256(RS256) 서명(signed_payload_b64/signature_b64/signature_alg/signing_key_fingerprint). 릴레이 자동업데이트와 bootstrap은 서명 검증 실패/누락 시 교체 거부하고 payload 안 값만 신뢰한다",
-        "retention": "결과는 Muse가 읽으면 즉시, 안 읽으면 result_ttl(기본 3600초) 뒤 삭제. 완료 작업 기록 7일, 체크포인트 pending 24시간/decided 1시간 뒤 삭제, 만료 미claim 페어링 자동 삭제. snapshot 결과는 저장 전 카드번호·주민번호 패턴 마스킹",
+        "retention": "결과는 첫 조회에서 지우지 않고(관제+Muse 이중 조회) result_ttl(기본 3600초) 뒤 삭제. 완료 작업 기록 7일, 체크포인트 pending 24시간/decided 1시간 뒤 삭제, 만료 미claim 페어링 자동 삭제. snapshot 결과는 저장 전 카드번호·주민번호 패턴 마스킹",
     },
     "connection": {
         "pairing": "pairing_link 한 번 탭/복사로 자동 연결, URL·코드 따로 입력 없음. 코드는 expires_at/expires_in 기준 10분·1회용: 관제판은 발급 즉시 유효기간 10분·남은 m:ss·만료 시각을 1초마다 갱신해 보여주고, 활성화(claim)되지 않은 채 만료되면 링크·코드·연결/복사 버튼·QR을 화면과 공간 상태에서 아예 제거해(공간 0, 복사·탭 불가) 다시 발급받게 한다. 새로고침·재방문 때도 만료 코드는 복원 금지. 활성화 완료된 페어링은 만료 표시 대상이 아니고 연결 상태 유지",
@@ -2261,9 +2262,11 @@ class Relay:
                     return None, (404, "task_not_found")
                 self._expire_locked(task)
                 if task["status"] in ("done", "failed", "expired"):
+                    # 결과는 첫 조회에서 지우지 않는다: 관제 UI와 Muse가
+                    # 같은 task를 각각 읽으면 두 번째 독자가 빈 결과를 받아
+                    # control-result가 안 돌아온 것처럼 보였다(2026-12-25).
+                    # 삭제는 result_ttl 뒤 _purge_old_results_locked가 한다.
                     public = self._public(task)
-                    if task["status"] in ("done", "failed"):
-                        self._purge_result_locked(task)
                     self.store.save_locked()
                     return public, None
                 left = deadline - _now()
@@ -3127,6 +3130,7 @@ box-shadow:0 8px 22px var(--accent-glow),inset 0 1px 0 rgba(255,255,255,.45)}
 <button class="quick" type="button" data-media="media_volume_down">🔉 볼륨−</button>
 <button class="quick" type="button" data-media="media_volume_mute">🔇 음소거</button>
 <button class="quick" type="button" data-media="media_volume_up">🔊 볼륨+</button>
+<button class="quick" type="button" data-media="media_shuffle_all">🔀 음악셔플</button>
 </div>
 <div class="muted" id="quickMsg" style="margin-top:8px"></div></section>
 <section class="card t-blue"><h2><span class="ic blue">🔗</span>한 번에 연결</h2>
@@ -3163,11 +3167,15 @@ function bridge(action,payload,timeoutMs){
     });
   }
   return Promise.race([call,new Promise(function(resolve,reject){
-    setTimeout(function(){reject(new Error("bridge_timeout"));},limit);
+    setTimeout(function(){
+      // 타임아웃 난 pending을 남기면 늦게 온 control-result가
+      // 죽은 Promise를 깨우고 큐가 쌓인다. 지우고 거부한다.
+      for(var k in pending)delete pending[k];
+      reject(new Error("bridge_timeout"));},limit);
   })]);
 }
 addEventListener("message",function(ev){
-  if(ev.source!==parent)return;
+  if(ev.source!==parent&&ev.source!==window)return;
   var m=ev.data||{};
   if(m.type==="nyangson-control-result"&&pending[m.id]){
     var p=pending[m.id];delete pending[m.id];
@@ -3272,7 +3280,7 @@ var MEDIA_LABELS={media_play_pause:"재생/일시정지",media_play:"재생",
   media_pause:"일시정지",media_next:"다음곡",media_previous:"이전곡",
   media_stop:"정지",media_fast_forward:"빨리감기",media_rewind:"되감기",
   media_volume_up:"볼륨+",media_volume_down:"볼륨−",
-  media_volume_mute:"음소거"};
+  media_volume_mute:"음소거",media_shuffle_all:"음악셔플"};
 function mediaButton(btn){
   var action=btn.getAttribute("data-media");
   var el=document.getElementById("quickMsg");
