@@ -1587,8 +1587,12 @@ public class HandService extends AccessibilityService {
 
             field.refresh();
             String after = str(field.getText());
+            // 전화번호처럼 하이픈 자동형식이 붙는 칸은 숫자만 비교한다.
+            String afterDigits = after.replaceAll("[^0-9]", "");
+            String valueDigits = value.replaceAll("[^0-9]", "");
             boolean verified = after.equals(newText)
-                    || (!value.isEmpty() && after.contains(value));
+                    || (!value.isEmpty() && after.contains(value))
+                    || (!valueDigits.isEmpty() && valueDigits.equals(afterDigits));
             if (!verified) throw new IllegalStateException("type_verify_failed");
 
             if (cachedEditable != null) cachedEditable.recycle();

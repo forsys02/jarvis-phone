@@ -73,7 +73,7 @@
   </div>
 
   <div class="card">
-    <a id="installBtn" class="big-btn" href="nyangson-0.11.16.apk">냥손 설치하기 (APK 다운로드)</a>
+    <a id="installBtn" class="big-btn" href="nyangson-0.11.19.apk">냥손 설치하기 (APK 다운로드)</a>
     <p class="meta" id="manifestMeta">버전 정보를 불러오는 중…</p>
   </div>
 
@@ -111,7 +111,7 @@
     <ul>
       <li>저장소: <a href="https://github.com/forsys02/jarvis-phone">github.com/forsys02/jarvis-phone</a></li>
       <li>앱 소스: 저장소의 <code>android/</code> · 릴레이 소스: <code>relay/relay.py</code></li>
-      <li>APK 파일: <code>docs/nyangson-0.11.16.apk</code> · 버전·SHA-256 해시: <code>docs/MANIFEST.json</code></li>
+      <li>APK 파일: <code>docs/nyangson-0.11.19.apk</code> · 버전·SHA-256 해시: <code>docs/MANIFEST.json</code></li>
       <li><b>MANIFEST 서명 지문(별도 게시):</b> RSA-3072, 공개키 DER SHA256 <code>25528c1463c93d5620cc378aa59ec54338780c44fd97060206018412a1dcdb1e</code>. 해시만으로는 같은 출처에서 MANIFEST와 APK가 함께 변조된 경우를 막지 못하므로, 서명을 이 지문으로 검증한 뒤 해시를 대조하세요. 재현 빌드 검증은 <code>tools/verify_apk.py</code> + 소스 재빌드 해시 비교 절차를 따릅니다.</li>
       <li>설치 페이지 소스: <code>docs/index.html</code>, <code>docs/install.html</code></li>
     </ul>
@@ -239,7 +239,7 @@ E2E도 처음에 말해줘: 작업·결과·snapshot은 페어링 비밀 기반 
     if (m.sha256) meta += ' · SHA-256 ' + m.sha256;
     document.getElementById('manifestMeta').textContent = meta;
   }).catch(() => {
-    document.getElementById('manifestMeta').textContent = 'APK 버전 0.11.16';
+    document.getElementById('manifestMeta').textContent = 'APK 버전 0.11.19';
   });
   document.getElementById('copyBtn').addEventListener('click', function () {
     var text = document.getElementById('promptText').textContent.trim();

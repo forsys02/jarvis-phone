@@ -109,12 +109,12 @@ class RelayTest(unittest.TestCase):
             self.relay.admin_token = None
         self.assertEqual(status, 200)
         self.assertTrue(body["ok"])
-        self.assertEqual(body["version"], "0.10.60")
-        self.assertEqual(body["blueprint_version"], "0.10.72")
-        self.assertEqual(body["space_prompt_version"], "0.10.72")
+        self.assertEqual(body["version"], "0.10.61")
+        self.assertEqual(body["blueprint_version"], "0.10.73")
+        self.assertEqual(body["space_prompt_version"], "0.10.73")
         self.assertTrue(body["update_manifest_url"].endswith("/MANIFEST.json"))
         cap = body["capabilities"]
-        self.assertEqual(cap["catalog_version"], "0.10.72")
+        self.assertEqual(cap["catalog_version"], "0.10.73")
         for group in ("screen", "system", "routines"):
             self.assertIn(group, cap)
         self.assertIn("search", cap["screen"])
@@ -2019,6 +2019,50 @@ class UnknownActionForwardingTest(unittest.TestCase):
             _compiled, err = relay_mod.compile_program(
                 {"steps": [{"action": a, "payload": {}}]})
             self.assertIsNotNone(err, a)
+
+    def test_expect_texts_and_branches_compile(self):
+        # 눈감고 귀열고(Unix expect): 패턴 목록 + 먼저 감지된 것 분기.
+        compiled, err = relay_mod.compile_program({"steps": [
+            {"action": "open_app", "payload": {
+                "package": "kr.co.azsmart.apartner",
+                "expect_texts": ["방문차량"],
+                "expect_branches": [
+                    {"text": "오늘 그만 보기", "steps": [
+                        {"action": "tap", "payload": {
+                            "label": "오늘 그만 보기",
+                            "expect_texts": ["방문차량"]}}]},
+                ]}}]})
+        self.assertIsNone(err)
+        payload = compiled["steps"][0]["payload"]
+        self.assertEqual(payload["expect_mode"], "any")
+        self.assertIn("오늘 그만 보기", payload["expect_texts"])
+        self.assertEqual(
+            payload["expect_branches"][0]["steps"][0]["action"], "tap")
+        # XML 문자열 형태도 정규화된다.
+        compiled, err = relay_mod.compile_program(
+            {"steps": [{"action": "tap", "payload": {
+                "label": "예약하기",
+                "expect_texts": "완료되었습니다|방문예약내역",
+                "expect_mode": "any"}}]})
+        self.assertIsNone(err)
+        self.assertEqual(compiled["steps"][0]["payload"]["expect_texts"],
+                         ["완료되었습니다", "방문예약내역"])
+        # 잘못된 모드/분기 거부.
+        _c, err = relay_mod.compile_program(
+            {"steps": [{"action": "tap", "payload": {
+                "label": "x", "expect_mode": "sometimes"}}]})
+        self.assertEqual(err, "bad_expect_mode")
+        _c, err = relay_mod.compile_program(
+            {"steps": [{"action": "tap", "payload": {
+                "label": "x", "expect_branches": [
+                    {"text": "y", "steps": [
+                        {"action": "screenshot", "payload": {}}]}]}}]})
+        self.assertIsNotNone(err)
+        # 분기 안 위험 라벨도 가드에 걸린다.
+        self.assertIsNotNone(self.check("tap", {
+            "label": "확인",
+            "expect_branches": [{"text": "결제", "steps": [
+                {"action": "tap", "payload": {"label": "결제하기"}}]}]}))
 
     def test_routine_storage_stays_known_only(self):
         routine = {"id": "r1", "name": "x",

@@ -1,6 +1,6 @@
-# 냥손 자비스 — 설계도 (단계1, 관제 안내 0.10.72)
+# 냥손 자비스 — 설계도 (단계1, 관제 안내 0.10.73)
 
-구성요소 버전 — APK **0.11.16** · 릴레이 **0.10.60** · 관제 공간 안내 **0.10.72** · 프로토콜 **1.0**. 숫자는 서로 같을 필요가 없고 바뀐 것만 올린다. 관제 메뉴 안내는 안내 버전이 바뀔 때만 공간을 갱신한다.
+구성요소 버전 — APK **0.11.19** · 릴레이 **0.10.61** · 관제 공간 안내 **0.10.73** · 프로토콜 **1.0**. 숫자는 서로 같을 필요가 없고 바뀐 것만 올린다. 관제 메뉴 안내는 안내 버전이 바뀔 때만 공간을 갱신한다.
 버전 원본은 루트 `versions.json`, 전파는 `tools/sync_versions.py`다. 최신 대조는 서명 검증된 `docs/MANIFEST.json`의 구성요소별 필드와 관리자 토큰으로 로컬 조회한 릴레이 상태로 한다(공개 health는 최소 정보만). 표시가 뒤처져 보여도 APK 해시가 일치하면 그 APK로 진행하고, 멈추는 경우는 MANIFEST와 APK 해시가 서로 다를 때만이다.
 
 폰+Muse만으로 폰을 맡기는 하이브리드 구조의 단계1 설계도.
@@ -377,7 +377,7 @@ python3 ~/.config/nyangson/diagnose.py
 - E2E 봉투 암호화는 터널 구간 평문을 막지만 릴레이 VM은 복호화 위치라 VM 운영자/Muse는 내용을 본다. 비밀번호·토큰을 작업 payload에 넣지 않는다.
 
 
-## 기능 카탈로그 — 관제 Muse는 여기서 확인 (0.10.72)
+## 기능 카탈로그 — 관제 Muse는 여기서 확인 (0.10.73)
 
 관제 공간/Muse는 기억이나 옛 프롬프트로 기능을 추측하지 않는다. 작업 전
 관리자 토큰으로 로컬 릴레이(127.0.0.1)를 조회하면 `capabilities`에(공개 health에는 상세 없음) 실제 제공 기능이 전부 들어 있다:
@@ -448,6 +448,16 @@ elapsed_ms로 구간 확인. 공간 상태 카드에는 [기능 확인]으로 �
   ③ expect 신호: 단계마다 expect_text/expect_absent_text/expect_package를
   이벤트로 기다리고, 신호가 곧 검증이라 snapshot 왕복 없이 다음 단계로 간다.
   if_package 단계는 창이 다르면 건너뛴다.
+  ③-1 눈감고 귀열고(Unix expect semantics): 정상 경로는 덤프 없이 예측
+  실행으로 달리고, 단계마다 다음 분기에 나올 글자를 expect_texts
+  (any=하나라도|all=전부)로 적어두고 접근성 이벤트로 감지 즉시 진행한다.
+  expect_branches는 패턴 중 먼저 감지된 것의 steps만 실행하고 원래
+  흐름으로 돌아온다(광고→오늘 그만 보기, 업데이트 팝업→업데이트 진행).
+  제한 시간 안에 안 나오면 타임아웃 분기: 예외 루틴 먼저, 그래도 안 되면
+  그때만 checkpoint로 snapshot/diff를 올려 뇌를 호출한다. program_run
+  기본 observe=none이라 정상 경로에서는 화면 전체를 보내지 않고 단계별
+  elapsed_ms·matched_texts·branch_text만 남는다. 예제:
+  examples/apartner-guest-parking-program.py
   ④ snapshot 모드: full/compact/touchable/diff/summary, 우선순위 절단
   (포커스·입력·클릭·하단 버튼이 살아남음), touchable 목록(라벨·역할·좌표),
   generation/screen_hash/captured_at 동봉. 낡은 generation 탭은 거부한다.

@@ -122,8 +122,8 @@ class _NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
 
-VERSION = "0.10.60"
-BLUEPRINT_VERSION = "0.10.72"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
+VERSION = "0.10.61"
+BLUEPRINT_VERSION = "0.10.73"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
 SPACE_VERSION = BLUEPRINT_VERSION  # 같은 값의 별칭
 PROTOCOL_VERSION = "1.0"  # APK-릴레이 규약. 메이저가 다르면 호환 불가
 UPDATE_MANIFEST_URL = os.environ.get(
@@ -834,9 +834,10 @@ CAPABILITIES = {
         "xml": "DOCTYPE/ENTITY 금지, 64KB·50단계 상한. step 속성 중 action/on_error 외는 payload가 되고 true/false/정수는 형 변환된다. Tasker XML 원본은 직접 실행하지 않고 Muse가 이 명령집합으로 변환한다",
     },
     "speed_rules_for_muse": [
-        "단계마다 snapshot 왕복 금지: batch 최대 50단계 한큐 + observe=diff + expect 신호로 완결",
+        "눈감고 귀열고: 정상 경로는 덤프 없이 예측 실행, 단계마다 다음 분기에 나올 글자를 expect_texts(any=하나라도|all=전부)로 적어두고 접근성 이벤트로 감지 즉시 진행. 제한 시간 안에 안 나오면 그때만 예외 루틴->checkpoint(snapshot/diff+뇌 호출). program_run 기본 observe=none이라 정상 경로에서는 화면 전체를 보내지 않는다",
+        "단계마다 snapshot 왕복 금지: batch 최대 50단계 한큐 + expect 신호로 완결, observe는 필요할 때만 명시",
         "검색은 search, 후보 선택은 tap_best/scroll_find_tap으로 폰 안에서 끝내기",
-        "고정 sleep 대신 wait_text/wait_package/expect_* 이벤트 대기",
+        "고정 sleep 대신 wait_text/wait_package/expect_* 이벤트 대기(wait에 expect가 있으면 고정 대기는 건너뜀)",
         "snapshot은 diff/compact/touchable 먼저, full은 필요할 때만",
         "결과·체크포인트는 ?timeout=10 롱폴링, 짧은 폴링 금지",
         "실패하면 실패 지점 관찰로 그 단계부터 이어가기, 전체 재실행 금지",
@@ -997,6 +998,53 @@ def compile_program(raw, max_steps=PROGRAM_MAX_STEPS):
             return None, "bad_on_error"
         payload = dict(payload)
         payload["on_error"] = on_error
+        # 눈감고 귀열고 expect 정규화: expect_texts 목록(하나/전부).
+        # XML에서는 expect_texts="글자1|글자2" 문자열로 온다.
+        raw_texts = payload.get("expect_texts")
+        if raw_texts is not None:
+            if isinstance(raw_texts, str):
+                texts = [t.strip() for t in raw_texts.split("|") if t.strip()]
+            elif isinstance(raw_texts, list):
+                texts = [str(t).strip() for t in raw_texts if str(t).strip()]
+            else:
+                return None, "bad_expect_texts"
+            if not 1 <= len(texts) <= 8 or any(len(t) > 100 for t in texts):
+                return None, "bad_expect_texts"
+            payload["expect_texts"] = texts
+        mode = str(payload.get("expect_mode", "") or "")
+        if mode and mode not in ("any", "all"):
+            return None, "bad_expect_mode"
+        if mode:
+            payload["expect_mode"] = mode
+        # Unix expect 분기: 패턴 중 먼저 감지된 것의 steps 실행.
+        branches = payload.get("expect_branches")
+        if branches is not None:
+            if not isinstance(branches, list) or not 1 <= len(branches) <= 4:
+                return None, "bad_expect_branches"
+            clean_branches = []
+            texts = list(payload.get("expect_texts") or [])
+            for b in branches:
+                if not isinstance(b, dict):
+                    return None, "bad_expect_branches"
+                b_text = str(b.get("text", "") or "").strip()
+                b_steps = b.get("steps")
+                if (not b_text or len(b_text) > 100
+                        or not isinstance(b_steps, list)
+                        or not 1 <= len(b_steps) <= 5):
+                    return None, "bad_expect_branches"
+                sub, err = compile_program(
+                    {"format": PROGRAM_FORMAT, "id": pid,
+                     "on_error": on_error, "steps": b_steps},
+                    max_steps=5)
+                if err:
+                    return None, err
+                clean_branches.append({"text": b_text,
+                                       "steps": sub["steps"]})
+                if b_text not in texts:
+                    texts.append(b_text)
+            payload["expect_branches"] = clean_branches
+            payload["expect_texts"] = texts
+            payload.setdefault("expect_mode", "any")
         out_steps.append({"action": action, "payload": payload,
                           "on_error": on_error})
     return {"format": PROGRAM_FORMAT, "id": pid,
@@ -1902,6 +1950,20 @@ class Relay:
                 if err:
                     return err
             return None
+        # expect 분기 단계도 같은 위험 가드를 통과해야 한다.
+        branches = payload.get("expect_branches")
+        if isinstance(branches, list):
+            for b in branches:
+                if not isinstance(b, dict):
+                    return "bad_expect_branches"
+                for st in b.get("steps") or []:
+                    if not isinstance(st, dict):
+                        return "bad_expect_branches"
+                    err = cls._danger_check(
+                        str(st.get("action", "")),
+                        st.get("payload") or {})
+                    if err:
+                        return err
         if action == "tap":
             text = " ".join(str(payload.get(k, "")) for k in
                             ("label", "text", "target", "content_description"))
@@ -2265,9 +2327,11 @@ class Relay:
         danger = self._danger_check(action, payload)
         if not danger and action == "program_run":
             compiled, _err = compile_program(payload.get("program"))
+            # 눈감고 귀열고: 정상 경로에서는 화면을 보내지 않는다.
+            # observe를 명시했을 때만 관찰을 싣고, 예외는 checkpoint가 맡는다.
             payload = {"program": compiled, "steps": compiled["steps"],
                        "program_id": compiled["id"],
-                       "observe": payload.get("observe", "diff")}
+                       "observe": payload.get("observe", "none")}
         if not danger and action == "routine_create":
             routine = (payload.get("routine") or {})
             if routine.get("steps") is None and routine.get("program") is not None:

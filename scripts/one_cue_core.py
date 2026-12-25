@@ -108,6 +108,19 @@ def classify_exception(visible_labels, package=""):
         return "popup"
     return "none"
 
+def expect_step(action, expect_texts, expect_mode="any",
+                expect_timeout_ms=8000, **kw):
+    """눈감고 귀열고 단계: 다음 분기에 나올 글자를 미리 적어두고
+    감지되면 즉시 넘어간다. 고정 sleep 없음. 타임아웃이면 예외
+    루틴 -> checkpoint(그때만 snapshot/diff + 뇌 호출)로 간다."""
+    texts = [str(t).strip() for t in expect_texts if str(t).strip()]
+    if not 1 <= len(texts) <= 8:
+        raise ValueError("expect_texts 1~8개")
+    if expect_mode not in ("any", "all"):
+        raise ValueError("expect_mode any|all")
+    return step(action, expect_texts=texts, expect_mode=expect_mode,
+                expect_timeout_ms=int(expect_timeout_ms), **kw)
+
 def exception_resolve_step(max_rounds=3):
     """예외 루틴 한 단계. 앱 열기 직후/예상 화면 게이트 앞에 끼워 넣으면
     광고팝업·권한 창을 뇌 왕복 없이 치운다. 처리할 게 없으면

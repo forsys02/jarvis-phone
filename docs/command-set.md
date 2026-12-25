@@ -55,6 +55,32 @@ screen_off(화면 끄기)도 허용한다(취침 루틴). 릴레이가 모르는
 뒤 단계는 꺼진 화면에서 실패한다. 잠금 해제는 사람 몫이라 screen_on은 없다.
 구매·결제·삭제·송금·비밀번호·인증번호 가드는 릴레이+APK 양쪽 그대로다.
 
+## 눈감고 귀열고 (Unix expect semantics)
+
+리눅스 expect(spawn/send/expect)의 검증된 방식을 그대로 가져온다.
+정상 경로는 덤프 없이 예측 실행으로 달리고, 단계마다 다음 분기에
+나올 글자를 패턴으로 적어둔다:
+
+- `expect_texts`: 패턴 목록(최대 8개). `expect_mode=any`(기본)면
+  하나라도 감지되는 즉시, `all`이면 전부 감지돼야 다음 단계로 간다.
+  XML에서는 `expect_texts="글자1|글자2"` 문자열로 쓴다.
+- `expect_branches`: `[{text, steps}]` — 패턴 중 **먼저 감지된**
+  것의 steps만 실행하고 원래 흐름으로 돌아온다(광고 팝업이면
+  「오늘 그만 보기」 탭, 업데이트 팝업이면 업데이트 진행 같은 분기).
+  분기 단계도 각자 expect를 가질 수 있고 위험 가드를 똑같이 통과한다.
+- 감지는 접근성 이벤트(generation)로 한다. 고정 sleep은 없고,
+  `wait` 단계에 expect가 있으면 고정 대기를 건너뛴다.
+- 제한 시간(`expect_timeout_ms`) 안에 아무 패턴도 안 나오면
+  타임아웃 분기: 예외 루틴을 먼저 시도하고, 그래도 안 되면 그때만
+  checkpoint로 snapshot/diff를 올려 뇌(Muse)를 호출한다.
+- 정상 경로에서는 화면 전체를 릴레이/VM으로 보내지 않는다.
+  `program_run` 기본 `observe=none`이고, 단계별 `elapsed_ms`와
+  감지된 패턴(`matched_texts`/`branch_text`)만 결과에 남는다.
+
+예제: `examples/apartner-guest-parking-program.py` (아파트너
+방문차량 예약. 개인 값은 인자만, 예약하기→완료되었습니다,
+취소→취소하시겠어요 분기 포함).
+
 ## 예외 루틴 (뇌 호출 전 자동 분기)
 
 예상 화면이 안 나오는 이유는 대부분 광고팝업이나 권한 창이다. 그래서

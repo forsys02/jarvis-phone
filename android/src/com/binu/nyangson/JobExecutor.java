@@ -120,7 +120,10 @@ final class JobExecutor {
                 throw new IllegalArgumentException("bad_observe: " + observe);
             }
             job.put("observe", observe);
-        } else if ("batch".equals(action) || "program_run".equals(action)) {
+        } else if ("program_run".equals(action)) {
+            // 눈감고 귀열고: 정상 경로에서는 화면을 보내지 않는다.
+            job.put("observe", "none");
+        } else if ("batch".equals(action)) {
             job.put("observe", "diff");
         } else if (action.equals("tap") || action.equals("type")
                 || action.equals("search") || action.equals("tap_best")
@@ -598,6 +601,80 @@ final class JobExecutor {
         // generation(낡은 snapshot 탭 방지).
         String expectText = payload.optString("expect_text", "").trim();
         if (!expectText.isEmpty()) step.put("expect_text", expectText);
+        // 눈감고 귀열고: 다음 분기에 나올 글자 목록. any=하나라도 감지되면
+        // 즉시 진행, all=전부 감지돼야 진행. XML에서는 "글자1|글자2" 문자열.
+        JSONArray expectTexts = payload.optJSONArray("expect_texts");
+        if (expectTexts == null && payload.has("expect_texts")) {
+            expectTexts = new JSONArray();
+            for (String t : payload.optString("expect_texts", "").split("\\|")) {
+                if (!t.trim().isEmpty()) expectTexts.put(t.trim());
+            }
+        }
+        if (expectTexts != null && expectTexts.length() > 0) {
+            if (expectTexts.length() > 8) {
+                throw new IllegalArgumentException("bad_expect_texts");
+            }
+            JSONArray clean = new JSONArray();
+            for (int i = 0; i < expectTexts.length(); i++) {
+                String t = expectTexts.optString(i, "").trim();
+                if (t.isEmpty() || t.length() > 100) {
+                    throw new IllegalArgumentException("bad_expect_texts");
+                }
+                clean.put(t);
+            }
+            step.put("expect_texts", clean);
+        }
+        String expectMode = payload.optString("expect_mode", "").trim();
+        if (!expectMode.isEmpty()) {
+            if (!expectMode.equals("any") && !expectMode.equals("all")) {
+                throw new IllegalArgumentException("bad_expect_mode");
+            }
+            step.put("expect_mode", expectMode);
+        }
+        // Unix expect semantics: 패턴 목록 중 먼저 감지된 것으로 분기한다.
+        // expect_branches=[{text, steps:[...]}] — 감지된 text의 steps를
+        // 실행하고 원래 흐름으로 돌아온다. 아무 패턴도 제한 시간 안에
+        // 안 나오면 expect_timeout -> 예외 루틴 -> checkpoint(뇌 호출).
+        JSONArray branches = payload.optJSONArray("expect_branches");
+        if (branches != null && branches.length() > 0) {
+            if (branches.length() > 4) {
+                throw new IllegalArgumentException("bad_expect_branches");
+            }
+            JSONArray cleanBranches = new JSONArray();
+            JSONArray texts = step.optJSONArray("expect_texts");
+            if (texts == null) texts = new JSONArray();
+            for (int i = 0; i < branches.length(); i++) {
+                JSONObject b = branches.optJSONObject(i);
+                if (b == null) throw new IllegalArgumentException("bad_expect_branches");
+                String bText = b.optString("text", "").trim();
+                JSONArray bSteps = b.optJSONArray("steps");
+                if (bText.isEmpty() || bText.length() > 100
+                        || bSteps == null || bSteps.length() == 0
+                        || bSteps.length() > 5) {
+                    throw new IllegalArgumentException("bad_expect_branches");
+                }
+                JSONArray cleanSteps = new JSONArray();
+                for (int j = 0; j < bSteps.length(); j++) {
+                    JSONObject bs = bSteps.optJSONObject(j);
+                    if (bs == null) {
+                        throw new IllegalArgumentException("bad_expect_branches");
+                    }
+                    JSONObject bp = bs.optJSONObject("payload");
+                    cleanSteps.put(stepFor(bs.optString("action", ""),
+                            bp == null ? new JSONObject() : bp));
+                }
+                cleanBranches.put(new JSONObject()
+                        .put("text", bText).put("steps", cleanSteps));
+                boolean seen = false;
+                for (int k = 0; k < texts.length(); k++) {
+                    if (bText.equals(texts.optString(k, ""))) seen = true;
+                }
+                if (!seen) texts.put(bText);
+            }
+            step.put("expect_branches", cleanBranches);
+            step.put("expect_texts", texts);
+            if (!step.has("expect_mode")) step.put("expect_mode", "any");
+        }
         String expectAbsent = payload.optString("expect_absent_text", "").trim();
         if (!expectAbsent.isEmpty()) step.put("expect_absent_text", expectAbsent);
         String expectPkg = payload.optString("expect_package", "").trim();
@@ -730,6 +807,8 @@ final class JobExecutor {
                             job.optString("routine_id", ""));
                     // expect: 다음 화면 신호를 이벤트로 기다린다.
                     expect = awaitExpect(hand, step, stop);
+                    runExpectBranch(ctx, hand, step, expect, stop,
+                            job.optString("routine_id", ""));
                 } catch (Exception e) {
                     // 명령집합 예외 정책: checkpoint면 Muse를 호출해
                     // 판단(continue/branch/stop)을 받고, continue면 다음
@@ -788,6 +867,10 @@ final class JobExecutor {
                                             job.optString("routine_id", ""));
                             if (!expectOnly) {
                                 retryExpect = awaitExpect(hand, step, stop);
+                            }
+                            if (retryExpect != null) {
+                                runExpectBranch(ctx, hand, step, retryExpect,
+                                        stop, job.optString("routine_id", ""));
                             }
                             retry.put("recovered", "exception:"
                                     + exceptionInfo.optString("kind", ""));
@@ -957,13 +1040,29 @@ final class JobExecutor {
         }
     }
 
-    /** expect_text/expect_absent_text/expect_package를 이벤트로 기다린다. */
+    /**
+     * 눈감고 귀열고 expect: expect_text/expect_texts(any|all)/
+     * expect_absent_text/expect_package를 접근성 이벤트로 기다린다.
+     * 정상 경로에서는 화면을 어디로도 보내지 않고, 감지 즉시 다음 단계로
+     * 넘어간다. 타임아웃이면 expect_timeout 예외가 되어 예외 루틴 ->
+     * checkpoint(그때만 snapshot/diff + 뇌 호출)로 간다.
+     */
     private static JSONObject awaitExpect(HandService hand, JSONObject step,
                                           StopCheck stop) throws Exception {
-        String text = step.optString("expect_text", "");
+        java.util.List<String> texts = new java.util.ArrayList<>();
+        String single = step.optString("expect_text", "");
+        if (!single.isEmpty()) texts.add(single);
+        JSONArray arr = step.optJSONArray("expect_texts");
+        if (arr != null) {
+            for (int i = 0; i < arr.length(); i++) {
+                String t = arr.optString(i, "").trim();
+                if (!t.isEmpty() && !texts.contains(t)) texts.add(t);
+            }
+        }
+        String mode = step.optString("expect_mode", "any");
         String absent = step.optString("expect_absent_text", "");
         String pkg = step.optString("expect_package", "");
-        if (text.isEmpty() && absent.isEmpty() && pkg.isEmpty()) return null;
+        if (texts.isEmpty() && absent.isEmpty() && pkg.isEmpty()) return null;
         if (hand == null) throw new IllegalStateException("expect_needs_accessibility");
         long timeout = step.has("expect_timeout_ms")
                 ? step.optLong("expect_timeout_ms", 5000) : 5000;
@@ -971,24 +1070,74 @@ final class JobExecutor {
         long deadline = started + timeout;
         while (true) {
             if (stop.stopped()) throw new IllegalStateException("stopped_by_user");
-            boolean okText = text.isEmpty() || hand.hasText(text, false);
+            JSONArray matched = new JSONArray();
+            for (String t : texts) {
+                if (hand.hasText(t, false)) matched.put(t);
+            }
+            boolean okText = texts.isEmpty()
+                    || ("all".equals(mode)
+                            ? matched.length() == texts.size()
+                            : matched.length() > 0);
             boolean okAbsent = absent.isEmpty() || !hand.hasText(absent, false);
             boolean okPkg = pkg.isEmpty() || pkg.equals(hand.currentPackage());
             if (okText && okAbsent && okPkg) {
                 JSONObject o = new JSONObject();
                 o.put("ok", true);
                 o.put("elapsed_ms", System.currentTimeMillis() - started);
-                if (!text.isEmpty()) o.put("text", text);
+                o.put("mode", mode);
+                o.put("matched_texts", matched);
                 if (!pkg.isEmpty()) o.put("package", pkg);
                 return o;
             }
             long left = deadline - System.currentTimeMillis();
             if (left <= 0) {
-                throw new IllegalStateException("expect_timeout: text=" + text
-                        + " absent=" + absent + " package=" + pkg
+                throw new IllegalStateException("expect_timeout: texts=" + texts
+                        + " mode=" + mode + " absent=" + absent
+                        + " package=" + pkg
                         + " current=" + hand.currentPackage());
             }
             hand.awaitGeneration(hand.generation(), Math.min(left, 250));
+        }
+    }
+
+    /**
+     * Unix expect 분기 실행: 먼저 감지된 패턴의 steps만 실행한다.
+     * 분기 단계도 각자 expect를 가질 수 있고, 실패하면 예외로 올라가
+     * 예외 루틴 -> checkpoint(뇌 호출)로 간다.
+     */
+    private static void runExpectBranch(Context ctx, HandService hand,
+            JSONObject step, JSONObject expect, StopCheck stop,
+            String routineId) throws Exception {
+        if (expect == null) return;
+        JSONArray branches = step.optJSONArray("expect_branches");
+        JSONArray matched = expect.optJSONArray("matched_texts");
+        if (branches == null || matched == null) return;
+        for (int i = 0; i < branches.length(); i++) {
+            JSONObject b = branches.getJSONObject(i);
+            String bText = b.optString("text", "");
+            boolean hit = false;
+            for (int k = 0; k < matched.length(); k++) {
+                if (bText.equals(matched.optString(k, ""))) hit = true;
+            }
+            if (!hit) continue;
+            long started = System.currentTimeMillis();
+            JSONArray bSteps = b.optJSONArray("steps");
+            JSONArray results = new JSONArray();
+            for (int j = 0; j < bSteps.length(); j++) {
+                JSONObject bs = bSteps.getJSONObject(j);
+                JSONObject br = runStep(ctx, hand,
+                        bs.optString("action", ""), bs, stop, routineId);
+                JSONObject bExpect = awaitExpect(hand, bs, stop);
+                runExpectBranch(ctx, hand, bs, bExpect, stop, routineId);
+                if (bExpect != null) br.put("expect", bExpect);
+                br.put("action", bs.optString("action", ""));
+                results.put(br);
+            }
+            expect.put("branch_text", bText);
+            expect.put("branch_steps", results);
+            expect.put("branch_elapsed_ms",
+                    System.currentTimeMillis() - started);
+            return;  // 먼저 감지된 패턴 하나만 (Unix expect)
         }
     }
 
@@ -1323,6 +1472,15 @@ final class JobExecutor {
             case "open_app":
                 return hand.openApp(step.optString("pkg", ""));
             case "wait": {
+                // expect 신호가 있으면 고정 sleep은 건너뛴다(귀열고 대기).
+                boolean hasExpect = !step.optString("expect_text", "").isEmpty()
+                        || step.optJSONArray("expect_texts") != null
+                        || !step.optString("expect_absent_text", "").isEmpty()
+                        || !step.optString("expect_package", "").isEmpty();
+                if (hasExpect) {
+                    return ok(true).put("waited_ms", 0)
+                            .put("skipped_fixed_wait", true);
+                }
                 long ms = Math.min(Math.max(step.optLong("ms", 1000), 0), MAX_WAIT_MS);
                 sleepInterruptible(ms, stop);
                 return ok(true).put("waited_ms", ms);
@@ -1379,9 +1537,10 @@ final class JobExecutor {
         // (snapshot은 요약/마스킹·민감 앱 차단이 적용된 것만 올라간다).
         RelayClient client = new RelayClient(Config.relayUrl(ctx), Config.deviceToken(ctx),
                 Config.pairId(ctx), Config.appVersion(ctx));
+        // 예외에서만 화면을 올린다. diff라 바뀐 부분 중심으로 가볍다.
         JSONObject snapshot = hand == null ? null : (InstallMode.active(ctx)
                 ? installModeSnapshot(ctx, hand, false)
-                : hand.snapshot("compact", 0));
+                : hand.snapshot("diff", 0));
         String cpId = client.postCheckpoint(routineId, question, snapshot);
         out.put("checkpoint_id", cpId);
         long deadline = System.currentTimeMillis() + timeoutSec * 1000L;
