@@ -68,7 +68,7 @@ final class JobExecutor {
         if (payload == null) payload = new JSONObject();
 
         JSONArray steps = new JSONArray();
-        if ("batch".equals(action)) {
+        if ("batch".equals(action) || "program_run".equals(action)) {
             JSONArray raw = payload.optJSONArray("steps");
             if (raw == null || raw.length() == 0) {
                 throw new IllegalArgumentException("batch_needs_steps");
@@ -78,8 +78,11 @@ final class JobExecutor {
             for (int i = 0; i < raw.length(); i++) {
                 JSONObject item = raw.getJSONObject(i);
                 String stepAction = item.optString("action", "").trim();
-                if ("batch".equals(stepAction)) {
-                    throw new SecurityException("nested_batch_not_allowed");
+                if ("batch".equals(stepAction) || "program_run".equals(stepAction)
+                        || stepAction.startsWith("routine_")
+                        || stepAction.startsWith("file_")
+                        || stepAction.startsWith("adb_")) {
+                    throw new SecurityException("program_action_not_allowed: " + stepAction);
                 }
                 if (allowed != null && allowed.length() > 0
                         && !contains(allowed, stepAction)) {
@@ -109,7 +112,7 @@ final class JobExecutor {
                 throw new IllegalArgumentException("bad_observe: " + observe);
             }
             job.put("observe", observe);
-        } else if ("batch".equals(action)) {
+        } else if ("batch".equals(action) || "program_run".equals(action)) {
             job.put("observe", "diff");
         } else if (action.equals("tap") || action.equals("type")
                 || action.equals("search") || action.equals("tap_best")
@@ -121,6 +124,10 @@ final class JobExecutor {
             job.put("expires_at", expires < 10_000_000_000L ? expires * 1000L : expires);
         }
         job.put("steps", steps);
+        if ("program_run".equals(action)) {
+            job.put("program_id", payload.optString("program_id", "program"));
+            job.put("routine_id", "program:" + payload.optString("program_id", "program"));
+        }
         return job;
     }
 
@@ -513,6 +520,14 @@ final class JobExecutor {
         if (!ifPkg.isEmpty()) step.put("if_package", ifPkg);
         if (payload.has("generation")) step.put("generation", payload.optLong("generation", -1));
         if (payload.optBoolean("allow_stale", false)) step.put("allow_stale", true);
+        String onError = payload.optString("on_error", "").trim();
+        if (!onError.isEmpty()) {
+            if (!onError.equals("checkpoint") && !onError.equals("stop")
+                    && !onError.equals("continue")) {
+                throw new IllegalArgumentException("bad_on_error");
+            }
+            step.put("on_error", onError);
+        }
         return step;
     }
 
@@ -626,17 +641,47 @@ final class JobExecutor {
                 long genBefore = hand == null ? 0 : hand.generation();
                 long stepStartedAt = System.currentTimeMillis();
                 JSONObject r;
+                JSONObject expect = null;
                 try {
                     r = runStep(ctx, hand, action, step, stop,
                             job.optString("routine_id", ""));
+                    // expect: 다음 화면 신호를 이벤트로 기다린다.
+                    expect = awaitExpect(hand, step, stop);
                 } catch (Exception e) {
-                    result.put("failed_step", i);
-                    result.put("failed_action", action);
-                    throw e;
+                    // 명령집합 예외 정책: checkpoint면 Muse를 호출해
+                    // 판단(continue/branch/stop)을 받고, continue면 다음
+                    // 단계로, stop(기본 batch)이면 중단한다. 위험 가드
+                    // 거부와 사용자 중단은 정책으로 우회하지 않는다.
+                    String onError = step.optString("on_error", "stop");
+                    String msg = String.valueOf(e.getMessage());
+                    boolean hardStop = "checkpoint".equals(action)
+                            || msg.startsWith("stopped_by_user")
+                            || msg.contains("danger") || msg.contains("guard")
+                            || msg.contains("sensitive_confirmation")
+                            || msg.contains("feature_disabled")
+                            || msg.contains("permission_only_this_time");
+                    if (hardStop || "stop".equals(onError)) {
+                        result.put("failed_step", i);
+                        result.put("failed_action", action);
+                        throw e;
+                    }
+                    r = new JSONObject();
+                    r.put("ok", false);
+                    r.put("error", e.getClass().getSimpleName() + ": " + msg);
+                    r.put("recovered", onError);
+                    if ("checkpoint".equals(onError)) {
+                        JSONObject cpStep = new JSONObject();
+                        cpStep.put("action", "checkpoint");
+                        cpStep.put("question", "명령집합 단계 " + i + " (" + action
+                                + ") 실패: " + msg
+                                + " — 화면을 보고 continue(다음 단계)/branch(대체 단계)/stop 중 판단");
+                        cpStep.put("timeout_seconds", 120);
+                        cpStep.put("on_timeout", "stop_and_report");
+                        JSONObject cp = checkpoint(ctx, hand, cpStep, stop,
+                                job.optString("routine_id", ""));
+                        r.put("checkpoint", cp);
+                    }
                 }
-                // expect: 다음 화면 신호를 이벤트로 기다린다. 신호가 곧 검증이라
-                // snapshot 왕복 없이 다음 단계로 간다.
-                JSONObject expect = awaitExpect(hand, step, stop);
                 if (expect != null) r.put("expect", expect);
                 if (permissionAuto != null) {
                     r.put("permission_auto", permissionAuto);

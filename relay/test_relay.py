@@ -109,12 +109,12 @@ class RelayTest(unittest.TestCase):
             self.relay.admin_token = None
         self.assertEqual(status, 200)
         self.assertTrue(body["ok"])
-        self.assertEqual(body["version"], "0.10.50")
-        self.assertEqual(body["blueprint_version"], "0.10.62")
-        self.assertEqual(body["space_prompt_version"], "0.10.62")
+        self.assertEqual(body["version"], "0.10.51")
+        self.assertEqual(body["blueprint_version"], "0.10.63")
+        self.assertEqual(body["space_prompt_version"], "0.10.63")
         self.assertTrue(body["update_manifest_url"].endswith("/MANIFEST.json"))
         cap = body["capabilities"]
-        self.assertEqual(cap["catalog_version"], "0.10.62")
+        self.assertEqual(cap["catalog_version"], "0.10.63")
         for group in ("screen", "system", "routines"):
             self.assertIn(group, cap)
         self.assertIn("search", cap["screen"])
@@ -544,6 +544,45 @@ class RelayTest(unittest.TestCase):
                          {"action": "routine_create", "payload": {"routine": bad_time}},
                          token=muse)
         self.assertEqual(status, 400)
+
+    def test_program_json_xml_compile_and_guards(self):
+        created, claimed = self.pair()
+        muse = created["muse_token"]
+        xml = ('<program id="kakao-out" on_error="checkpoint">'
+               '<step action="open_app" package="com.kakao.talk"/>'
+               '<step action="tap" label="나와의 채팅"/></program>')
+        status, task = call(self.base, "POST", "/tasks",
+                            {"action": "program_run",
+                             "payload": {"program": xml}}, token=muse)
+        self.assertEqual(status, 201)
+        steps = task["payload"]["steps"]
+        self.assertEqual([st["action"] for st in steps],
+                         ["open_app", "tap"])
+        self.assertEqual(steps[0]["on_error"], "checkpoint")
+        # 위험 라벨·금지 액션·DOCTYPE은 컴파일 단계에서 거부
+        for bad in ({"steps": [{"action": "tap",
+                                "payload": {"label": "구매하기"}}]},
+                    {"steps": [{"action": "adb_shell",
+                                "payload": {"command": "id"}}]},
+                    {"steps": [{"action": "file_read",
+                                "payload": {"path": "a.txt"}}]},
+                    '<!DOCTYPE x><program><step action="home"/></program>',
+                    {"steps": [{"action": "home", "on_error": "retry"}]}):
+            status, _ = call(self.base, "POST", "/tasks",
+                             {"action": "program_run",
+                              "payload": {"program": bad}}, token=muse)
+            self.assertIn(status, (400, 403), bad)
+        # routine.program -> steps로 컴파일되어 저장
+        routine = {"id": "out-1", "name": "외출", "enabled": True,
+                   "trigger": {"type": "time", "time": "09:00", "days": []},
+                   "missed_policy": "skip", "program": xml}
+        status, task = call(self.base, "POST", "/tasks",
+                            {"action": "routine_create",
+                             "payload": {"routine": routine}}, token=muse)
+        self.assertEqual(status, 201)
+        saved = task["payload"]["routine"]
+        self.assertNotIn("program", saved)
+        self.assertEqual(len(saved["steps"]), 2)
 
     def test_checkpoint_round_trip(self):
         created, claimed = self.pair()

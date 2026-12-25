@@ -107,6 +107,7 @@ import sys
 import threading
 import time
 import uuid
+import xml.etree.ElementTree as ET
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlparse, parse_qs, quote, urljoin, urlencode
@@ -121,8 +122,8 @@ class _NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
 
-VERSION = "0.10.50"
-BLUEPRINT_VERSION = "0.10.62"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
+VERSION = "0.10.51"
+BLUEPRINT_VERSION = "0.10.63"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
 SPACE_VERSION = BLUEPRINT_VERSION  # 같은 값의 별칭
 PROTOCOL_VERSION = "1.0"  # APK-릴레이 규약. 메이저가 다르면 호환 불가
 UPDATE_MANIFEST_URL = os.environ.get(
@@ -694,7 +695,7 @@ ALLOWED_ACTIONS = {"snapshot", "tap", "type", "search", "tap_best",
                    "mobile_data_on", "mobile_data_off", "hotspot_on",
                    "hotspot_off", "settings_open", "settings_status",
                    "routine_create", "routine_list", "routine_delete",
-                   "routine_set_enabled", "routine_run",
+                   "routine_set_enabled", "routine_run", "program_run",
                    # page2 고급 부스터 (필요한 사람만, 앱 허용 게이트)
                    "booster_status", "booster_open", "adb_pair", "adb_connect",
                    "adb_shell", "adb_grant_self", "wireless_debug_on",
@@ -780,6 +781,13 @@ CAPABILITIES = {
                        "flow": "폰이 snapshot+질문 업로드→Muse 롱폴링 판단(continue/branch/stop/ask_user)→재개, 판단 후 snapshot 삭제"},
         "note": "폰 저장·AlarmManager·재부팅/시간대 복구·정확알람 없으면 부정확 폴백 표시·감사 로그. 수정/새 액션/대상 변경은 재승인",
     },
+    "program": {
+        "format": "nyangson-program/1 (JSON) 또는 같은 의미의 XML <program><step action=.../></program>",
+        "program_run": {"payload": {"program": "JSON 객체 또는 XML 문자열", "format": "json|xml (선택, 자동 판별)"},
+                        "note": "안전 액션 목록만 해석한다(루틴 단계 액션과 동일: batch/routine_*/file_*/adb_*/booster/settings_open/연결 토글 제외). py·셸·임의 코드 실행 없음. 단계 기본 on_error=checkpoint: 실패하면 폰이 snapshot+실패 단계·사유를 /checkpoints에 올려 Muse 판단을 기다리고 continue=다음 단계, branch=대체 단계 실행 후 다음 단계, stop/ask_user/무응답=중단+보고. 단계별 on_error=stop|continue|checkpoint로 바꿀 수 있다"},
+        "routine_create_program": "routine.steps 대신 routine.program(JSON/XML)을 주면 릴레이가 컴파일해 steps로 저장한다(루틴 상한 20단계)",
+        "xml": "DOCTYPE/ENTITY 금지, 64KB·50단계 상한. step 속성 중 action/on_error 외는 payload가 되고 true/false/정수는 형 변환된다. Tasker XML 원본은 직접 실행하지 않고 Muse가 이 명령집합으로 변환한다",
+    },
     "speed_rules_for_muse": [
         "단계마다 snapshot 왕복 금지: batch 최대 50단계 한큐 + observe=diff + expect 신호로 완결",
         "검색은 search, 후보 선택은 tap_best/scroll_find_tap으로 폰 안에서 끝내기",
@@ -848,6 +856,104 @@ ROUTINE_STEP_ACTIONS = (ALLOWED_ACTIONS - {"batch", "routine_create", "routine_l
                         "airplane_on", "airplane_off", "mobile_data_on",
                         "mobile_data_off", "hotspot_on", "hotspot_off",
                         "location_on", "location_off", "settings_open"}) | {"checkpoint"}
+# ---- 명령집합(program): 안전한 액션 목록만 해석한다 -------------------
+# py/셸/임의 코드는 실행하지 않는다. JSON과 XML은 같은 의미이며 릴레이가
+# 컴파일(검증+정규화)해 steps로 폰에 보내고, APK가 다시 검증하며 실행한다.
+# 단계 실패 기본 정책은 checkpoint: 폰이 snapshot+실패 사유를 올려
+# Muse 판단을 기다린다(continue/branch/stop). 판단이 없으면 멈춘다.
+PROGRAM_FORMAT = "nyangson-program/1"
+PROGRAM_MAX_STEPS = 50
+PROGRAM_MAX_BYTES = 64 * 1024
+ON_ERROR_POLICIES = ("checkpoint", "stop", "continue")
+
+
+def _xml_scalar(value):
+    low = value.strip().lower()
+    if low == "true":
+        return True
+    if low == "false":
+        return False
+    if re.fullmatch(r"-?\d+", value.strip()):
+        return int(value.strip())
+    return value
+
+
+def compile_program(raw, max_steps=PROGRAM_MAX_STEPS):
+    """JSON 객체/XML 문자열 -> (정규화 program dict, 오류 문자열)."""
+    program = None
+    if isinstance(raw, str):
+        text = raw.strip()
+        if len(text.encode("utf-8")) > PROGRAM_MAX_BYTES:
+            return None, "program_too_large"
+        if text.startswith("{"):
+            try:
+                program = json.loads(text)
+            except ValueError:
+                return None, "program_bad_json"
+        elif text.startswith("<"):
+            if re.search(r"<!DOCTYPE|<!ENTITY", text, re.I):
+                return None, "program_xml_doctype_forbidden"
+            try:
+                root = ET.fromstring(text)
+            except ET.ParseError:
+                return None, "program_bad_xml"
+            if root.tag != "program":
+                return None, "program_xml_root_must_be_program"
+            steps = []
+            for el in root:
+                if el.tag != "step":
+                    return None, "program_xml_unknown_element: " + el.tag
+                attrs = dict(el.attrib)
+                step = {"action": attrs.pop("action", "")}
+                if "on_error" in attrs:
+                    step["on_error"] = attrs.pop("on_error")
+                step["payload"] = {k: _xml_scalar(v) for k, v in attrs.items()}
+                steps.append(step)
+            program = {"id": root.attrib.get("id", ""),
+                       "name": root.attrib.get("name", ""),
+                       "on_error": root.attrib.get("on_error", "checkpoint"),
+                       "steps": steps}
+        else:
+            return None, "program_unknown_format"
+    elif isinstance(raw, dict):
+        program = raw
+    if not isinstance(program, dict):
+        return None, "program_must_be_object_or_xml"
+    fmt = str(program.get("format", PROGRAM_FORMAT))
+    if fmt not in (PROGRAM_FORMAT, "xml", "json"):
+        return None, "program_bad_format"
+    pid = str(program.get("id", "") or "program")
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", pid):
+        return None, "bad_program_id"
+    default_on_error = str(program.get("on_error", "checkpoint"))
+    if default_on_error not in ON_ERROR_POLICIES:
+        return None, "bad_on_error"
+    steps = program.get("steps")
+    if not isinstance(steps, list) or not 1 <= len(steps) <= max_steps:
+        return None, "bad_program_steps"
+    out_steps = []
+    for st in steps:
+        if not isinstance(st, dict):
+            return None, "program_step_must_be_object"
+        action = str(st.get("action", ""))
+        if action not in ROUTINE_STEP_ACTIONS:
+            return None, "program_action_not_allowed: " + action
+        payload = st.get("payload") or {}
+        if not isinstance(payload, dict):
+            return None, "payload_must_be_object"
+        on_error = str(st.get("on_error", payload.get("on_error",
+                                                      default_on_error)))
+        if on_error not in ON_ERROR_POLICIES:
+            return None, "bad_on_error"
+        payload = dict(payload)
+        payload["on_error"] = on_error
+        out_steps.append({"action": action, "payload": payload,
+                          "on_error": on_error})
+    return {"format": PROGRAM_FORMAT, "id": pid,
+            "name": str(program.get("name", ""))[:100],
+            "on_error": default_on_error, "steps": out_steps}, None
+
+
 BLOCKED_SCHEMES = {"file", "content", "intent", "javascript", "data", "blob", "about"}
 # deep_link 허용 목록(99 검토 높음 4): 자기 스킴(nyangson)·전화/문자 자동 실행 차단.
 ALLOWED_LINK_SCHEMES = {"https", "http", "market", "geo", "maps", "youtube",
@@ -1858,6 +1964,15 @@ class Relay:
         elif action in ("file_list", "file_read", "file_write", "file_mkdir",
                         "file_rename", "file_delete", "file_stat"):
             return cls._file_check(action, payload)
+        elif action == "program_run":
+            compiled, err = compile_program(payload.get("program"))
+            if err:
+                return err
+            for st in compiled["steps"]:
+                err = cls._danger_check(st["action"], st["payload"])
+                if err:
+                    return err
+            return None
         elif action.startswith("routine_"):
             return cls._routine_check(action, payload)
         return None
@@ -1980,6 +2095,12 @@ class Relay:
         if routine.get("missed_policy", "skip") not in ("skip", "run_late"):
             return "bad_missed_policy"
         steps = routine.get("steps")
+        if steps is None and routine.get("program") is not None:
+            compiled, err = compile_program(routine.get("program"),
+                                            max_steps=20)
+            if err:
+                return err
+            steps = compiled["steps"]
         if not isinstance(steps, list) or not 1 <= len(steps) <= 20:
             return "bad_routine_steps"
         for st in steps:
@@ -2003,6 +2124,19 @@ class Relay:
         if not isinstance(payload, dict):
             return None, (400, "payload_must_be_object")
         danger = self._danger_check(action, payload)
+        if not danger and action == "program_run":
+            compiled, _err = compile_program(payload.get("program"))
+            payload = {"program": compiled, "steps": compiled["steps"],
+                       "program_id": compiled["id"],
+                       "observe": payload.get("observe", "diff")}
+        if not danger and action == "routine_create":
+            routine = (payload.get("routine") or {})
+            if routine.get("steps") is None and routine.get("program") is not None:
+                compiled, _err = compile_program(routine.get("program"),
+                                                 max_steps=20)
+                routine = dict(routine, steps=compiled["steps"])
+                routine.pop("program", None)
+                payload = dict(payload, routine=routine)
         if danger:
             status = 400 if danger.startswith((
                 "value_", "bad_", "batch_needs", "batch_too", "batch_step",
