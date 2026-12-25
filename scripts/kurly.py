@@ -78,6 +78,19 @@ class Relay:
         with urllib.request.urlopen(req, timeout=timeout) as r:
             return json.load(r)
 
+    def run_program(self, program, deadline_sec=120):
+        body = {"action": "program_run",
+                "payload": {"program": program, "observe": "none"},
+                "idempotency_key": uuid.uuid4().hex,
+                "ttl_seconds": deadline_sec}
+        tid = self._req("POST", "/tasks", body)["id"]
+        end = time.time() + deadline_sec
+        while time.time() < end:
+            d = self._req("GET", f"/tasks/{tid}?timeout=10")
+            if d.get("status") in ("done", "completed", "failed", "expired"):
+                return d
+        raise TimeoutError(f"릴레이 작업 시간 초과: {tid}")
+
     def run(self, steps, deadline_sec=120):
         body = {"action": "batch", "target_package": PKG,
                 "payload": {"steps": steps, "observe": "diff"},
@@ -193,6 +206,56 @@ class Kurly:
         return ok
 
 
+def build_program(term, practice=False):
+    """눈감고 귀열고 expect program. 실측(2026-12-25 퀀텀6):
+    홈 글자 마이컬리/검색, 검색 화면 최근 검색어, 결과 글자 담기.
+    검색칸 placeholder는 캠페인 문구로 바뀌어 target 없이 찾는다."""
+    def tap(label, expect, **kw):
+        p = {"label": label, "expect_texts": expect,
+             "expect_timeout_ms": 15000}
+        p.update(kw)
+        return {"action": "tap", "payload": p}
+    steps = [
+        {"action": "open_app", "payload": {
+            "package": PKG,
+            "expect_texts": ["마이컬리", "최근 검색어", "담기",
+                             "auto complete keyword"],
+            "expect_mode": "any", "expect_timeout_ms": 20000,
+            "expect_branches": [
+                # 자동완성 화면 back 1회는 키보드만 닫는다(실측).
+                {"text": "auto complete keyword", "steps": [
+                    {"action": "back", "payload": {
+                        "expect_texts": ["마이컬리"],
+                        "expect_timeout_ms": 8000}},
+                    {"action": "back", "payload": {
+                        "expect_texts": ["마이컬리"],
+                        "expect_absent_text": "auto complete keyword",
+                        "expect_timeout_ms": 8000}}]},
+                {"text": "최근 검색어", "steps": [
+                    {"action": "back", "payload": {
+                        "expect_texts": ["마이컬리"],
+                        "expect_absent_text": "최근 검색어",
+                        "expect_timeout_ms": 8000}}]},
+                {"text": "담기", "steps": [
+                    {"action": "back", "payload": {
+                        "expect_texts": ["마이컬리"],
+                        "expect_absent_text": "담기",
+                        "expect_timeout_ms": 8000}}]},
+                {"text": "오늘 그만 보기",
+                 "steps": [tap("오늘 그만 보기", ["마이컬리"])]}]}},
+        tap("검색", ["최근 검색어", "추천 검색어",
+                     "auto complete keyword", "search icon"]),
+        {"action": "search", "payload": {
+            "value": term, "expect_texts": ["담기"],
+            "expect_timeout_ms": 15000}},
+    ]
+    if not practice:
+        steps.append(tap("담기", ["담았어요", "장바구니"], ))
+    return {"format": "nyangson-program/1", "id": "kurly",
+            "name": "컬리 검색/담기 (expect)", "on_error": "checkpoint",
+            "steps": steps}
+
+
 def main():
     p = argparse.ArgumentParser(description="컬리 일반 장바구니 담기 (담기까지만)")
     p.add_argument("terms", nargs="*", help="검색어 (여러 개 가능)")
@@ -206,12 +269,20 @@ def main():
                    help="페어링 파일 경로 (환경변수 NYANGSON_PAIR_FILE)")
     p.add_argument("--dry-run", action="store_true",
                    help="실행 없이 계획만 출력")
+    p.add_argument("--practice", action="store_true",
+                   help="검색 결과까지만(담지 않음), expect program 출력")
     a = p.parse_args()
     terms = ([a.query] if a.query else []) + a.terms
     if not terms:
         p.error("검색어를 인자로 넣어주세요")
     if a.qty < 1:
         p.error("--qty는 1 이상")
+    if a.practice:
+        print(json.dumps({"action": "program_run",
+                          "payload": {"program": build_program(terms[0], True),
+                                      "observe": "none"}},
+                         ensure_ascii=False, indent=2))
+        return 0
     if a.dry_run:
         print(json.dumps({"app": "kurly", "terms": terms, "qty": a.qty,
                           "flow": "검색 입력→검색 아이콘 결과 확인→담기→"

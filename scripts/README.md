@@ -12,10 +12,10 @@ raw 링크로 내려받아 `catalog.json`의 sha256과 대조한 뒤 쓴다. 없
 | id | 용도 | 만든 쪽 | 링크 | sha256 앞자리 |
 |---|---|---|---|---|
 | `camera` | 카메라 원큐 | 구름이 | [raw](https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/camera.py) · [보기](https://github.com/forsys02/jarvis-phone/blob/main/scripts/camera.py) | `5f17a65bf077fe81…` |
-| `coupang` | 쿠팡 원큐 | 구름이 | [raw](https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/coupang.py) · [보기](https://github.com/forsys02/jarvis-phone/blob/main/scripts/coupang.py) | `dd5c06c4c9224b1c…` |
+| `coupang` | 쿠팡 원큐 | 구름이 | [raw](https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/coupang.py) · [보기](https://github.com/forsys02/jarvis-phone/blob/main/scripts/coupang.py) | `999256b4e472298c…` |
 | `coupang-cart-template` | 쿠팡 장바구니 연습 템플릿 | 구름이 | [raw](https://raw.githubusercontent.com/forsys02/jarvis-phone/main/examples/coupang-cart-template.py) · [보기](https://github.com/forsys02/jarvis-phone/blob/main/examples/coupang-cart-template.py) | `636d23faccca6490…` |
 | `coupang_play` | 쿠팡플레이 원큐 | 구름이 | [raw](https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/coupang_play.py) · [보기](https://github.com/forsys02/jarvis-phone/blob/main/scripts/coupang_play.py) | `1db210268d9b233b…` |
-| `dcinside` | 디시인사이드 원큐 | 구름이 | [raw](https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/dcinside.py) · [보기](https://github.com/forsys02/jarvis-phone/blob/main/scripts/dcinside.py) | `b2e30983496b01fc…` |
+| `dcinside` | 디시인사이드 원큐 | 구름이 | [raw](https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/dcinside.py) · [보기](https://github.com/forsys02/jarvis-phone/blob/main/scripts/dcinside.py) | `c2a1d99c3e386d91…` |
 | `diagnose` | 냥손 진단 보고 | 구름이 | [raw](https://raw.githubusercontent.com/forsys02/jarvis-phone/main/tools/diagnose.py) · [보기](https://github.com/forsys02/jarvis-phone/blob/main/tools/diagnose.py) | `4c3cde74e17042c4…` |
 | `hiby` | HiBy Music 원큐 | 구름이 | [raw](https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/hiby.py) · [보기](https://github.com/forsys02/jarvis-phone/blob/main/scripts/hiby.py) | `dfdf27d8ad5dc303…` |
 | `hometax` | 홈택스 원큐 | 구름이 | [raw](https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/hometax.py) · [보기](https://github.com/forsys02/jarvis-phone/blob/main/scripts/hometax.py) | `b25f7fedf1a553be…` |
@@ -24,20 +24,20 @@ raw 링크로 내려받아 `catalog.json`의 sha256과 대조한 뒤 쓴다. 없
 | `jetaudio` | jetAudio 원큐 | 구름이 | [raw](https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/jetaudio.py) · [보기](https://github.com/forsys02/jarvis-phone/blob/main/scripts/jetaudio.py) | `d1e65431d848f312…` |
 | `kakao_notify` | 카카오톡 자기계정 알림/요약/끝말잇기 | 구름이 | [raw](https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/kakao_notify.py) · [보기](https://github.com/forsys02/jarvis-phone/blob/main/scripts/kakao_notify.py) | `ca5eae30c9a60710…` |
 | `kakaotalk` | 카카오톡 원큐 | 구름이 | [raw](https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/kakaotalk.py) · [보기](https://github.com/forsys02/jarvis-phone/blob/main/scripts/kakaotalk.py) | `d6adb52131536254…` |
-| `korail` | 코레일톡 원큐 | 구름이 | [raw](https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/korail.py) · [보기](https://github.com/forsys02/jarvis-phone/blob/main/scripts/korail.py) | `b4c8247962470cc6…` |
-| `kurly` | 컬리 일반 장바구니 담기 | 척척이 (구름이 정리) | [raw](https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/kurly.py) · [보기](https://github.com/forsys02/jarvis-phone/blob/main/scripts/kurly.py) | `6221c067bc23f609…` |
+| `korail` | 코레일톡 원큐 | 구름이 | [raw](https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/korail.py) · [보기](https://github.com/forsys02/jarvis-phone/blob/main/scripts/korail.py) | `8eec17831d7bb62d…` |
+| `kurly` | 컬리 일반 장바구니 담기 | 척척이 (구름이 정리) | [raw](https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/kurly.py) · [보기](https://github.com/forsys02/jarvis-phone/blob/main/scripts/kurly.py) | `1f5c75af5e0e8c0b…` |
 | `muse` | 뮤즈앱 원큐 | 구름이 | [raw](https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/muse.py) · [보기](https://github.com/forsys02/jarvis-phone/blob/main/scripts/muse.py) | `59f7a8f9331c55c5…` |
 | `music` | 음악앱 통합 원큐 | 구름이 | [raw](https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/music.py) · [보기](https://github.com/forsys02/jarvis-phone/blob/main/scripts/music.py) | `02cc5f88c8397730…` |
 | `mxplayer` | MX Player 원큐 | 구름이 | [raw](https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/mxplayer.py) · [보기](https://github.com/forsys02/jarvis-phone/blob/main/scripts/mxplayer.py) | `b754f34a59000686…` |
 | `nplayer` | nPlayer 원큐 | 구름이 | [raw](https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/nplayer.py) · [보기](https://github.com/forsys02/jarvis-phone/blob/main/scripts/nplayer.py) | `ba2ef34cbe4341a6…` |
-| `one_cue_core` | 원큐 공통 코어 | 구름이 | [raw](https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/one_cue_core.py) · [보기](https://github.com/forsys02/jarvis-phone/blob/main/scripts/one_cue_core.py) | `9bd7b551f9cc805d…` |
+| `one_cue_core` | 원큐 공통 코어 | 구름이 | [raw](https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/one_cue_core.py) · [보기](https://github.com/forsys02/jarvis-phone/blob/main/scripts/one_cue_core.py) | `d6035ecb7cc30a58…` |
 | `samsung_music` | 삼성 뮤직 원큐 | 구름이 | [raw](https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/samsung_music.py) · [보기](https://github.com/forsys02/jarvis-phone/blob/main/scripts/samsung_music.py) | `c1bc94a77f22e794…` |
-| `sbrowser` | 삼성 브라우저 원큐 | 구름이 | [raw](https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/sbrowser.py) · [보기](https://github.com/forsys02/jarvis-phone/blob/main/scripts/sbrowser.py) | `61eb3550697af71e…` |
+| `sbrowser` | 삼성 브라우저 원큐 | 구름이 | [raw](https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/sbrowser.py) · [보기](https://github.com/forsys02/jarvis-phone/blob/main/scripts/sbrowser.py) | `d1131730daf99712…` |
 | `settings` | 안드로이드 설정 원큐 | 구름이 | [raw](https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/settings.py) · [보기](https://github.com/forsys02/jarvis-phone/blob/main/scripts/settings.py) | `0820ab60424dc174…` |
-| `slrclub` | SLR클럽 원큐 | 구름이 | [raw](https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/slrclub.py) · [보기](https://github.com/forsys02/jarvis-phone/blob/main/scripts/slrclub.py) | `17565b73e409d8e2…` |
+| `slrclub` | SLR클럽 원큐 | 구름이 | [raw](https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/slrclub.py) · [보기](https://github.com/forsys02/jarvis-phone/blob/main/scripts/slrclub.py) | `2ed8f73a87fbc566…` |
 | `spotify` | Spotify 원큐 | 구름이 | [raw](https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/spotify.py) · [보기](https://github.com/forsys02/jarvis-phone/blob/main/scripts/spotify.py) | `6f0020483b22a47a…` |
 | `vlc` | VLC 원큐 | 구름이 | [raw](https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/vlc.py) · [보기](https://github.com/forsys02/jarvis-phone/blob/main/scripts/vlc.py) | `7fc99186e3016a5b…` |
-| `youtube` | 유튜브 원큐 | 구름이 | [raw](https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/youtube.py) · [보기](https://github.com/forsys02/jarvis-phone/blob/main/scripts/youtube.py) | `6f0038c9eb9e97c6…` |
+| `youtube` | 유튜브 원큐 | 구름이 | [raw](https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/youtube.py) · [보기](https://github.com/forsys02/jarvis-phone/blob/main/scripts/youtube.py) | `a1cc466143c5d95e…` |
 
 ## 사용법·안전 가드
 

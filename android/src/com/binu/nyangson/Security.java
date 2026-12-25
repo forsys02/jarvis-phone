@@ -90,7 +90,9 @@ final class Security {
     }
 
     static void setConfirmSensitive(Context c, boolean on) {
-        Config.prefs(c).edit().putBoolean(KEY_CONFIRM_SENSITIVE, on).apply();
+        // 킬 스위치: 다시 켜면 카테고리 동의 기억을 지워 새로 받는다.
+        Config.prefs(c).edit().putBoolean(KEY_CONFIRM_SENSITIVE, on)
+                .remove("sec_confirm_remembered").apply();
         audit(c, "confirm_sensitive_toggle", on ? "ok" : "rejected", null,
                 on ? "sensitive_confirm_on" : "sensitive_confirm_off");
     }
@@ -223,12 +225,56 @@ final class Security {
      * 내용 표시 금지). 30초 무응답/거부/화면 못 띄움 = 거부.
      * 확인 토글이 꺼져 있으면 감사 로그에 남기고 통과한다.
      */
+    // 민감작업 허가 팝업은 카테고리별 처음 한 번만(2026-12-25 지시):
+    // 처음 승인하면 카테고리를 기억해 같은 종류 작업에서는 다시
+    // 묻지 않는다. 구매·결제·삭제·송금 실행 자체는 위험 라벨 가드가
+    // 따로 막으므로 이 허가 기억과 무관하게 유지된다.
+    // 관제/앱에서 민감 확인을 껐다 켜면 기억을 지워 다시 동의받는다.
+    private static final String KEY_CONFIRM_REMEMBERED =
+            "sec_confirm_remembered";
+
+    static String confirmCategory(String action) {
+        if (action == null) return "other";
+        if (action.equals("tap_xy_unverifiable")) return "tap_xy";
+        if (action.startsWith("file_")) return "file";
+        if (action.startsWith("adb_") || action.startsWith("tailscale_")
+                || action.startsWith("wireless_debug_")) return "booster";
+        if (action.startsWith("routine_")) return "routine";
+        if (action.equals("screenshot") || action.equals("audio_listen")
+                || action.equals("camera_capture")) return "senses";
+        if (action.equals("deep_link") || action.equals("settings_open"))
+            return "open_surface";
+        return "settings_toggle";
+    }
+
+    private static Set<String> rememberedConfirms(Context c) {
+        Set<String> out = new HashSet<>();
+        if (c == null) return out;
+        String raw = Config.prefs(c).getString(KEY_CONFIRM_REMEMBERED, "");
+        for (String part : raw.split("[,\\s]+")) {
+            if (!part.trim().isEmpty()) out.add(part.trim());
+        }
+        return out;
+    }
+
     static boolean confirmSensitive(Context ctx, List<String> actions,
                                     String source) {
         if (actions == null || actions.isEmpty()) return true;
         String joined = joinActions(actions);
         if (!confirmSensitiveEnabled(ctx)) {
             audit(ctx, joined, "ok", null, "sensitive_confirm_disabled_bypass");
+            return true;
+        }
+        Set<String> remembered = rememberedConfirms(ctx);
+        boolean allRemembered = true;
+        for (String a : actions) {
+            if (!remembered.contains(confirmCategory(a))) {
+                allRemembered = false;
+                break;
+            }
+        }
+        if (allRemembered) {
+            audit(ctx, joined, "ok", null, "sensitive_confirm_remembered");
             return true;
         }
         String id = java.util.UUID.randomUUID().toString();
@@ -286,6 +332,26 @@ final class Security {
             if (nm != null) nm.cancel(notifId);
         } catch (Exception ignored) {}
         boolean ok = answered && pending.approved.get();
+        if (ok) {
+            // 처음 승인한 일상 액션은 기억해 팝업을 다시 띄우지 않는다.
+            Set<String> keep = rememberedConfirms(ctx);
+            boolean changed = false;
+            for (String a : actions) {
+                if (keep.add(confirmCategory(a))) {
+                    changed = true;
+                }
+            }
+            if (changed) {
+                StringBuilder sb = new StringBuilder();
+                for (String a : keep) {
+                    if (sb.length() > 0) sb.append(",");
+                    sb.append(a);
+                }
+                Config.prefs(ctx).edit()
+                        .putString(KEY_CONFIRM_REMEMBERED, sb.toString())
+                        .apply();
+            }
+        }
         audit(ctx, joined, ok ? "ok" : "rejected", null,
                 ok ? "sensitive_confirm_approved"
                         : answered ? "sensitive_confirm_rejected"

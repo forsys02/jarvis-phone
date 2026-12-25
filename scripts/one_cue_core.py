@@ -124,6 +124,58 @@ def expect_step(action, expect_texts, expect_mode="any",
     return step(action, expect_texts=texts, expect_mode=expect_mode,
                 expect_timeout_ms=int(expect_timeout_ms), **kw)
 
+# ---- program(nyangson-program/1) expect 빌더 ----
+# 앱별 py는 이걸로 program을 조립해 program_run payload를 출력한다.
+# 정상 경로 덤프 0회, 분기 글자 감지 즉시 진행, 타임아웃만 checkpoint.
+# 주의 실측: expect_mode=all에 expect_branches를 붙이면 분기 글자까지
+# 전부 요구해 영원히 안 맞는다. 분기가 있으면 mode=any로 쓴다.
+
+def prog_step(action, expect_texts=None, expect_timeout_ms=12000, **payload):
+    if expect_texts:
+        payload["expect_texts"] = list(expect_texts)
+        payload["expect_timeout_ms"] = int(expect_timeout_ms)
+    return {"action": action, "payload": payload}
+
+def tap_expect(label, expect_texts, timeout_ms=12000, **kw):
+    return prog_step("tap", expect_texts, timeout_ms, label=label, **kw)
+
+def open_expect(package, expect_texts, branches=None, timeout_ms=20000):
+    payload = {"package": package, "expect_texts": list(expect_texts),
+               "expect_mode": "any", "expect_timeout_ms": int(timeout_ms)}
+    if branches:
+        payload["expect_branches"] = branches
+    return {"action": "open_app", "payload": payload}
+
+def popup_branches(home_text):
+    """광고/공지 팝업 분기: 오늘 그만 보기 우선, 없으면 닫기."""
+    return [
+        {"text": "오늘 그만 보기",
+         "steps": [tap_expect("오늘 그만 보기", [home_text])]},
+        {"text": "보지 않기",
+         "steps": [tap_expect("닫기", [home_text], optional=True)]},
+    ]
+
+def search_expect(query, expect_texts, target=None, timeout_ms=15000):
+    """검색 한큐: 입력+제출은 APK search 액션(IME 엔터+키보드 엔터 키).
+    자동완성 탭 금지, 결과 글자 감지로만 넘어간다."""
+    payload = {"value": query, "expect_texts": list(expect_texts),
+               "expect_timeout_ms": int(timeout_ms)}
+    if target:
+        payload["target"] = target
+    return {"action": "search", "payload": payload}
+
+def emit_program(app_id, name, steps, note=""):
+    for s in steps:
+        label = str((s.get("payload") or {}).get("label", ""))
+        if any(d in label for d in DANGER_LABELS):
+            raise ValueError(f"danger label in program: {label}")
+    program = {"format": "nyangson-program/1", "id": app_id,
+               "name": name, "on_error": "checkpoint", "steps": steps}
+    print(json.dumps({"action": "program_run",
+                      "payload": {"program": program, "observe": "none"},
+                      "note": note}, ensure_ascii=False, indent=2))
+    return program
+
 def exception_resolve_step(max_rounds=3):
     """예외 루틴 한 단계. 앱 열기 직후/예상 화면 게이트 앞에 끼워 넣으면
     광고팝업·권한 창을 뇌 왕복 없이 치운다. 처리할 게 없으면

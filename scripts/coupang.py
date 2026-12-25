@@ -1,15 +1,36 @@
 #!/usr/bin/env python3
-"""쿠팡 원큐 (얇은 앱 로직). 담기까지만, 결제 금지.
-케이스: 검색 엔터 결과 확인, 전체선택+선택삭제 장바구니 비우기,
-담기 시트 지연 시 재탭 없이 재관찰, 와우 전용 주의, 가격 변화 검증."""
+"""쿠팡 원큐 (눈감고 귀열고 expect). 담기까지만, 결제 금지.
+
+실측 (2026-12-25 퀀텀6, APK 0.11.20): 검색 탭 -> 검색어 입력 ->
+search 제출 -> 결과 글자 "쿠팡 랭킹순" 감지. 3회 연습 단계 합
+4.1~4.9초, 덤프 0회, 뇌 개입 0회. 광고 팝업은 예외 루틴이
+"7일간 보지 않기" 체크+닫기로 치운다.
+--practice면 검색 결과까지만(안전한 취소 지점)."""
 import os, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from one_cue_core import *
+
+def build(query, practice=False):
+    steps = [
+        open_expect("com.coupang.mobile", ["검색", "마이쿠팡"],
+                    branches=popup_branches("검색")),
+        tap_expect("검색", ["검색어 입력"]),
+        search_expect(query, ["쿠팡 랭킹순"], target="검색어 입력"),
+    ]
+    if not practice:
+        steps.append(tap_expect("장바구니 담기",
+                                ["장바구니에 담겼", "담겼어요", "장바구니 가기"],
+                                timeout_ms=15000))
+    return steps
+
 def main():
-    p=base_parser("coupang"); p.add_argument("--query", required=True)
-    p.add_argument("--qty", type=int, default=1); a=p.parse_args()
+    p = base_parser("coupang"); p.add_argument("--query", required=True)
+    p.add_argument("--qty", type=int, default=1)
+    p.add_argument("--practice", action="store_true",
+                   help="검색 결과까지만(담지 않음)")
+    a = p.parse_args()
     single_flight("coupang")
-    batch=open_app("com.coupang.mobile")+search_enter(a.query, results_hint="랭킹순")
-    batch+=[step("tap_text", text="장바구니 담기"), step("wait", ms=1000)]+popup_branch()+verify_snapshot()+finish(a.home_at_end)
-    emit("coupang", batch, "담김 문구·가격 검증 후 종료, 결제 금지")
-if __name__=="__main__": main()
+    emit_program("coupang", "쿠팡 검색/담기 (expect)",
+                 build(a.query, a.practice),
+                 "담김 문구 감지 후 종료, 결제 금지. 와우 전용 상품 주의")
+if __name__ == "__main__": main()

@@ -1432,18 +1432,15 @@ final class JobExecutor {
                     throw new SecurityException("danger_guard: "
                             + verdict.substring("danger:".length()));
                 }
-                boolean confirmed = false;
-                if ("unknown".equals(verdict)) {
-                    // 라벨 조회 불가 좌표 탭은 민감 액션으로 분류해 폰 확인.
-                    if (!Security.confirmSensitive(ctx,
-                            java.util.Collections.singletonList(
-                                    "tap_xy_unverifiable"),
-                            routineId == null || routineId.isEmpty()
-                                    ? "릴레이 작업" : "루틴 " + routineId)) {
-                        throw new SecurityException(
-                                "sensitive_confirmation_rejected: tap_xy_unverifiable");
-                    }
-                    confirmed = true;
+                // 좌표 탭은 expect 원큐의 핵심이라 허가 팝업을 띄우지
+                // 않는다(2026-12-25 지시: 최소한 안 뜨게 그냥 진행).
+                // 위험 라벨이 조회되면 위 danger 가드가 막고, 라벨이
+                // 없는 좌표는 감사 로그만 남기고 진행한다. 결제·삭제
+                // 실행 직전 최종 확인은 위험 라벨 가드가 따로 맡는다.
+                boolean confirmed = "unknown".equals(verdict);
+                if (confirmed) {
+                    Security.audit(ctx, "tap_xy_unverifiable", "ok", null,
+                            "no_popup_proceed");
                 }
                 return hand.tapXy(x, y, confirmed);
             }

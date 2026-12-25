@@ -1585,14 +1585,24 @@ public class HandService extends AccessibilityService {
             boolean ok = field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args);
             if (!ok) throw new IllegalStateException("type_failed");
 
-            field.refresh();
-            String after = str(field.getText());
-            // 전화번호처럼 하이픈 자동형식이 붙는 칸은 숫자만 비교한다.
-            String afterDigits = after.replaceAll("[^0-9]", "");
-            String valueDigits = value.replaceAll("[^0-9]", "");
-            boolean verified = after.equals(newText)
-                    || (!value.isEmpty() && after.contains(value))
-                    || (!valueDigits.isEmpty() && valueDigits.equals(afterDigits));
+            // Compose 입력칸(컬리 실측)은 SET_TEXT 직후 getText가
+            // 옛 placeholder를 돌려준다. 잠깐 기다리며 다시 읽는다.
+            String after = "";
+            boolean verified = false;
+            for (int attempt = 0; attempt < 6 && !verified; attempt++) {
+                if (attempt > 0) {
+                    try { Thread.sleep(200); } catch (Exception ignored) {}
+                }
+                field.refresh();
+                after = str(field.getText());
+                // 전화번호처럼 하이픈 자동형식이 붙는 칸은 숫자만 비교한다.
+                String afterDigits = after.replaceAll("[^0-9]", "");
+                String valueDigits = value.replaceAll("[^0-9]", "");
+                verified = after.equals(newText)
+                        || (!value.isEmpty() && after.contains(value))
+                        || (!valueDigits.isEmpty()
+                                && valueDigits.equals(afterDigits));
+            }
             if (!verified) throw new IllegalStateException("type_verify_failed");
 
             if (cachedEditable != null) cachedEditable.recycle();
@@ -1618,14 +1628,44 @@ public class HandService extends AccessibilityService {
         }
     }
 
-    /** IME 엔터 우선, 안 되면 검색 버튼 탭. 둘 다 안 되면 null(입력은 완료). */
+    /**
+     * 검색 제출. 실측(2026-12-25 쿠팡): ACTION_SET_TEXT만으로는 IME가
+     * 입력칸을 잡지 않아 ACTION_IME_ENTER가 true를 돌려줘도 제출이
+     * 안 된다. 입력칸을 먼저 눌러 키보드를 띄우고 입력 포커스를
+     * 잡은 뒤 IME 엔터를 보내면 제출된다.
+     * 순서: 칸 클릭+포커스 대기 -> 포커스 노드 IME 엔터 -> 검색 라벨 탭.
+     */
     private String submitSearch(AccessibilityNodeInfo field) {
         try {
-            if (android.os.Build.VERSION.SDK_INT >= 30
-                    && field.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.getId())) {
-                return "ime_enter";
-            }
+            field.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+            Thread.sleep(350);
         } catch (Exception ignored) {}
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            AccessibilityNodeInfo focused = null;
+            try {
+                AccessibilityNodeInfo root = getRootInActiveWindow();
+                if (root != null) {
+                    focused = root.findFocus(
+                            AccessibilityNodeInfo.FOCUS_INPUT);
+                    root.recycle();
+                }
+            } catch (Exception ignored) {}
+            boolean imeEnterSent = false;
+            try {
+                AccessibilityNodeInfo target = focused != null ? focused : field;
+                imeEnterSent = target.performAction(AccessibilityNodeInfo
+                        .AccessibilityAction.ACTION_IME_ENTER.getId());
+            } catch (Exception ignored) {}
+            if (focused != null) focused.recycle();
+            if (imeEnterSent) {
+                // 쿠팡처럼 IME 엔터가 true여도 제출 안 되는 앱이 있다.
+                // 키보드가 아직 떠 있으면 엔터 키 자리를 직접 누른다.
+                // 제출됐으면 키보드가 내려가 이 분기를 타지 않는다.
+                try { Thread.sleep(700); } catch (Exception ignored) {}
+                if (tapImeEnterKey()) return "ime_enter_key_tap";
+                return "ime_enter_focused";
+            }
+        }
         String[] labels = {"검색", "Search", "찾기", "이동", "Go"};
         for (String label : labels) {
             try {
@@ -1634,6 +1674,40 @@ public class HandService extends AccessibilityService {
             } catch (Exception ignored) {}
         }
         return null;
+    }
+
+    /** 떠 있는 키보드(IME 창)의 엔터 키 자리(우하단)를 누른다. */
+    private boolean tapImeEnterKey() {
+        boolean imePresent = false;
+        try {
+            List<AccessibilityWindowInfo> windows = getWindows();
+            if (windows != null) {
+                for (AccessibilityWindowInfo w : windows) {
+                    if (w == null) continue;
+                    if (w.getType()
+                            == AccessibilityWindowInfo.TYPE_INPUT_METHOD) {
+                        Rect b = new Rect();
+                        w.getBoundsInScreen(b);
+                        if (b.width() > 0 && b.height() > 200) {
+                            imePresent = true;
+                        }
+                    }
+                    w.recycle();
+                }
+            }
+        } catch (Exception ignored) {}
+        if (!imePresent) return false;
+        // 엔터 키는 키보드 우하단. IME 창 bounds에 내비바가 섞여
+        // 비율이 흔들리므로 화면 비율로 누른다
+        // (실측 1080x2340: 엔터 중심 약 (0.88w, 0.912h)).
+        android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+        int x = dm.widthPixels * 88 / 100;
+        int y = dm.heightPixels * 912 / 1000;
+        try {
+            return dispatchTap(x, y);
+        } catch (Exception ignored) {
+            return false;
+        }
     }
 
     private static boolean isEditable(AccessibilityNodeInfo n) {

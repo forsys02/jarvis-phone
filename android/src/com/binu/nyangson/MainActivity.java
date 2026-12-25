@@ -103,7 +103,15 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        if (Build.VERSION.SDK_INT >= 33) {
+        // 알림 권한은 처음 설치 때 한 번만 묻는다(2026-12-25 지시).
+        // 거부해도 앱을 열 때마다 다시 묻지 않는다.
+        if (Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission("android.permission.POST_NOTIFICATIONS")
+                        != android.content.pm.PackageManager.PERMISSION_GRANTED
+                && !Config.prefs(this).getBoolean(
+                        "asked_post_notifications", false)) {
+            Config.prefs(this).edit()
+                    .putBoolean("asked_post_notifications", true).apply();
             requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 1);
         }
 
