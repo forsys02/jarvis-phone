@@ -1830,6 +1830,19 @@ public class HandService extends AccessibilityService {
     }
 
     private AccessibilityNodeInfo findByText(AccessibilityNodeInfo root, String query, boolean exact) {
+        return findByText(root, query, exact, false);
+    }
+
+    /**
+     * onScreenOnly: expect/wait_text 신호 판정용. Compose 페이저처럼
+     * 화면 밖 다음 페이지를 미리 합성해 두는 앱은 bounds가 화면 밖에
+     * 있는 노드(컬리 홈의 "담기" 등)가 존재해, 화면 밖 노드까지 세면
+     * 지금 화면을 다른 화면으로 오인한다(2026-12-26 스모크 회귀).
+     * 탭 경로는 화면 밖 목록 항목 invoke가 의도된 기능이라 끈다.
+     */
+    private AccessibilityNodeInfo findByText(AccessibilityNodeInfo root, String query,
+                                             boolean exact, boolean onScreenOnly) {
+        android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
         ArrayDeque<AccessibilityNodeInfo> queue = new ArrayDeque<>();
         queue.add(AccessibilityNodeInfo.obtain(root));
         AccessibilityNodeInfo best = null;
@@ -1845,6 +1858,14 @@ public class HandService extends AccessibilityService {
                 Rect b = new Rect();
                 n.getBoundsInScreen(b);
                 boolean visible = b.width() > 0 && b.height() > 0;
+                // bounds가 화면 안이어도 스크롤 컨테이너에 잘려 안
+                // 보이는 노드(컬리 홈 아래쪽 "담기")는 신호가 아니다.
+                boolean onScreen = visible && b.left < dm.widthPixels
+                        && b.right > 0 && b.top < dm.heightPixels
+                        && b.bottom > 0 && n.isVisibleToUser();
+                if (onScreenOnly && !onScreen) {
+                    // 화면 밖 노드는 신호로 세지 않는다. 자식은 계속 본다.
+                } else {
                 int score = 0;
                 if (text.equals(query) || desc.equals(query)) score += 100;
                 if (n.isClickable()) score += 40;
@@ -1860,6 +1881,7 @@ public class HandService extends AccessibilityService {
                     if (best != null) best.recycle();
                     best = AccessibilityNodeInfo.obtain(n);
                     bestScore = score;
+                }
                 }
             }
             for (int i = 0; i < n.getChildCount(); i++) {
@@ -2098,7 +2120,9 @@ public class HandService extends AccessibilityService {
         if (sensitiveForeground()) return false;  // 민감 앱 텍스트 오라클 차단
         AccessibilityNodeInfo root = getRootInActiveWindow();
         if (root == null) return false;
-        AccessibilityNodeInfo found = findByText(root, query, exact);
+        // 신호 판정은 화면 안 노드만. 화면 밖 미리 합성된 페이지의
+        // 글자까지 세면 지금 화면을 오인한다(findByText 주석 참조).
+        AccessibilityNodeInfo found = findByText(root, query, exact, true);
         boolean ok = found != null;
         if (found != null) found.recycle();
         root.recycle();

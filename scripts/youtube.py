@@ -8,11 +8,21 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from one_cue_core import *
 
 def build(query=None, tab="홈", package="anddea.youtube"):
-    steps = [open_expect(package, ["검색", "Shorts", "조회수"], branches=[
-        {"text": "조회수",
-         "steps": [prog_step("back", ["검색", "Shorts"])]}])]
+    steps = [open_expect(package, ["검색", "Shorts", "조회수", "취침 시간",
+                                   "지우기"],
+                         branches=[
+        # 결과/입력 화면에서 시작하면 지우기(×)가 보인다. back으로
+        # 홈으로 돌아온 뒤 본 동선을 탄다(2026-12-26 실측: 결과
+        # 화면에서 검색 라벨을 누르면 "음성 검색"에 걸려 이탈한다).
+        {"text": "지우기",
+         "steps": [prog_step("back", ["검색", "Shorts"])]},
+        # 자정 무렵 취침 시간 알림 시트가 홈을 가린다(2026-12-26
+        # 스모크 실측). 다시 알림으로 미루고 홈 글자를 기다린다.
+        {"text": "취침 시간",
+         "steps": [tap_expect("다시 알림", ["검색", "Shorts"])]}])]
     if query:
-        steps += [tap_expect("검색", ["YouTube 검색", "검색어 입력"]),
+        steps += [tap_expect("검색", ["YouTube 검색", "검색어 입력"],
+                             exact=True),
                   search_expect(query, ["조회수"], target="YouTube 검색")]
     else:
         steps.append(tap_expect(tab, ["홈", "Shorts", "구독"]))

@@ -221,6 +221,10 @@ def build_program(term, practice=False):
             "expect_texts": ["마이컬리", "최근 검색어", "담기",
                              "auto complete keyword"],
             "expect_mode": "any", "expect_timeout_ms": 20000,
+            # 담기 분기는 없다: 홈 특가 섹션에도 담기가 보여 홈을
+            # 결과 화면으로 오인해 back이 엉뚱한 곳으로 간다
+            # (2026-12-26 스모크 간헐 실패). 결과 화면에서 시작해도
+            # 아래 검색 탭 동선이 그대로 통한다.
             "expect_branches": [
                 # 자동완성 화면 back 1회는 키보드만 닫는다(실측).
                 {"text": "auto complete keyword", "steps": [
@@ -235,11 +239,6 @@ def build_program(term, practice=False):
                     {"action": "back", "payload": {
                         "expect_texts": ["마이컬리"],
                         "expect_absent_text": "최근 검색어",
-                        "expect_timeout_ms": 8000}}]},
-                {"text": "담기", "steps": [
-                    {"action": "back", "payload": {
-                        "expect_texts": ["마이컬리"],
-                        "expect_absent_text": "담기",
                         "expect_timeout_ms": 8000}}]},
                 {"text": "오늘 그만 보기",
                  "steps": [tap("오늘 그만 보기", ["마이컬리"])]}]}},

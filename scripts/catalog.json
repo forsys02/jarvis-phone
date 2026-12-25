@@ -168,7 +168,7 @@
       "page_url": "https://github.com/forsys02/jarvis-phone/blob/main/scripts/kurly.py",
       "usage": "python3 kurly.py '<검색어>' ['<검색어2>' ...] [--qty 1] (릴레이 주소·페어링 파일은 --relay-url/--pair-file 인자 또는 NYANGSON_RELAY_URL/NYANGSON_PAIR_FILE 환경변수)",
       "safety": "담기까지만, 결제·주문 금지. 자동완성 탭 금지(검색 아이콘으로 결과 확인), 담았어요 문구 검증, 개인 값 하드코딩 없음",
-      "sha256": "1f5c75af5e0e8c0b3c9676f9a7836caf1d02a74208b3de5a119a9f8b43a432cf"
+      "sha256": "e4e856e9e52c3607621a9347941a97716986fe518286ea4cf107ab66f183c21e"
     },
     {
       "id": "muse",
@@ -311,7 +311,7 @@
       "page_url": "https://github.com/forsys02/jarvis-phone/blob/main/scripts/youtube.py",
       "usage": "python3 youtube.py [--query '<검색어>'] [--tab 홈|Shorts|구독|알림]",
       "safety": "검색 엔터 결과 확인·재생까지만, 검색어는 인자",
-      "sha256": "a1cc466143c5d95e529066177c1369ce84702140d5ae9f63613a5d5647071076"
+      "sha256": "8809339a78a53d183a8444d602a5d6c46404901704f9964a2d20d0468e2b65ce"
     }
   ]
 }
