@@ -180,15 +180,132 @@ final class SystemActions {
             boolean want = "media_play".equals(action)
                     || ("media_play_pause".equals(action) && !before);
             verified = awaitState(() -> am.isMusicActive() == want, 800);
+        } else if (before) {
+            // 다음/이전/빨리감기/되감기: 재생 중이면 활성 세션이 키를
+            // 받는 상태라 dispatch가 먹은 것으로 본다.
+            verified = true;
         }
-        return ok(action, true)
+        JSONObject out = ok(action, true)
                 .put("key", keyName)
                 .put("dispatched", true)
+                .put("method", "media_key")
                 .put("verified", verified)
                 .put("music_active_before", before)
                 .put("music_active_after", am.isMusicActive());
+        if (verified) return out;
+        // 셔플만 되고 나머지 버튼이 안 먹던 문제(2026-12-25): 셔플은
+        // 재생앱을 전경으로 열고 화면 버튼을 탭해서 먹었지만, 배경
+        // 미디어 키 dispatch는 활성 세션이 없으면 조용히 사라진다.
+        // 키가 안 먹으면 셔플과 같은 원큐 동선으로 폴백한다: 실제 있는
+        // 재생앱(삼성뮤직 고정 우선 -> 제트오디오 -> ...)을 전경으로
+        // 열고 화면의 해당 버튼 라벨을 접근성으로 탭해 검증한다.
+        // 일시정지/정지는 이미 재생 중이 아니면 원하는 상태라 폴백 없음.
+        if (("media_pause".equals(action) || "media_stop".equals(action))
+                && !am.isMusicActive()) {
+            return out.put("verified", true)
+                    .put("music_active_after", false);
+        }
+        try {
+            return mediaViaPlayer(ctx, action, before);
+        } catch (Exception e) {
+            return out.put("fallback_error", String.valueOf(e.getMessage()))
+                    .put("music_active_after", am.isMusicActive());
+        }
     }
 
+
+    /** 실제 재생앱 후보(삼성뮤직 고정 우선, 셔플·미디어 폴백 공용). */
+    private static final String[][] PLAYERS = {
+            {"com.sec.android.app.music", "삼성뮤직"},
+            {"com.jetappfactory.jetaudio", "제트오디오"},
+            {"com.jetappfactory.jetaudioplus", "제트오디오 플러스"},
+            {"com.hiby.music", "HiBy"},
+            {"com.aimp.player", "AIMP"},
+            {"com.miui.player", "MIUI 플레이어"},
+    };
+
+    /**
+     * 미디어 키 dispatch가 안 먹을 때의 원큐 폴백: 실제 있는 재생앱을
+     * 전경으로 열고 화면 버튼 라벨을 탭한다(셔플이 먹던 동선과 동일).
+     */
+    private static JSONObject mediaViaPlayer(Context ctx, String action,
+            boolean before) throws Exception {
+        HandService hand = HandService.instance;
+        if (hand == null) {
+            throw new IllegalStateException("accessibility_off");
+        }
+        String[] labels;
+        switch (action) {
+            case "media_play":
+                labels = new String[]{"재생", "Play"}; break;
+            case "media_pause":
+                labels = new String[]{"일시정지", "Pause"}; break;
+            case "media_play_pause":
+                labels = before
+                        ? new String[]{"일시정지", "Pause", "재생", "Play"}
+                        : new String[]{"재생", "Play", "일시정지", "Pause"};
+                break;
+            case "media_next":
+                labels = new String[]{"다음곡", "다음 곡", "Next"}; break;
+            case "media_previous":
+                labels = new String[]{"이전곡", "이전 곡", "Previous"}; break;
+            case "media_stop":
+                labels = new String[]{"정지", "Stop"}; break;
+            case "media_fast_forward":
+                labels = new String[]{"빨리감기", "Fast forward"}; break;
+            case "media_rewind":
+                labels = new String[]{"되감기", "Rewind"}; break;
+            default:
+                throw new IllegalArgumentException(
+                        "unknown_media_action: " + action);
+        }
+        AudioManager am = ctx.getSystemService(AudioManager.class);
+        StringBuilder tried = new StringBuilder();
+        for (String[] player : PLAYERS) {
+            if (ctx.getPackageManager()
+                    .getLaunchIntentForPackage(player[0]) == null) {
+                continue;
+            }
+            try {
+                hand.openApp(player[0]);
+                if (!tapWait(hand, labels, 3000)) {
+                    throw new IllegalStateException(
+                            "media_button_not_found");
+                }
+                boolean verified;
+                if ("media_play".equals(action)
+                        || "media_play_pause".equals(action)) {
+                    boolean want = "media_play".equals(action) || !before;
+                    verified = awaitState(
+                            () -> am.isMusicActive() == want, 3000);
+                } else if ("media_pause".equals(action)
+                        || "media_stop".equals(action)) {
+                    verified = awaitState(() -> !am.isMusicActive(), 3000);
+                } else {
+                    // 다음/이전/감기: 탭이 닿았고 재생이 이어지면 성공.
+                    verified = am.isMusicActive();
+                }
+                if (!verified) {
+                    throw new IllegalStateException(
+                            "media_tap_not_verified");
+                }
+                return ok(action, true)
+                        .put("dispatched", true)
+                        .put("method", "player_tap")
+                        .put("player", player[1])
+                        .put("player_package", player[0])
+                        .put("verified", true)
+                        .put("music_active_before", before)
+                        .put("music_active_after", am.isMusicActive());
+            } catch (Exception e) {
+                if (tried.length() > 0) tried.append(", ");
+                tried.append(player[1]).append(": ")
+                        .append(e.getMessage());
+            }
+        }
+        throw new IllegalStateException(
+                "media_player_fallback_failed (" + tried + ")");
+    }
 
     // ---- 음악셔플: 폰의 모든 음악을 셔플해 냥손이 직접 재생 ----
     private static android.media.MediaPlayer shufflePlayer;
@@ -212,15 +329,7 @@ final class SystemActions {
         HandService hand = HandService.instance;
         StringBuilder tried = new StringBuilder();
         if (hand != null) {
-            String[][] players = {
-                    {"com.sec.android.app.music", "삼성뮤직"},
-                    {"com.jetappfactory.jetaudio", "제트오디오"},
-                    {"com.jetappfactory.jetaudioplus", "제트오디오 플러스"},
-                    {"com.hiby.music", "HiBy"},
-                    {"com.aimp.player", "AIMP"},
-                    {"com.miui.player", "MIUI 플레이어"},
-            };
-            for (String[] player : players) {
+            for (String[] player : PLAYERS) {
                 if (ctx.getPackageManager()
                         .getLaunchIntentForPackage(player[0]) == null) {
                     continue; // 없는 앱은 건너뛰고 다음 폴백으로

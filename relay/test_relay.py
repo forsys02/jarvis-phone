@@ -109,12 +109,12 @@ class RelayTest(unittest.TestCase):
             self.relay.admin_token = None
         self.assertEqual(status, 200)
         self.assertTrue(body["ok"])
-        self.assertEqual(body["version"], "0.10.58")
-        self.assertEqual(body["blueprint_version"], "0.10.70")
-        self.assertEqual(body["space_prompt_version"], "0.10.70")
+        self.assertEqual(body["version"], "0.10.59")
+        self.assertEqual(body["blueprint_version"], "0.10.71")
+        self.assertEqual(body["space_prompt_version"], "0.10.71")
         self.assertTrue(body["update_manifest_url"].endswith("/MANIFEST.json"))
         cap = body["capabilities"]
-        self.assertEqual(cap["catalog_version"], "0.10.70")
+        self.assertEqual(cap["catalog_version"], "0.10.71")
         for group in ("screen", "system", "routines"):
             self.assertIn(group, cap)
         self.assertIn("search", cap["screen"])
@@ -307,13 +307,17 @@ class RelayTest(unittest.TestCase):
                 status, nxt = call(self.base, "GET", "/tasks/next?timeout=2",
                                    token=device)
                 self.assertEqual(status, 200)
-                self.assertEqual(nxt["action"], action)
-                self.assertEqual(nxt["payload"], {})
+                # 모든 관제 미디어 버튼은 JSON batch 원큐로 간다
+                # (셔플만 되고 나머지 안 먹던 문제, 2026-12-25).
+                self.assertEqual(nxt["action"], "batch")
+                self.assertEqual(nxt["payload"],
+                                 {"steps": [{"action": action}],
+                                  "observe": "none"})
                 self.assertIn(action, nxt["allowed_actions"])
                 # observe/target_package가 null이면 폰으로 보내지 않는다.
                 # APK optString이 명시적 null을 "null" 문자열로 읽어
                 # bad_observe: null로 죽던 실측 버그 회귀 방지.
-                self.assertNotIn("observe", nxt)
+                self.assertEqual(nxt["observe"], "none")
                 self.assertNotIn("target_package", nxt)
             # 모르는 미디어 액션은 거부한다.
             status, err = call(self.base, "POST", "/control/action",
@@ -331,7 +335,8 @@ class RelayTest(unittest.TestCase):
                      "/tasks/%s/result" % nxt["id"],
                      {"ok": True,
                       "result": {"ok": True, "steps": [
-                          {"action": nxt["action"], "ok": True,
+                          {"action": nxt["payload"]["steps"][0]["action"],
+                           "ok": True,
                            "dispatched": True, "verified": True,
                            "music_active_after": True}]}},
                      token=device)

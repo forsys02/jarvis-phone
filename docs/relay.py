@@ -122,8 +122,8 @@ class _NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
 
-VERSION = "0.10.58"
-BLUEPRINT_VERSION = "0.10.70"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
+VERSION = "0.10.59"
+BLUEPRINT_VERSION = "0.10.71"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
 SPACE_VERSION = BLUEPRINT_VERSION  # 같은 값의 별칭
 PROTOCOL_VERSION = "1.0"  # APK-릴레이 규약. 메이저가 다르면 호환 불가
 UPDATE_MANIFEST_URL = os.environ.get(
@@ -783,9 +783,9 @@ CAPABILITIES = {
         "flashlight_on/flashlight_off": "손전등",
         "youtube_play": {"payload": {"query": "검색어(최대 200자)|url|video_id"}, "note": "검색 결과 카드 뜨는 즉시 탭, 광고/로그인 판단은 checkpoint"},
         "notify": {"payload": {"text": "알림 문구"}},
-        "media_play_pause/media_play/media_pause/media_next/media_previous/media_stop/media_fast_forward/media_rewind": "각종 미디어 버튼 시뮬레이션(KEYCODE_MEDIA_* DOWN/UP을 활성 미디어 세션으로 dispatch). payload 없음. 결과에 dispatched·verified·music_active_before/after. 활성 세션이 없으면 아무 일도 없을 수 있다. 관제 빠른 실행 버튼도 같은 액션을 작업 큐로 보내고 실행 결과까지 기다려 표시한다",
+        "media_play_pause/media_play/media_pause/media_next/media_previous/media_stop/media_fast_forward/media_rewind": "각종 미디어 버튼 시뮬레이션(KEYCODE_MEDIA_* DOWN/UP을 활성 미디어 세션으로 dispatch). payload 없음. 결과에 dispatched·verified·music_active_before/after. 활성 세션이 없으면 아무 일도 없을 수 있다. 관제 빠른 실행 버튼은 전부 JSON batch 원큐(action=batch, payload.steps=[media_*], observe=none)로 보내고, 키 dispatch가 안 먹으면 폰이 실제 재생앱을 전경으로 열어 화면 버튼을 탭하는 폴백까지 한 큐에서 완결해 실행 결과까지 기다려 표시한다(셔플만 되고 나머지 안 먹던 문제 수정)",
         "media_volume_up/media_volume_down/media_volume_mute": "미디어 볼륨 한 단계 올리기/내리기/음소거 토글(STREAM_MUSIC 직접 조절). payload 없음. 결과에 volume_before/after/max/percent",
-        "media_shuffle_all": "폰에 실제 있는 재생앱으로 모든 음악 셔플 재생 한 번에: 삼성뮤직 고정 우선(곡 탭 셔플 재생), 없으면 제트오디오(서랍 음악->옵션 더보기->모두 셔플), 그 외 HiBy/AIMP/MIUI 셔플 라벨, 최후에만 냥손 직접 재생. 냥손 음악 읽기 권한이 없어도 재생앱 경로로 되며 permission_needed로 죽지 않는다. payload 없음. 결과에 player·player_package·verified(직접 재생이면 track_count·title). 관제 빠른 실행 음악셔플 버튼도 같은 액션",
+        "media_shuffle_all": "폰에 실제 있는 재생앱으로 모든 음악 셔플 재생 한 번에: 삼성뮤직 고정 우선(곡 탭 셔플 재생), 없으면 제트오디오(서랍 음악->옵션 더보기->모두 셔플), 그 외 HiBy/AIMP/MIUI 셔플 라벨, 최후에만 냥손 직접 재생. 냥손 음악 읽기 권한이 없어도 재생앱 경로로 되며 permission_needed로 죽지 않는다. payload 없음. 결과에 player·player_package·verified(직접 재생이면 track_count·title). 관제 빠른 실행 음악셔플 버튼도 같은 batch 원큐",
         "settings_status": {"returns": "screen_on/wifi/bluetooth/airplane/location/mobile_data/auto_rotate/screen_timeout/brightness 현재 값+write_settings_granted"},
         "screen_off": {"payload": {}, "returns": "screen_on=false·verified·method=accessibility_lock, 이미 꺼져 있으면 already=true",
                        "note": "접근성 전역 잠금(GLOBAL_ACTION_LOCK_SCREEN, Android 9+)으로 화면을 끄고 isInteractive=false까지 검증한다. payload 없음. 잠금 해제/PIN은 사람 몫이라 screen_on은 없다. batch/program에서는 마지막 단계에 둔다(뒤 단계는 꺼진 화면에서 실패). 루틴 예약 실행 허용(취침 루틴). 설치 모드에서는 차단"},
@@ -3019,7 +3019,15 @@ class Relay:
 
         임의 액션 제출은 열지 않는다. MEDIA_ACTIONS 고정 액션만
         기존 작업 큐·위험 가드(task_create)를 그대로 거친다.
-        큐 접수에서 끝내지 않고 폰 실행 결과까지 기다려(기본 4초, 최대 8초)
+        셔플만 되고 나머지 버튼이 안 먹던 문제(2026-12-25): 셔플은
+        재생앱을 전경으로 열고 탭하는 원큐 동선이라 먹었지만, 나머지는
+        단일 액션으로 배경 미디어 키만 쏴서 활성 세션이 없으면 사라졌다.
+        그래서 모든 관제 미디어 버튼을 JSON batch 원큐
+        ({"action":"batch","payload":{"steps":[{"action":...}]}})로
+        통일해 보내고, 폰 쪽 media_* 단계가 키 dispatch가 안 먹으면
+        실제 재생앱을 전경으로 열어 화면 버튼을 탭하는 폴백까지
+        한 큐 안에서 완결한다.
+        큐 접수에서 끝내지 않고 폰 실행 결과까지 기다려(기본 8초, 최대 8초)
         done/failed와 결과 요약을 돌려준다. 빠른실행 실패 표시는
         버튼을 누른 뒤 10초 안에 끝나야 하므로 결과 대기를 8초로 묶는다.
         """
@@ -3039,15 +3047,17 @@ class Relay:
                     break
             if pair is None:
                 return None, (409, "no_online_device")
-        task, err = self.task_create(pair, {"action": action,
-                                            "payload": {},
-                                            "ttl_seconds": 60})
+        task, err = self.task_create(pair, {
+            "action": "batch",
+            "payload": {"steps": [{"action": action}],
+                        "observe": "none"},
+            "ttl_seconds": 60})
         if err:
             return None, err
         try:
-            wait = 4.0 if wait_seconds is None else float(wait_seconds)
+            wait = 8.0 if wait_seconds is None else float(wait_seconds)
         except (TypeError, ValueError):
-            wait = 4.0
+            wait = 8.0
         wait = max(0.0, min(wait, 8.0))
         done, err = self.task_get(pair, task["id"], timeout=wait)
         if err:
