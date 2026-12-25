@@ -1,0 +1,1 @@
+{"author":"구름이","id":"settings","name":"안드로이드 설정 원큐","path":"scripts/settings.py","safety":"설정 화면 열기·상태 조회·밝기/시간만, 보안/잠금/개발자 화면 제외","usage":"python3 settings.py [--screen wifi|display|sound|apps|accessibility] [--status] [--search '<검색어>'] [--tasker-map]"}

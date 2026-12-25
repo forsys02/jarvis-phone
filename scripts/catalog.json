@@ -215,6 +215,17 @@
       "sha256": "61eb3550697af71e5d8b5ce84771ea821197da39d23b5eb64353dfaf996dc04a"
     },
     {
+      "id": "settings",
+      "name": "안드로이드 설정 원큐",
+      "author": "구름이",
+      "path": "scripts/settings.py",
+      "raw_url": "https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/settings.py",
+      "page_url": "https://github.com/forsys02/jarvis-phone/blob/main/scripts/settings.py",
+      "usage": "python3 settings.py [--screen wifi|display|sound|apps|accessibility] [--status] [--search '<검색어>'] [--tasker-map]",
+      "safety": "설정 화면 열기·상태 조회·밝기/시간만, 보안/잠금/개발자 화면 제외",
+      "sha256": "0820ab60424dc1747770b885e0d7c4232753f8f43762d864f965abbb6de49a8b"
+    },
+    {
       "id": "slrclub",
       "name": "SLR클럽 원큐",
       "author": "구름이",
