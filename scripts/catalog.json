@@ -36,7 +36,7 @@
       "page_url": "https://github.com/forsys02/jarvis-phone/blob/main/scripts/coupang_play.py",
       "usage": "python3 coupang_play.py [--query '<검색어>']",
       "safety": "검색·이어보기·재생까지만, 결제 금지",
-      "sha256": "facfc7e6ea4d1c73fad09d5227dccd3f983ba4fbdb0910224bbb2e21e2aab0f5"
+      "sha256": "1db210268d9b233b1f76211ec6c178ee4a0b8710576348198429265dc6d6419b"
     },
     {
       "id": "dcinside",
