@@ -270,6 +270,17 @@
       "sha256": "2ed8f73a87fbc56687cb3ab6c3f7cce937acadcaa192075e03d29de1eb44169c"
     },
     {
+      "id": "smoke_check",
+      "name": "냥손 스모크 체크 (안정화 회귀 감지)",
+      "author": "구름이",
+      "path": "scripts/smoke_check.py",
+      "raw_url": "https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/smoke_check.py",
+      "page_url": "https://github.com/forsys02/jarvis-phone/blob/main/scripts/smoke_check.py",
+      "usage": "python3 smoke_check.py [--only coupang,kurly] [--query '<검색어>']",
+      "safety": "시나리오 10개 안전한 지점까지만, 담기·구매·결제·삭제·비밀번호 없음, 아파트너 목록 확인만",
+      "sha256": "e8921f1797027861c92e4a583dd8cacb0c7a79278451c06e44fb6112cd4142e4"
+    },
+    {
       "id": "spotify",
       "name": "Spotify 원큐",
       "author": "구름이",

@@ -1,0 +1,1 @@
+{"author":"구름이","id":"smoke_check","name":"냥손 스모크 체크 (안정화 회귀 감지)","path":"scripts/smoke_check.py","safety":"시나리오 10개 안전한 지점까지만, 담기·구매·결제·삭제·비밀번호 없음, 아파트너 목록 확인만","usage":"python3 smoke_check.py [--only coupang,kurly] [--query '<검색어>']"}
