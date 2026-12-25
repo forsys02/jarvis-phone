@@ -1,0 +1,8 @@
+{
+  "id": "sbrowser",
+  "name": "삼성 브라우저 원큐",
+  "path": "scripts/sbrowser.py",
+  "usage": "python3 sbrowser.py [--url '<주소>'] [--read-aloud]",
+  "safety": "주소 열기·읽어주기까지만, 주소는 인자",
+  "author": "구름이"
+}

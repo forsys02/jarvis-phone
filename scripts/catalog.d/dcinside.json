@@ -1,0 +1,8 @@
+{
+  "id": "dcinside",
+  "name": "디시인사이드 원큐",
+  "path": "scripts/dcinside.py",
+  "usage": "python3 dcinside.py [--gallery '<갤러리 이름>']",
+  "safety": "갤러리 검색·읽기까지만, 글쓰기·댓글 금지, 갤러리 이름은 인자",
+  "author": "구름이"
+}

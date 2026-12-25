@@ -13,27 +13,39 @@ raw 링크로 내려받아 `catalog.json`의 sha256과 대조한 뒤 쓴다. 없
 |---|---|---|---|---|
 | `coupang` | 쿠팡 원큐 | 구름이 | [raw](https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/coupang.py) · [보기](https://github.com/forsys02/jarvis-phone/blob/main/scripts/coupang.py) | `dd5c06c4c9224b1c…` |
 | `coupang-cart-template` | 쿠팡 장바구니 연습 템플릿 | 구름이 | [raw](https://raw.githubusercontent.com/forsys02/jarvis-phone/main/examples/coupang-cart-template.py) · [보기](https://github.com/forsys02/jarvis-phone/blob/main/examples/coupang-cart-template.py) | `636d23faccca6490…` |
+| `dcinside` | 디시인사이드 원큐 | 구름이 | [raw](https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/dcinside.py) · [보기](https://github.com/forsys02/jarvis-phone/blob/main/scripts/dcinside.py) | `b2e30983496b01fc…` |
 | `diagnose` | 냥손 진단 보고 | 구름이 | [raw](https://raw.githubusercontent.com/forsys02/jarvis-phone/main/tools/diagnose.py) · [보기](https://github.com/forsys02/jarvis-phone/blob/main/tools/diagnose.py) | `4c3cde74e17042c4…` |
 | `hometax` | 홈택스 원큐 | 구름이 | [raw](https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/hometax.py) · [보기](https://github.com/forsys02/jarvis-phone/blob/main/scripts/hometax.py) | `b25f7fedf1a553be…` |
 | `hometax-tax-invoice-template` | 홈택스 전자세금계산서 연습 템플릿 | 구름이 | [raw](https://raw.githubusercontent.com/forsys02/jarvis-phone/main/examples/hometax-tax-invoice-template.py) · [보기](https://github.com/forsys02/jarvis-phone/blob/main/examples/hometax-tax-invoice-template.py) | `071a8f34db9ee456…` |
 | `install` | 냥손 소스 복제 설치 | 구름이 | [raw](https://raw.githubusercontent.com/forsys02/jarvis-phone/main/tools/install.py) · [보기](https://github.com/forsys02/jarvis-phone/blob/main/tools/install.py) | `79c973602340cde5…` |
 | `kakao_notify` | 카카오톡 자기계정 알림/요약/끝말잇기 | 구름이 | [raw](https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/kakao_notify.py) · [보기](https://github.com/forsys02/jarvis-phone/blob/main/scripts/kakao_notify.py) | `ca5eae30c9a60710…` |
 | `kakaotalk` | 카카오톡 원큐 | 구름이 | [raw](https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/kakaotalk.py) · [보기](https://github.com/forsys02/jarvis-phone/blob/main/scripts/kakaotalk.py) | `d6adb52131536254…` |
+| `korail` | 코레일톡 원큐 | 구름이 | [raw](https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/korail.py) · [보기](https://github.com/forsys02/jarvis-phone/blob/main/scripts/korail.py) | `b4c8247962470cc6…` |
 | `kurly` | 컬리 일반 장바구니 담기 | 척척이 (구름이 정리) | [raw](https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/kurly.py) · [보기](https://github.com/forsys02/jarvis-phone/blob/main/scripts/kurly.py) | `6221c067bc23f609…` |
+| `muse` | 뮤즈앱 원큐 | 구름이 | [raw](https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/muse.py) · [보기](https://github.com/forsys02/jarvis-phone/blob/main/scripts/muse.py) | `59f7a8f9331c55c5…` |
 | `one_cue_core` | 원큐 공통 코어 | 구름이 | [raw](https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/one_cue_core.py) · [보기](https://github.com/forsys02/jarvis-phone/blob/main/scripts/one_cue_core.py) | `d5d5678abb6b5314…` |
+| `sbrowser` | 삼성 브라우저 원큐 | 구름이 | [raw](https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/sbrowser.py) · [보기](https://github.com/forsys02/jarvis-phone/blob/main/scripts/sbrowser.py) | `61eb3550697af71e…` |
+| `slrclub` | SLR클럽 원큐 | 구름이 | [raw](https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/slrclub.py) · [보기](https://github.com/forsys02/jarvis-phone/blob/main/scripts/slrclub.py) | `17565b73e409d8e2…` |
+| `youtube` | 유튜브 원큐 | 구름이 | [raw](https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/youtube.py) · [보기](https://github.com/forsys02/jarvis-phone/blob/main/scripts/youtube.py) | `6f0038c9eb9e97c6…` |
 
 ## 사용법·안전 가드
 
 - `coupang`: python3 coupang.py --query '<검색어>' — 담기까지만, 결제 금지
 - `coupang-cart-template`: 템플릿을 읽고 자기 값은 인자/환경변수로만 넣어 실행 — 담기/확인까지만, 실제 결제 금지
+- `dcinside`: python3 dcinside.py [--gallery '<갤러리 이름>'] — 갤러리 검색·읽기까지만, 글쓰기·댓글 금지, 갤러리 이름은 인자
 - `diagnose`: python3 diagnose.py (JSON 한 덩어리 출력, 문제·완료 보고에 첨부) — 읽기 전용, 비밀 값 출력 금지(존재·권한만), 릴레이가 죽어도 동작
 - `hometax`: python3 hometax.py --supply-amount '<금액>' — 최종 비밀번호 화면까지만
 - `hometax-tax-invoice-template`: 템플릿을 읽고 자기 값은 인자/환경변수로만 넣어 실행 — 최종 비밀번호 화면까지만 준비, 발행·비밀번호는 사람 직접
 - `install`: python3 install.py (설치 지도 규격 파일 트리 배치+릴레이 기동+health 확인, 크론 본문·다음 단계 JSON 출력) — 서명 MANIFEST 검증+파일별 sha256 대조 후에만 배치, 데이터·페어링·토큰 보존, 비밀 값 출력 금지, 멱등
 - `kakao_notify`: python3 kakao_notify.py --dry-run --friend-name '<방 제목>' --message '<문구>' — 방 제목 정확 일치 게이트 후에만 전송, 전송 말풍선 검증, IME 무변경. 친구·방·기기 값은 인자로만 넣고 하드코딩 금지
 - `kakaotalk`: python3 kakaotalk.py --room '<방>' --message '<문구>' — 제목 게이트 후 전송
+- `korail`: python3 korail.py [--from-station '<출발역>'] [--to-station '<도착역>'] [--lookup] — 열차 조회까지만, 예매·결제 금지, 역 이름은 인자, 위치 권한은 앱 사용 중에만 허용
 - `kurly`: python3 kurly.py '<검색어>' ['<검색어2>' ...] [--qty 1] (릴레이 주소·페어링 파일은 --relay-url/--pair-file 인자 또는 NYANGSON_RELAY_URL/NYANGSON_PAIR_FILE 환경변수) — 담기까지만, 결제·주문 금지. 자동완성 탭 금지(검색 아이콘으로 결과 확인), 담았어요 문구 검증, 개인 값 하드코딩 없음
+- `muse`: python3 muse.py [--space '<공간 이름>'] [--radio start|stop] [--chat] — 공간 열기·방송 시작/종료까지만. 웹뷰 버튼은 좌표 비율+스크린샷 ON AIR 검증, 공간 이름은 인자
 - `one_cue_core`: 앱별 py가 import — 결제·삭제·발행 라벨 batch 거부
+- `sbrowser`: python3 sbrowser.py [--url '<주소>'] [--read-aloud] — 주소 열기·읽어주기까지만, 주소는 인자
+- `slrclub`: python3 slrclub.py [--board '<게시판 이름>'] — 게시판 열기·읽기까지만, 글쓰기·댓글 금지, 게시판 이름은 인자
+- `youtube`: python3 youtube.py [--query '<검색어>'] [--tab 홈|Shorts|구독|알림] — 검색 엔터 결과 확인·재생까지만, 검색어는 인자
 
 ## 둘이 합치는 법 (구름이·척척이)
 

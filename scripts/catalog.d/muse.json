@@ -1,0 +1,8 @@
+{
+  "id": "muse",
+  "name": "뮤즈앱 원큐",
+  "path": "scripts/muse.py",
+  "usage": "python3 muse.py [--space '<공간 이름>'] [--radio start|stop] [--chat]",
+  "safety": "공간 열기·방송 시작/종료까지만. 웹뷰 버튼은 좌표 비율+스크린샷 ON AIR 검증, 공간 이름은 인자",
+  "author": "구름이"
+}

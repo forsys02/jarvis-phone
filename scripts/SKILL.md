@@ -9,6 +9,12 @@
    - 컬리: https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/kurly.py
    - 카카오톡: https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/kakaotalk.py (+ kakao_notify.py)
    - 홈택스: https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/hometax.py
+   - 뮤즈앱: https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/muse.py
+   - SLR클럽: https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/slrclub.py
+   - 유튜브: https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/youtube.py
+   - 코레일톡: https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/korail.py
+   - 삼성 브라우저: https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/sbrowser.py
+   - 디시인사이드: https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/dcinside.py
 3. 해시 검증: catalog.json의 sha256과 대조. 다르면 쓰지 말고 다시 받는다.
    한 번에: `python3 tools/fetch_script.py <id>`
 4. dry-run으로 batch를 먼저 보고, 릴레이 batch 한 번으로 실행한다.

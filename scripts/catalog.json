@@ -28,6 +28,17 @@
       "sha256": "636d23faccca6490a13f1d50e6022d30d531c39a108ada25eee6bc185dd02c3a"
     },
     {
+      "id": "dcinside",
+      "name": "디시인사이드 원큐",
+      "author": "구름이",
+      "path": "scripts/dcinside.py",
+      "raw_url": "https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/dcinside.py",
+      "page_url": "https://github.com/forsys02/jarvis-phone/blob/main/scripts/dcinside.py",
+      "usage": "python3 dcinside.py [--gallery '<갤러리 이름>']",
+      "safety": "갤러리 검색·읽기까지만, 글쓰기·댓글 금지, 갤러리 이름은 인자",
+      "sha256": "b2e30983496b01fca91350b682b792c06c530457ccf16ec730d9d0ee44d8d17b"
+    },
+    {
       "id": "diagnose",
       "name": "냥손 진단 보고",
       "author": "구름이",
@@ -94,6 +105,17 @@
       "sha256": "d6adb521315362541654487960c396dad99a813f2305b6171844eef97b637e63"
     },
     {
+      "id": "korail",
+      "name": "코레일톡 원큐",
+      "author": "구름이",
+      "path": "scripts/korail.py",
+      "raw_url": "https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/korail.py",
+      "page_url": "https://github.com/forsys02/jarvis-phone/blob/main/scripts/korail.py",
+      "usage": "python3 korail.py [--from-station '<출발역>'] [--to-station '<도착역>'] [--lookup]",
+      "safety": "열차 조회까지만, 예매·결제 금지, 역 이름은 인자, 위치 권한은 앱 사용 중에만 허용",
+      "sha256": "b4c8247962470cc6693c48858a18d08f058efe5afdd6ff1065830ced435f3bab"
+    },
+    {
       "id": "kurly",
       "name": "컬리 일반 장바구니 담기",
       "author": "척척이 (구름이 정리)",
@@ -105,6 +127,17 @@
       "sha256": "6221c067bc23f6090748661b1637e11e10473ff479e7858851050deefbe85322"
     },
     {
+      "id": "muse",
+      "name": "뮤즈앱 원큐",
+      "author": "구름이",
+      "path": "scripts/muse.py",
+      "raw_url": "https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/muse.py",
+      "page_url": "https://github.com/forsys02/jarvis-phone/blob/main/scripts/muse.py",
+      "usage": "python3 muse.py [--space '<공간 이름>'] [--radio start|stop] [--chat]",
+      "safety": "공간 열기·방송 시작/종료까지만. 웹뷰 버튼은 좌표 비율+스크린샷 ON AIR 검증, 공간 이름은 인자",
+      "sha256": "59f7a8f9331c55c5d1d522ae201b881d45ab5777314c64395f6a8339683480fb"
+    },
+    {
       "id": "one_cue_core",
       "name": "원큐 공통 코어",
       "author": "구름이",
@@ -114,6 +147,39 @@
       "usage": "앱별 py가 import",
       "safety": "결제·삭제·발행 라벨 batch 거부",
       "sha256": "d5d5678abb6b53147428f624cdc6d50c59da3634322ffcee6232bb75083cdc12"
+    },
+    {
+      "id": "sbrowser",
+      "name": "삼성 브라우저 원큐",
+      "author": "구름이",
+      "path": "scripts/sbrowser.py",
+      "raw_url": "https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/sbrowser.py",
+      "page_url": "https://github.com/forsys02/jarvis-phone/blob/main/scripts/sbrowser.py",
+      "usage": "python3 sbrowser.py [--url '<주소>'] [--read-aloud]",
+      "safety": "주소 열기·읽어주기까지만, 주소는 인자",
+      "sha256": "61eb3550697af71e5d8b5ce84771ea821197da39d23b5eb64353dfaf996dc04a"
+    },
+    {
+      "id": "slrclub",
+      "name": "SLR클럽 원큐",
+      "author": "구름이",
+      "path": "scripts/slrclub.py",
+      "raw_url": "https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/slrclub.py",
+      "page_url": "https://github.com/forsys02/jarvis-phone/blob/main/scripts/slrclub.py",
+      "usage": "python3 slrclub.py [--board '<게시판 이름>']",
+      "safety": "게시판 열기·읽기까지만, 글쓰기·댓글 금지, 게시판 이름은 인자",
+      "sha256": "17565b73e409d8e2f3f01dc3de885dab354de30e20dae4f541d30918159a0339"
+    },
+    {
+      "id": "youtube",
+      "name": "유튜브 원큐",
+      "author": "구름이",
+      "path": "scripts/youtube.py",
+      "raw_url": "https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/youtube.py",
+      "page_url": "https://github.com/forsys02/jarvis-phone/blob/main/scripts/youtube.py",
+      "usage": "python3 youtube.py [--query '<검색어>'] [--tab 홈|Shorts|구독|알림]",
+      "safety": "검색 엔터 결과 확인·재생까지만, 검색어는 인자",
+      "sha256": "6f0038c9eb9e97c684c63698d9e5d56580da9ea7c47f7b2911ff22d3e6233bef"
     }
   ]
 }

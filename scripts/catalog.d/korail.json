@@ -1,0 +1,8 @@
+{
+  "id": "korail",
+  "name": "코레일톡 원큐",
+  "path": "scripts/korail.py",
+  "usage": "python3 korail.py [--from-station '<출발역>'] [--to-station '<도착역>'] [--lookup]",
+  "safety": "열차 조회까지만, 예매·결제 금지, 역 이름은 인자, 위치 권한은 앱 사용 중에만 허용",
+  "author": "구름이"
+}

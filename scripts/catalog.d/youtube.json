@@ -1,0 +1,8 @@
+{
+  "id": "youtube",
+  "name": "유튜브 원큐",
+  "path": "scripts/youtube.py",
+  "usage": "python3 youtube.py [--query '<검색어>'] [--tab 홈|Shorts|구독|알림]",
+  "safety": "검색 엔터 결과 확인·재생까지만, 검색어는 인자",
+  "author": "구름이"
+}

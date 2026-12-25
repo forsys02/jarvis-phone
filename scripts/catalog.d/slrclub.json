@@ -1,0 +1,8 @@
+{
+  "id": "slrclub",
+  "name": "SLR클럽 원큐",
+  "path": "scripts/slrclub.py",
+  "usage": "python3 slrclub.py [--board '<게시판 이름>']",
+  "safety": "게시판 열기·읽기까지만, 글쓰기·댓글 금지, 게시판 이름은 인자",
+  "author": "구름이"
+}
