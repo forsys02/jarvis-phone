@@ -122,8 +122,8 @@ class _NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
 
-VERSION = "0.10.59"
-BLUEPRINT_VERSION = "0.10.71"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
+VERSION = "0.10.60"
+BLUEPRINT_VERSION = "0.10.72"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
 SPACE_VERSION = BLUEPRINT_VERSION  # 같은 값의 별칭
 PROTOCOL_VERSION = "1.0"  # APK-릴레이 규약. 메이저가 다르면 호환 불가
 UPDATE_MANIFEST_URL = os.environ.get(
@@ -861,7 +861,7 @@ CAPABILITIES = {
     "connection": {
         "pairing": "pairing_link 한 번 탭/복사로 자동 연결, URL·코드 따로 입력 없음. 코드는 expires_at/expires_in 기준 10분·1회용: 관제판은 발급 즉시 유효기간 10분·남은 m:ss·만료 시각을 1초마다 갱신해 보여주고, 활성화(claim)되지 않은 채 만료되면 링크·코드·연결/복사 버튼·QR을 화면과 공간 상태에서 아예 제거해(공간 0, 복사·탭 불가) 다시 발급받게 한다. 새로고침·재방문 때도 만료 코드는 복원 금지. 활성화 완료된 페어링은 만료 표시 대상이 아니고 연결 상태 유지",
         "rendezvous": "기본 운용은 퀵터널+랑데부 비콘: VM 리셋·터널 주소 변경 시 폰이 제작자 운영 랑데부 비콘 공개 저장소(Firebase RTDB nyangson-board)에서 자기 칸의 서명+AES-GCM 암호화 비콘을 읽어 검증 후 재페어링·탭 없이 주소만 교체한다. 비콘 저장소는 비콘만 중계하고 작업·결과 데이터는 폰↔릴레이 직접 가며, 비콘은 암호문이라 비콘 저장소 운영자도 릴레이 주소를 못 본다. 페어링마다 익명 계정으로 자기 칸에만 쓰고 가입·도메인은 필요 없다. health.board와 status devices[].rendezvous_url/board_published_at로 송출 상태를 확인하고, 미아 찾기 게시판 원칙: 감독자와 분리된 광고 루프가 10분마다 비콘을 확실히 재송출하고 게시판을 다시 읽어 확인하며, 감독자가 pending에 멈춰도 상태 파일의 새 주소가 닿으면 그 주소를 광고한다. 읽는 쪽(폰/관제)은 내부 기록보다 게시판 광고를 진실 원본으로 삼고, 관제는 기록 주소 실패 시 광고에서 서명 검증 후 새 주소를 찾아 조회한다. 주소가 바뀌면 POST /rendezvous/pointer(관리자)로 즉시 재송출, POST /rendezvous/publish(관리자)는 전체 재송출(keepalive용)다",
-        "control_ui": "얇은 껍데기 방식: 관제 UI 본체는 릴레이 내장(GET /control/ui, UI 버전=릴레이 버전)이고 Space는 껍데기만 남긴다. iframe 금지(Space 웹뷰에서 blob iframe 본문이 빈 화면이 되는 실측): 껍데기는 소스 번들(docs/control-shell-reference.tsx+docs/control-shell-backend-reference.ts, MANIFEST control_shell_sha256/control_backend_sha256 해시 검증 후 그대로 복사, 백엔드 손구현·상태 미러·캐시 금지) 절차 그대로 백엔드가 토큰 없이 로컬 관제 포트(127.0.0.1:8788, 터널 미연결)에서 라이브로 UI를 받아 정적 카드를 같은 문서에 직접 넣고, window.__nyangsonControlBridge로 POST /control/action(state/pair_new/pairs_cleanup/autoupdate_check/rendezvous_publish/media_* 허용목록, pair_new 응답 muse_token 제거)을 중계하며, 스크립트는 blob URL script로 실행하고 준비 신호(__nyangsonControlReady)가 없으면 확인 실패 카드로 닫는다. 상태는 GET /control/state. 본 포트(터널)에서는 관리자 토큰 필수, 로컬 관제 포트에서는 토큰 없음. 관제 포트를 터널에 연결 금지. 릴레이 자동 업데이트 한 번이면 관제 UI도 같이 새것이 되므로 UI만 바뀌면 공간을 다시 만들지 않는다. 껍데기는 space_version이 바뀔 때만 갱신하고, 릴레이가 죽으면 껍데기는 확인 실패로만 끝내지 않고 'keepalive 크론(nyangson-keepalive, 1분) 설치했나요?'라고 묻고, 백엔드가 크론 정의 사본으로 확인한 설치 상태와 Muse에게 그대로 보낼 설치 복사 문구·복사 버튼(문구 자체도 바로 복사 가능하게 표시)을 함께 띄운다. 릴레이가 살아 있어도 크론이 없거나 꺼져 있으면 같은 설치 안내를 펼치고, 정상이면 keepalive 크론 ✓ 칩만 표시한다",
+        "control_ui": "얇은 껍데기 방식: 관제 UI 본체는 릴레이 내장(GET /control/ui, UI 버전=릴레이 버전)이고 Space는 껍데기만 남긴다. iframe 금지(Space 웹뷰에서 blob iframe 본문이 빈 화면이 되는 실측): 껍데기는 소스 번들(docs/control-shell-reference.tsx+docs/control-shell-backend-reference.ts, MANIFEST control_shell_sha256/control_backend_sha256 해시 검증 후 그대로 복사, 백엔드 손구현·상태 미러·캐시 금지) 절차 그대로 백엔드가 토큰 없이 로컬 관제 포트(127.0.0.1:8788, 터널 미연결)에서 라이브로 UI를 받아 정적 카드를 같은 문서에 직접 넣고, window.__nyangsonControlBridge로 POST /control/action(state/pair_new/pairs_cleanup/autoupdate_check/rendezvous_publish/media_*/media_status 허용목록, pair_new 응답 muse_token 제거)을 중계하며, 스크립트는 blob URL script로 실행하고 준비 신호(__nyangsonControlReady)가 없으면 확인 실패 카드로 닫는다. 상태는 GET /control/state. 본 포트(터널)에서는 관리자 토큰 필수, 로컬 관제 포트에서는 토큰 없음. 관제 포트를 터널에 연결 금지. 릴레이 자동 업데이트 한 번이면 관제 UI도 같이 새것이 되므로 UI만 바뀌면 공간을 다시 만들지 않는다. 껍데기는 space_version이 바뀔 때만 갱신하고, 릴레이가 죽으면 껍데기는 확인 실패로만 끝내지 않고 'keepalive 크론(nyangson-keepalive, 1분) 설치했나요?'라고 묻고, 백엔드가 크론 정의 사본으로 확인한 설치 상태와 Muse에게 그대로 보낼 설치 복사 문구·복사 버튼(문구 자체도 바로 복사 가능하게 표시)을 함께 띄운다. 릴레이가 살아 있어도 크론이 없거나 꺼져 있으면 같은 설치 안내를 펼치고, 정상이면 keepalive 크론 ✓ 칩만 표시한다",
         "update_check": "구성요소별 대조: 앱 표시 버전 vs MANIFEST apk_version, health relay_version vs MANIFEST relay_version, 껍데기 안내 버전 vs MANIFEST space_version. 관제 UI 버전은 릴레이 버전과 같아 따로 대조하지 않는다. 숫자 동일 여부는 보지 않는다. 관제는 열 때와 보이는 동안 30초마다 /control/state+MANIFEST를 다시 읽어 저장 기록이 아니라 지금 값을 보여주고, 조회 실패 시 기록 시각을 붙여 흐리게 표시한다",
         "autoupdate": "릴레이가 스스로 업데이트한다(Muse 신경 불필요): 부팅 20초 뒤와 30분마다 MANIFEST 확인, relay_version이 더 새것이고 프로토콜 메이저가 같을 때만, relay_sha256 검증+구문/--check 통과+작업 큐·체크포인트가 비었을 때만 백업 후 원자 교체하고 재시작한다. 실패하면 옛 파일 그대로. RELAY_AUTOUPDATE=0으로 끌 수 있다. 자동 업데이트가 없는 옛 릴레이(0.10.3 이하)는 bootstrap_relay.py 한 줄 실행으로 끌어올린다(curl -fsSL https://forsys02.github.io/jarvis-phone/bootstrap_relay.py -o /tmp/bootstrap_relay.py && python3 /tmp/bootstrap_relay.py). 설치·업데이트 완료는 health relay_version이 MANIFEST와 일치하고 랑데부 비콘이 현재 공개 주소로 송출됐을 때(health.board)만 선언한다",
         "hello": "냥손은 업데이트 후 실행·앱 열기·활성화 버튼 터치·접근성 켜짐/꺼짐·릴레이 서비스 시작 때 POST /hello 광고 패킷을 스스로 보낸다(apk_version/version_code/accessibility_enabled/desired_on/service_running). 폴링 헤더만 기다리지 않는다. 공개 프록시 허용목록에는 POST /hello(기기 토큰)와 GET /identity(신원 증명, 토큰 없음)를 health/pair claim/tasks와 함께 열고, pair/new·status는 열지 않는다. 폰은 토큰 전송 전 identity HMAC proof를 확인해 주소 재활용 가짜 릴레이에 토큰을 주지 않는다. 랑데부 비콘 v3는 페어링별 비밀(relay_data와 별도 0600 비밀 파일)로 서명·암호화한다",
@@ -3002,6 +3002,12 @@ class Relay:
                              name="relay-autoupdate-now").start()
             return {"ok": True, "started": True,
                     "autoupdate": dict(self.autoupdate_state)}, None
+        if action == "media_status":
+            payload = body.get("payload") or {}
+            if not isinstance(payload, dict):
+                payload = {}
+            return self._control_media_status(
+                payload.get("task_id"), payload.get("wait_seconds"))
         if action in MEDIA_ACTIONS:
             payload = body.get("payload") or {}
             if not isinstance(payload, dict):
@@ -3027,9 +3033,14 @@ class Relay:
         통일해 보내고, 폰 쪽 media_* 단계가 키 dispatch가 안 먹으면
         실제 재생앱을 전경으로 열어 화면 버튼을 탭하는 폴백까지
         한 큐 안에서 완결한다.
-        큐 접수에서 끝내지 않고 폰 실행 결과까지 기다려(기본 8초, 최대 8초)
+        큐 접수에서 끝내지 않고 폰 실행 결과까지 기다려(기본 5초, 최대 5초)
         done/failed와 결과 요약을 돌려준다. 빠른실행 실패 표시는
-        버튼을 누른 뒤 10초 안에 끝나야 하므로 결과 대기를 8초로 묶는다.
+        버튼을 누른 뒤 10초 안에 끝나야 하는데, 중첩 타임아웃
+        (UI 8.5초 > 껍데기 fetch 6.5초 > 릴레이 대기 5초)이 각자
+        늦게 시작하므로 안쪽일수록 짧게 잡아 바깥쪽이 먼저 끊기지
+        않게 한다(2026-12-25 10초 타임아웃 문제). 재생앱 폴백처럼
+        5초를 넘는 실행은 queued/delivered+task_id로 돌려주고,
+        UI가 media_status로 늦은 결과까지 폴링해 표시한다.
         """
         with self.store.lock:
             devices = self._devices_locked()
@@ -3055,10 +3066,10 @@ class Relay:
         if err:
             return None, err
         try:
-            wait = 8.0 if wait_seconds is None else float(wait_seconds)
+            wait = 5.0 if wait_seconds is None else float(wait_seconds)
         except (TypeError, ValueError):
-            wait = 8.0
-        wait = max(0.0, min(wait, 8.0))
+            wait = 5.0
+        wait = max(0.0, min(wait, 5.0))
         done, err = self.task_get(pair, task["id"], timeout=wait)
         if err:
             return None, err
@@ -3068,6 +3079,42 @@ class Relay:
                 "task_id": task["id"], "action": action,
                 "status": done["status"],
                 "device": latest.get("device"),
+                "result": result}, None
+
+    def _control_media_status(self, task_id, wait_seconds=None):
+        """느린 미디어 실행의 늦은 결과 조회(관제 UI 폴링용).
+
+        관제 미디어 batch(단계 1개가 MEDIA_ACTIONS) 작업만 읽는다.
+        임의 task 결과(화면 내용 등)는 관제 포트로 내보내지 않는다.
+        대기는 최대 2초 롱폴링 — UI 폴링 bridge(4초)보다 짧게 둬
+        중첩 타임아웃이 겹치지 않게 한다.
+        """
+        task_id = str(task_id or "")
+        with self.store.lock:
+            task = self.store.data["tasks"].get(task_id)
+            steps = ((task or {}).get("payload") or {}).get("steps") or []
+            if (task is None or task.get("action") != "batch"
+                    or len(steps) != 1
+                    or steps[0].get("action") not in MEDIA_ACTIONS):
+                return None, (404, "media_task_not_found")
+            action = steps[0]["action"]
+            pair = self.store.data["pairs"].get(task["pair_id"])
+            if pair is None:
+                return None, (404, "media_task_not_found")
+            device = pair.get("device")
+        try:
+            wait = 2.0 if wait_seconds is None else float(wait_seconds)
+        except (TypeError, ValueError):
+            wait = 2.0
+        wait = max(0.0, min(wait, 2.0))
+        done, err = self.task_get(pair, task_id, timeout=wait)
+        if err:
+            return None, err
+        result = done.get("result") if isinstance(done.get("result"), dict) else {}
+        return {"ok": done["status"] == "done",
+                "queued": done["status"] in ("queued", "delivered"),
+                "task_id": task_id, "action": action,
+                "status": done["status"], "device": device,
                 "result": result}, None
 
     def health(self, lite=False, admin=False):
@@ -3109,7 +3156,7 @@ class Relay:
                             self.store.data.get("last_pair_created_at"),
                         "last_pair_claimed_at":
                             self.store.data.get("last_pair_claimed_at"),
-        "control_ui": "얇은 껍데기 방식: 관제 UI 본체는 릴레이 내장(GET /control/ui, UI 버전=릴레이 버전)이고 Space는 껍데기만 남긴다. iframe 금지(Space 웹뷰에서 blob iframe 본문이 빈 화면이 되는 실측): 껍데기는 소스 번들(docs/control-shell-reference.tsx+docs/control-shell-backend-reference.ts, MANIFEST control_shell_sha256/control_backend_sha256 해시 검증 후 그대로 복사, 백엔드 손구현·상태 미러·캐시 금지) 절차 그대로 백엔드가 토큰 없이 로컬 관제 포트(127.0.0.1:8788, 터널 미연결)에서 라이브로 UI를 받아 정적 카드를 같은 문서에 직접 넣고, window.__nyangsonControlBridge로 POST /control/action(state/pair_new/pairs_cleanup/autoupdate_check/rendezvous_publish/media_* 허용목록, pair_new 응답 muse_token 제거)을 중계하며, 스크립트는 blob URL script로 실행하고 준비 신호(__nyangsonControlReady)가 없으면 확인 실패 카드로 닫는다. 상태는 GET /control/state. 본 포트(터널)에서는 관리자 토큰 필수, 로컬 관제 포트에서는 토큰 없음. 관제 포트를 터널에 연결 금지. 릴레이 자동 업데이트 한 번이면 관제 UI도 같이 새것이 되므로 UI만 바뀌면 공간을 다시 만들지 않는다. 껍데기는 space_version이 바뀔 때만 갱신하고, 릴레이가 죽으면 껍데기는 확인 실패로만 끝내지 않고 'keepalive 크론(nyangson-keepalive, 1분) 설치했나요?'라고 묻고, 백엔드가 크론 정의 사본으로 확인한 설치 상태와 Muse에게 그대로 보낼 설치 복사 문구·복사 버튼(문구 자체도 바로 복사 가능하게 표시)을 함께 띄운다. 릴레이가 살아 있어도 크론이 없거나 꺼져 있으면 같은 설치 안내를 펼치고, 정상이면 keepalive 크론 ✓ 칩만 표시한다",
+        "control_ui": "얇은 껍데기 방식: 관제 UI 본체는 릴레이 내장(GET /control/ui, UI 버전=릴레이 버전)이고 Space는 껍데기만 남긴다. iframe 금지(Space 웹뷰에서 blob iframe 본문이 빈 화면이 되는 실측): 껍데기는 소스 번들(docs/control-shell-reference.tsx+docs/control-shell-backend-reference.ts, MANIFEST control_shell_sha256/control_backend_sha256 해시 검증 후 그대로 복사, 백엔드 손구현·상태 미러·캐시 금지) 절차 그대로 백엔드가 토큰 없이 로컬 관제 포트(127.0.0.1:8788, 터널 미연결)에서 라이브로 UI를 받아 정적 카드를 같은 문서에 직접 넣고, window.__nyangsonControlBridge로 POST /control/action(state/pair_new/pairs_cleanup/autoupdate_check/rendezvous_publish/media_*/media_status 허용목록, pair_new 응답 muse_token 제거)을 중계하며, 스크립트는 blob URL script로 실행하고 준비 신호(__nyangsonControlReady)가 없으면 확인 실패 카드로 닫는다. 상태는 GET /control/state. 본 포트(터널)에서는 관리자 토큰 필수, 로컬 관제 포트에서는 토큰 없음. 관제 포트를 터널에 연결 금지. 릴레이 자동 업데이트 한 번이면 관제 UI도 같이 새것이 되므로 UI만 바뀌면 공간을 다시 만들지 않는다. 껍데기는 space_version이 바뀔 때만 갱신하고, 릴레이가 죽으면 껍데기는 확인 실패로만 끝내지 않고 'keepalive 크론(nyangson-keepalive, 1분) 설치했나요?'라고 묻고, 백엔드가 크론 정의 사본으로 확인한 설치 상태와 Muse에게 그대로 보낼 설치 복사 문구·복사 버튼(문구 자체도 바로 복사 가능하게 표시)을 함께 띄운다. 릴레이가 살아 있어도 크론이 없거나 꺼져 있으면 같은 설치 안내를 펼치고, 정상이면 keepalive 크론 ✓ 칩만 표시한다",
                         "checked_at": _now()}
             self._cleanup_locked()
             tasks = self.store.data["tasks"].values()
@@ -3140,7 +3187,7 @@ class Relay:
                         self.store.data.get("last_pair_created_at"),
                     "last_pair_claimed_at":
                         self.store.data.get("last_pair_claimed_at"),
-        "control_ui": "얇은 껍데기 방식: 관제 UI 본체는 릴레이 내장(GET /control/ui, UI 버전=릴레이 버전)이고 Space는 껍데기만 남긴다. iframe 금지(Space 웹뷰에서 blob iframe 본문이 빈 화면이 되는 실측): 껍데기는 소스 번들(docs/control-shell-reference.tsx+docs/control-shell-backend-reference.ts, MANIFEST control_shell_sha256/control_backend_sha256 해시 검증 후 그대로 복사, 백엔드 손구현·상태 미러·캐시 금지) 절차 그대로 백엔드가 토큰 없이 로컬 관제 포트(127.0.0.1:8788, 터널 미연결)에서 라이브로 UI를 받아 정적 카드를 같은 문서에 직접 넣고, window.__nyangsonControlBridge로 POST /control/action(state/pair_new/pairs_cleanup/autoupdate_check/rendezvous_publish/media_* 허용목록, pair_new 응답 muse_token 제거)을 중계하며, 스크립트는 blob URL script로 실행하고 준비 신호(__nyangsonControlReady)가 없으면 확인 실패 카드로 닫는다. 상태는 GET /control/state. 본 포트(터널)에서는 관리자 토큰 필수, 로컬 관제 포트에서는 토큰 없음. 관제 포트를 터널에 연결 금지. 릴레이 자동 업데이트 한 번이면 관제 UI도 같이 새것이 되므로 UI만 바뀌면 공간을 다시 만들지 않는다. 껍데기는 space_version이 바뀔 때만 갱신하고, 릴레이가 죽으면 껍데기는 확인 실패로만 끝내지 않고 'keepalive 크론(nyangson-keepalive, 1분) 설치했나요?'라고 묻고, 백엔드가 크론 정의 사본으로 확인한 설치 상태와 Muse에게 그대로 보낼 설치 복사 문구·복사 버튼(문구 자체도 바로 복사 가능하게 표시)을 함께 띄운다. 릴레이가 살아 있어도 크론이 없거나 꺼져 있으면 같은 설치 안내를 펼치고, 정상이면 keepalive 크론 ✓ 칩만 표시한다",
+        "control_ui": "얇은 껍데기 방식: 관제 UI 본체는 릴레이 내장(GET /control/ui, UI 버전=릴레이 버전)이고 Space는 껍데기만 남긴다. iframe 금지(Space 웹뷰에서 blob iframe 본문이 빈 화면이 되는 실측): 껍데기는 소스 번들(docs/control-shell-reference.tsx+docs/control-shell-backend-reference.ts, MANIFEST control_shell_sha256/control_backend_sha256 해시 검증 후 그대로 복사, 백엔드 손구현·상태 미러·캐시 금지) 절차 그대로 백엔드가 토큰 없이 로컬 관제 포트(127.0.0.1:8788, 터널 미연결)에서 라이브로 UI를 받아 정적 카드를 같은 문서에 직접 넣고, window.__nyangsonControlBridge로 POST /control/action(state/pair_new/pairs_cleanup/autoupdate_check/rendezvous_publish/media_*/media_status 허용목록, pair_new 응답 muse_token 제거)을 중계하며, 스크립트는 blob URL script로 실행하고 준비 신호(__nyangsonControlReady)가 없으면 확인 실패 카드로 닫는다. 상태는 GET /control/state. 본 포트(터널)에서는 관리자 토큰 필수, 로컬 관제 포트에서는 토큰 없음. 관제 포트를 터널에 연결 금지. 릴레이 자동 업데이트 한 번이면 관제 UI도 같이 새것이 되므로 UI만 바뀌면 공간을 다시 만들지 않는다. 껍데기는 space_version이 바뀔 때만 갱신하고, 릴레이가 죽으면 껍데기는 확인 실패로만 끝내지 않고 'keepalive 크론(nyangson-keepalive, 1분) 설치했나요?'라고 묻고, 백엔드가 크론 정의 사본으로 확인한 설치 상태와 Muse에게 그대로 보낼 설치 복사 문구·복사 버튼(문구 자체도 바로 복사 가능하게 표시)을 함께 띄운다. 릴레이가 살아 있어도 크론이 없거나 꺼져 있으면 같은 설치 안내를 펼치고, 정상이면 keepalive 크론 ✓ 칩만 표시한다",
                     "queued": sum(1 for t in tasks if t["status"] == "queued"),
                     "safeguards": {
                         "pair_new_admin_only": True,
@@ -3181,7 +3228,7 @@ class Relay:
 # 열린다(공간 샌드박스가 토큰 파일을 못 읽음, 2026-12-25).
 CONTROL_ACTIONS = ("state", "pair_new", "pairs_cleanup",
                    "autoupdate_check", "rendezvous_publish",
-                   *MEDIA_ACTIONS)
+                   "media_status", *MEDIA_ACTIONS)
 CONTROL_UI_HTML = """<!doctype html>
 <html lang="ko"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -3439,10 +3486,73 @@ var MEDIA_LABELS={media_play_pause:"재생/일시정지",media_play:"재생",
   media_stop:"정지",media_fast_forward:"빨리감기",media_rewind:"되감기",
   media_volume_up:"볼륨+",media_volume_down:"볼륨−",
   media_volume_mute:"음소거",media_shuffle_all:"음악셔플"};
+var mediaSeq=0;
 function mediaButton(btn){
   var action=btn.getAttribute("data-media");
   var el=document.getElementById("quickMsg");
   var buttons=document.querySelectorAll("#mediaButtons button");
+  var seq=++mediaSeq,started=Date.now(),released=false;
+  function release(){if(!released){released=true;
+    buttons.forEach(function(b){b.disabled=false;});}}
+  function show(r){
+    var res=r.result||{},steps=res.steps||[],step=steps[0]||{};
+    if(r.status==="done"){
+      var extra="";
+      if(step.volume_percent!=null)extra=" · 볼륨 "+step.volume_percent+"%";
+      else if(step.music_active_after!=null)
+        extra=step.music_active_after?" · 재생 중":" · 재생 안 함";
+      if(step.verified===false&&step.dispatched)
+        extra+=" (활성 재생 앱이 없어 안 먹었을 수 있어요)";
+      el.textContent="실행됐어요 ✅ "+(MEDIA_LABELS[action]||action)+extra;
+    }else if(r.status==="failed"||r.status==="expired"){
+      el.textContent="실패: "+(res.error||r.status);
+    }else{
+      el.textContent="전달했어요 ⏯ "+(r.device||"폰")+" · 실행 확인 중…";
+    }
+  }
+  function poll(taskId){
+    // 느린 폴백(재생앱 열기+탭) 결과는 media_status로 늦게라도 받는다.
+    // 10초가 지나면 실패로 표시하고 버튼부터 풀되, 폴링은 30초까지
+    // 이어가 늦은 성공이 오면 문구를 바로잡는다(거짓 실패 방지).
+    if(seq!==mediaSeq)return;
+    if(Date.now()-started>30000){release();return;}
+    bridge("media_status",{task_id:taskId,wait_seconds:2},4000)
+    .then(function(r){
+      if(seq!==mediaSeq)return;
+      if(r.status==="done"||r.status==="failed"||r.status==="expired"){
+        show(r);release();refresh();return;
+      }
+      if(Date.now()-started>10000){
+        el.textContent="실패: 10초 안에 결과가 없어요 — 계속 확인 중…";
+        release();
+      }else show(r);
+      setTimeout(function(){poll(taskId);},800);
+    }).catch(function(){
+      if(seq!==mediaSeq)return;
+      if(Date.now()-started>10000){
+        el.textContent="실패: 10초 안에 결과가 없어요 — 계속 확인 중…";
+        release();
+      }
+      setTimeout(function(){poll(taskId);},800);
+    });
+  }
+  buttons.forEach(function(b){b.disabled=true;});
+  el.textContent=(MEDIA_LABELS[action]||action)+" 폰으로 보내는 중…";
+  // 중첩 타임아웃 여유: UI 8.5초 > 껍데기 fetch 6.5초 > 릴레이 대기 5초.
+  bridge(action,{},8500).then(function(r){
+    if(seq!==mediaSeq)return;
+    show(r);
+    if((r.status==="queued"||r.status==="delivered")&&r.task_id){
+      poll(r.task_id);
+    }else{release();refresh();}
+  }).catch(function(e){
+    if(seq!==mediaSeq)return;
+    el.textContent="실패: "+(e.message==="no_online_device"?"온라인 폰이 없어요":
+      e.message==="bridge_timeout"?"10초 안에 응답이 없어요":e.message);
+    release();
+  });
+}
+document.querySelectorAll("#mediaButtons button");
   buttons.forEach(function(b){b.disabled=true;});
   el.textContent=(MEDIA_LABELS[action]||action)+" 폰으로 보내는 중…";
   bridge(action,{},9500).then(function(r){

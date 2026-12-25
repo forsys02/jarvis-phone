@@ -109,12 +109,12 @@ class RelayTest(unittest.TestCase):
             self.relay.admin_token = None
         self.assertEqual(status, 200)
         self.assertTrue(body["ok"])
-        self.assertEqual(body["version"], "0.10.59")
-        self.assertEqual(body["blueprint_version"], "0.10.71")
-        self.assertEqual(body["space_prompt_version"], "0.10.71")
+        self.assertEqual(body["version"], "0.10.60")
+        self.assertEqual(body["blueprint_version"], "0.10.72")
+        self.assertEqual(body["space_prompt_version"], "0.10.72")
         self.assertTrue(body["update_manifest_url"].endswith("/MANIFEST.json"))
         cap = body["capabilities"]
-        self.assertEqual(cap["catalog_version"], "0.10.71")
+        self.assertEqual(cap["catalog_version"], "0.10.72")
         for group in ("screen", "system", "routines"):
             self.assertIn(group, cap)
         self.assertIn("search", cap["screen"])
@@ -285,8 +285,10 @@ class RelayTest(unittest.TestCase):
             self.assertEqual(status, 200)
             self.assertIn("빠른 실행", ui["html"])
             self.assertIn("mediaPlayPause", ui["html"])
-            # 빠른실행 실패 표시는 10초 안에 끝난다 (UI 9.5초 상한).
-            self.assertIn("bridge(action,{},9500)", ui["html"])
+            # 빠른실행 실패 표시는 10초 안에 끝난다. 중첩 타임아웃은
+            # 안쪽일수록 짧게: 릴레이 5초 < 껍데기 6.5초 < UI 8.5초.
+            self.assertIn("bridge(action,{},8500)", ui["html"])
+            self.assertIn("media_status", ui["html"])
             self.assertIn("10초 안에 응답이 없어요", ui["html"])
             for action in relay_mod.MEDIA_ACTIONS:
                 self.assertIn('data-media="%s"' % action, ui["html"])
@@ -360,6 +362,25 @@ class RelayTest(unittest.TestCase):
             self.assertEqual(status, 200)
             self.assertEqual(again["status"], "done")
             self.assertTrue(again["result"]["steps"][0]["verified"])
+            # media_status: 느린 실행의 늦은 결과를 UI가 폴링으로 받는다.
+            status, mstat = call(
+                self.base, "POST", "/control/action",
+                {"action": "media_status",
+                 "payload": {"task_id": result["task_id"],
+                             "wait_seconds": 0}},
+                token=self.relay.admin_token)
+            self.assertEqual(status, 200)
+            self.assertEqual(mstat["status"], "done")
+            self.assertEqual(mstat["action"], "media_next")
+            self.assertTrue(mstat["result"]["steps"][0]["verified"])
+            # 미디어 batch가 아닌 작업은 관제 포트로 읽지 못한다.
+            status, err = call(
+                self.base, "POST", "/control/action",
+                {"action": "media_status",
+                 "payload": {"task_id": "no-such-task"}},
+                token=self.relay.admin_token)
+            self.assertEqual(status, 404)
+            self.assertEqual(err["error"], "media_task_not_found")
         finally:
             self.relay.admin_token = None
 

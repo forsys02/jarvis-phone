@@ -21,8 +21,12 @@
 //   "아직 처리 중"으로 거부하면 버튼이 폰에 닿지 않는다(2026-12-25 실측).
 // - media_*는 토글이라 멱등이 아니다. 실패 재시도로 두 번 보내면
 //   재생→일시정지→재생으로 상쇄되므로 액션은 재시도하지 않는다.
-// - 빠른실행(media_*) 실패 표시는 10초 안에 끝나야 한다. 백엔드 fetch는
-//   9초에서 끊고, 릴레이 결과 대기는 최대 8초, UI는 9.5초에서 실패로 닫는다.
+// - 빠른실행(media_*) 실패 표시는 10초 안에 끝나야 한다. 중첩
+//   타임아웃은 안쪽일수록 짧게: 릴레이 결과 대기 최대 5초 < 백엔드
+//   fetch 6.5초 < UI 8.5초. 각자 늦게 시작하므로 같은 길이면 바깥쪽이
+//   먼저 끊겨 거짓 실패가 된다(2026-12-25). 5초를 넘는 느린 실행
+//   (재생앱 폴백)은 queued+task_id로 받고 UI가 media_status(릴레이
+//   대기 최대 2초)로 폴링해 늦은 결과를 표시한다.
 
 export type NyangsonControlBackendDeps = {
   // 어댑터: 파일 내용을 읽는다. 없으면 null.
@@ -55,10 +59,11 @@ const CONTROL_ACTIONS = [
   "media_volume_down",
   "media_volume_mute",
   "media_shuffle_all",
+  "media_status",
 ] as const;
 
 const STALE_AFTER_SECONDS = 120;
-const MEDIA_FETCH_TIMEOUT_MS = 9000;
+const MEDIA_FETCH_TIMEOUT_MS = 6500;
 
 export function createNyangsonControlBackend(
   deps: NyangsonControlBackendDeps,
