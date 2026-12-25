@@ -109,7 +109,7 @@ class RelayTest(unittest.TestCase):
             self.relay.admin_token = None
         self.assertEqual(status, 200)
         self.assertTrue(body["ok"])
-        self.assertEqual(body["version"], "0.10.44")
+        self.assertEqual(body["version"], "0.10.45")
         self.assertEqual(body["blueprint_version"], "0.10.57")
         self.assertEqual(body["space_prompt_version"], "0.10.57")
         self.assertTrue(body["update_manifest_url"].endswith("/MANIFEST.json"))
@@ -277,6 +277,11 @@ class RelayTest(unittest.TestCase):
                 self.assertEqual(nxt["action"], action)
                 self.assertEqual(nxt["payload"], {})
                 self.assertIn(action, nxt["allowed_actions"])
+                # observe/target_package가 null이면 폰으로 보내지 않는다.
+                # APK optString이 명시적 null을 "null" 문자열로 읽어
+                # bad_observe: null로 죽던 실측 버그 회귀 방지.
+                self.assertNotIn("observe", nxt)
+                self.assertNotIn("target_package", nxt)
             # 모르는 미디어 액션은 거부한다.
             status, err = call(self.base, "POST", "/control/action",
                                {"action": "media_eject"},
@@ -604,6 +609,14 @@ class RelayTest(unittest.TestCase):
             status, task = call(self.base, "POST", "/tasks", body, token=muse)
             self.assertEqual(status, 201, body)
         self.assertEqual(task["observe"], "compact")
+        # observe 없음/null은 기본값으로 통과하고, 폰 응답에 null로 실리지 않는다.
+        for body in ({"action": "media_play"},
+                     {"action": "media_play_pause", "observe": None},
+                     {"action": "media_next", "payload": {"observe": None}}):
+            status, task = call(self.base, "POST", "/tasks", body, token=muse)
+            self.assertEqual(status, 201, body)
+            self.assertNotIn("observe", task)
+            self.assertNotIn("target_package", task)
         bad = [
             ({"action": "search", "payload": {"value": "x",
                                               "label": "비밀번호"}}, 403),
@@ -612,6 +625,8 @@ class RelayTest(unittest.TestCase):
               "payload": {"query": "x", "max_scrolls": 99}}, 400),
             ({"action": "snapshot", "payload": {"mode": "raw"}}, 400),
             ({"action": "wait_package", "payload": {"package": "nope"}}, 400),
+            ({"action": "media_play", "observe": "null"}, 400),
+            ({"action": "media_play_pause", "observe": "bogus"}, 400),
         ]
         for body, want in bad:
             status, _ = call(self.base, "POST", "/tasks", body, token=muse)

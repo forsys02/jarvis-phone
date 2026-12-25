@@ -121,7 +121,7 @@ class _NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
 
-VERSION = "0.10.44"
+VERSION = "0.10.45"
 BLUEPRINT_VERSION = "0.10.57"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
 SPACE_VERSION = BLUEPRINT_VERSION  # 같은 값의 별칭
 PROTOCOL_VERSION = "1.0"  # APK-릴레이 규약. 메이저가 다르면 호환 불가
@@ -671,6 +671,9 @@ class BoardClient:
         if status != 200 or not isinstance(body, str):
             return None
         return body
+
+
+OBSERVE_MODES = ("none", "diff", "compact", "touchable", "full", "summary")
 MEDIA_ACTIONS = ("media_play_pause", "media_play", "media_pause",
                  "media_next", "media_previous", "media_stop",
                  "media_fast_forward", "media_rewind",
@@ -1975,6 +1978,12 @@ class Relay:
                 "value_", "bad_", "batch_needs", "batch_too", "batch_step",
                 "wait_text_needs", "payload_must")) else 403
             return None, (status, danger)
+        # observe 없음/null은 기본값이다. 폰에 observe:null을 실어 보내면
+        # APK optString이 문자열 "null"로 읽어 bad_observe: null로 죽었다
+        # (미디어 액션 실측). 값이 있으면 여기서 먼저 검증한다.
+        observe = body.get("observe") or payload.get("observe")
+        if observe is not None and observe not in OBSERVE_MODES:
+            return None, (400, "bad_observe: %s" % observe)
         idem = body.get("idempotency_key")
         ttl = body.get("ttl_seconds", self.task_ttl)
         try:
@@ -1993,7 +2002,7 @@ class Relay:
                 "action": action,
                 "payload": payload,
                 "target_package": body.get("target_package"),
-                "observe": body.get("observe") or payload.get("observe"),
+                "observe": observe,
                 "allowed_actions": sorted(ALLOWED_ACTIONS),
                 "idempotency_key": idem,
                 "status": "queued",
@@ -2101,11 +2110,17 @@ class Relay:
 
     @staticmethod
     def _public(task):
-        return {k: task.get(k) for k in (
+        public = {k: task.get(k) for k in (
             "id", "action", "payload", "target_package", "observe",
             "allowed_actions",
             "idempotency_key", "status", "result", "result_purged", "created_at",
             "expires_at", "delivered_at", "completed_at")}
+        # null 필드는 폰으로 보내지 않는다. APK optString이 명시적 null을
+        # 문자열 "null"로 읽는 함정(bad_observe: null) 차단.
+        for key in ("target_package", "observe"):
+            if public.get(key) is None:
+                public.pop(key, None)
+        return public
 
     # ---- checkpoints (routine brain intervention) ----------------------
     def checkpoint_create(self, pair, body):

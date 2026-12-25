@@ -97,11 +97,11 @@ final class JobExecutor {
 
         JSONObject job = new JSONObject();
         job.put("id", task.optString("id", ""));
-        String targetPkg = task.optString("target_package", "").trim();
-        if (targetPkg.isEmpty()) targetPkg = task.optString("target_pkg", "").trim();
+        String targetPkg = optStringOrEmpty(task, "target_package");
+        if (targetPkg.isEmpty()) targetPkg = optStringOrEmpty(task, "target_pkg");
         if (!targetPkg.isEmpty()) job.put("target_pkg", targetPkg);
-        String observe = payload.optString("observe", "").trim();
-        if (observe.isEmpty()) observe = task.optString("observe", "").trim();
+        String observe = optStringOrEmpty(payload, "observe");
+        if (observe.isEmpty()) observe = optStringOrEmpty(task, "observe");
         if (!observe.isEmpty()) {
             if (!observe.equals("none") && !observe.equals("diff")
                     && !observe.equals("compact") && !observe.equals("touchable")
@@ -503,10 +503,20 @@ final class JobExecutor {
 
     private static String firstNonEmpty(JSONObject obj, String... keys) {
         for (String key : keys) {
-            String v = obj.optString(key, "").trim();
+            String v = optStringOrEmpty(obj, key);
             if (!v.isEmpty()) return v;
         }
         return "";
+    }
+
+    /**
+     * JSON null은 빈 값이다. org.json optString은 명시적 null을
+     * 문자열 "null"로 돌려줘서, 릴레이가 observe:null을 실어 보내면
+     * bad_observe: null로 죽었다(미디어 액션 실측). isNull로 먼저 거른다.
+     */
+    private static String optStringOrEmpty(JSONObject obj, String key) {
+        if (obj == null || obj.isNull(key)) return "";
+        return obj.optString(key, "").trim();
     }
 
     static JSONObject execute(JSONObject job, StopCheck stop) {
