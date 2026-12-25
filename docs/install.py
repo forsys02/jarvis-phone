@@ -160,6 +160,7 @@ RUN_RELAY_SH = """#!/bin/sh
 set -eu
 cd "$(dirname "$0")"
 export RELAY_PORT="${RELAY_PORT:-8787}"
+export RELAY_CONTROL_PORT="${RELAY_CONTROL_PORT:-8788}"
 export RELAY_HOST="${RELAY_HOST:-127.0.0.1}"
 export RELAY_DATA="${RELAY_DATA:-$PWD/relay_data.json}"
 export RELAY_ADMIN_TOKEN_FILE="${RELAY_ADMIN_TOKEN_FILE:-$HOME/.config/nyangson/admin-token}"

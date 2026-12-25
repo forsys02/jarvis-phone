@@ -8,9 +8,11 @@
 // 어긋남이 재발하므로 금지한다.
 //
 // 프레시 규칙:
-// - 관리자 토큰 파일은 호출할 때마다 새로 읽는다(토큰 교체 즉시 반영).
-// - 상태/UI/액션은 항상 127.0.0.1 로컬 릴레이에 라이브 조회한다.
-//   공개 터널 주소로 관리자 토큰을 보내지 않는다.
+// - 토큰 없음: 상태/UI/액션은 공간 전용 로컬 관제 포트
+//   (127.0.0.1:8788, 터널 미연결)에 라이브 조회한다. 공간 샌드박스는
+//   토큰 파일을 못 읽고 토큰은 수시로 바뀌므로 파일 읽기에 의존하지
+//   않는다(2026-12-25 실측: 버튼이 폰에 닿지 않음).
+// - 공개 터널 주소로 관제 액션을 보내지 않는다.
 // - 로컬 조회가 실패하면 상태 파일(relay-state.json)의 주소·시각은
 //   "힌트"로만 읽어 로컬 재조회를 한 번 더 시도하고, 그래도 실패하면
 //   힌트 나이와 함께 오류를 던진다. 힌트를 상태로 반환하지 않는다.
@@ -30,7 +32,8 @@ export type NyangsonControlBackendDeps = {
   // 어댑터: fetch 구현(기본 전역 fetch).
   fetchFn?: typeof fetch;
   homeDir: string;
-  relayPort?: number;
+  controlPort?: number;
+  relayPort?: number; // 옛 이름(관제 포트로 해석)
   nowSeconds?: () => number;
 };
 
@@ -59,26 +62,17 @@ const MEDIA_FETCH_TIMEOUT_MS = 9000;
 export function createNyangsonControlBackend(
   deps: NyangsonControlBackendDeps,
 ) {
-  const port = deps.relayPort ?? 8787;
+  const port = deps.controlPort ?? deps.relayPort ?? 8788;
   const fetchFn = deps.fetchFn ?? fetch;
   const now = deps.nowSeconds ?? (() => Date.now() / 1000);
   const configDir = deps.homeDir.replace(/\/$/, "") + "/.config/nyangson";
-  const tokenPath = configDir + "/admin-token";
   const statePath = configDir + "/relay-state.json";
-
-  async function readTokenFresh(): Promise<string> {
-    const raw = await deps.readTextFile(tokenPath);
-    const token = (raw ?? "").trim();
-    if (!token) throw new Error("admin_token_missing");
-    return token;
-  }
 
   async function relayFetch(
     path: string,
     init?: RequestInit,
     timeoutMs?: number,
   ) {
-    const token = await readTokenFresh();
     const controller =
       timeoutMs && typeof AbortController !== "undefined"
         ? new AbortController()
@@ -93,7 +87,6 @@ export function createNyangsonControlBackend(
         signal: controller?.signal,
         headers: {
           ...(init?.headers ?? {}),
-          Authorization: "Bearer " + token,
           "Content-Type": "application/json",
         },
       });

@@ -109,12 +109,12 @@ class RelayTest(unittest.TestCase):
             self.relay.admin_token = None
         self.assertEqual(status, 200)
         self.assertTrue(body["ok"])
-        self.assertEqual(body["version"], "0.10.49")
-        self.assertEqual(body["blueprint_version"], "0.10.61")
-        self.assertEqual(body["space_prompt_version"], "0.10.61")
+        self.assertEqual(body["version"], "0.10.50")
+        self.assertEqual(body["blueprint_version"], "0.10.62")
+        self.assertEqual(body["space_prompt_version"], "0.10.62")
         self.assertTrue(body["update_manifest_url"].endswith("/MANIFEST.json"))
         cap = body["capabilities"]
-        self.assertEqual(cap["catalog_version"], "0.10.61")
+        self.assertEqual(cap["catalog_version"], "0.10.62")
         for group in ("screen", "system", "routines"):
             self.assertIn(group, cap)
         self.assertIn("search", cap["screen"])
@@ -244,6 +244,36 @@ class RelayTest(unittest.TestCase):
             self.assertEqual(err["error"], "unknown_control_action")
         finally:
             self.relay.admin_token = None
+
+    def test_local_control_port_no_token_main_port_still_admin(self):
+        # 공간 전용 로컬 관제 포트(터널 미연결)는 토큰 없이 열리고,
+        # 본 포트(터널)는 토큰 없으면 그대로 막힌다. 로컬 포트에서는
+        # 관제 경로 밖(/pair/new 등)이 열리지 않는다.
+        server = ThreadingHTTPServer(
+            ("127.0.0.1", 0),
+            relay_mod.make_handler(self.relay, local_control=True))
+        base = "http://127.0.0.1:%d" % server.server_address[1]
+        t = threading.Thread(target=server.serve_forever, daemon=True)
+        t.start()
+        try:
+            status, ui = call(base, "GET", "/control/ui")
+            self.assertEqual(status, 200)
+            self.assertIn("빠른 실행", ui["html"])
+            status, state = call(base, "POST", "/control/action",
+                                 {"action": "state"})
+            self.assertEqual(status, 200)
+            self.assertEqual(state["control_ui"]["auth"],
+                             "local_control_port_no_token")
+            status, _ = call(base, "POST", "/pair/new", {})
+            self.assertEqual(status, 404)
+            status, _ = call(base, "GET", "/status")
+            self.assertEqual(status, 404)
+            # 본 포트는 토큰 없이 여전히 403 (터널 너머 보호)
+            status, _ = call(self.base, "POST", "/control/action",
+                             {"action": "state"})
+            self.assertEqual(status, 403)
+        finally:
+            server.shutdown()
 
     def test_control_media_buttons_queue_and_report_result(self):
         created, claimed = self.pair()
