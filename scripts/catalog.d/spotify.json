@@ -1,0 +1,8 @@
+{
+  "id": "spotify",
+  "name": "Spotify 원큐",
+  "path": "scripts/spotify.py",
+  "usage": "python3 spotify.py [--query '<검색어>']",
+  "safety": "검색·재생까지만, 로그인·결제 금지",
+  "author": "구름이"
+}

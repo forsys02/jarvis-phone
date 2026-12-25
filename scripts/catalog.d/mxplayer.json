@@ -1,0 +1,8 @@
+{
+  "id": "mxplayer",
+  "name": "MX Player 원큐",
+  "path": "scripts/mxplayer.py",
+  "usage": "python3 mxplayer.py [--query '<검색어>']",
+  "safety": "폴더 열기·검색·재생까지만, 삭제 금지",
+  "author": "구름이"
+}

@@ -28,6 +28,17 @@
       "sha256": "636d23faccca6490a13f1d50e6022d30d531c39a108ada25eee6bc185dd02c3a"
     },
     {
+      "id": "coupang_play",
+      "name": "쿠팡플레이 원큐",
+      "author": "구름이",
+      "path": "scripts/coupang_play.py",
+      "raw_url": "https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/coupang_play.py",
+      "page_url": "https://github.com/forsys02/jarvis-phone/blob/main/scripts/coupang_play.py",
+      "usage": "python3 coupang_play.py [--query '<검색어>']",
+      "safety": "검색·이어보기·재생까지만, 결제 금지",
+      "sha256": "facfc7e6ea4d1c73fad09d5227dccd3f983ba4fbdb0910224bbb2e21e2aab0f5"
+    },
+    {
       "id": "dcinside",
       "name": "디시인사이드 원큐",
       "author": "구름이",
@@ -48,6 +59,17 @@
       "usage": "python3 diagnose.py (JSON 한 덩어리 출력, 문제·완료 보고에 첨부)",
       "safety": "읽기 전용, 비밀 값 출력 금지(존재·권한만), 릴레이가 죽어도 동작",
       "sha256": "4c3cde74e17042c45361c69562f7031319abeff8a437abc190df52074729c2cb"
+    },
+    {
+      "id": "hiby",
+      "name": "HiBy Music 원큐",
+      "author": "구름이",
+      "path": "scripts/hiby.py",
+      "raw_url": "https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/hiby.py",
+      "page_url": "https://github.com/forsys02/jarvis-phone/blob/main/scripts/hiby.py",
+      "usage": "python3 hiby.py [--query '<검색어>']",
+      "safety": "검색·재생/일시정지/다음곡까지만",
+      "sha256": "dfdf27d8ad5dc303e20fba9380ebb7b5cb63f843288fd9c433ca4ce751d73728"
     },
     {
       "id": "hometax",
@@ -138,6 +160,28 @@
       "sha256": "59f7a8f9331c55c5d1d522ae201b881d45ab5777314c64395f6a8339683480fb"
     },
     {
+      "id": "mxplayer",
+      "name": "MX Player 원큐",
+      "author": "구름이",
+      "path": "scripts/mxplayer.py",
+      "raw_url": "https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/mxplayer.py",
+      "page_url": "https://github.com/forsys02/jarvis-phone/blob/main/scripts/mxplayer.py",
+      "usage": "python3 mxplayer.py [--query '<검색어>']",
+      "safety": "폴더 열기·검색·재생까지만, 삭제 금지",
+      "sha256": "b754f34a5900068603740d41d2edb48aa52fa09da02d75d5594f82d5d2054582"
+    },
+    {
+      "id": "nplayer",
+      "name": "nPlayer 원큐",
+      "author": "구름이",
+      "path": "scripts/nplayer.py",
+      "raw_url": "https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/nplayer.py",
+      "page_url": "https://github.com/forsys02/jarvis-phone/blob/main/scripts/nplayer.py",
+      "usage": "python3 nplayer.py [--query '<검색어>']",
+      "safety": "로컬 파일 찾기·재생까지만, 삭제 금지",
+      "sha256": "ba2ef34cbe4341a6d4298f651a9b1953ce89f18cecdad81b1f5e84c5972d9fe0"
+    },
+    {
       "id": "one_cue_core",
       "name": "원큐 공통 코어",
       "author": "구름이",
@@ -147,6 +191,17 @@
       "usage": "앱별 py가 import",
       "safety": "결제·삭제·발행 라벨 batch 거부",
       "sha256": "a0d2942e8ef2378f3b50c9cd47e0c638642848de490d7945f454b9ebe9c371c5"
+    },
+    {
+      "id": "samsung_music",
+      "name": "삼성 뮤직 원큐",
+      "author": "구름이",
+      "path": "scripts/samsung_music.py",
+      "raw_url": "https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/samsung_music.py",
+      "page_url": "https://github.com/forsys02/jarvis-phone/blob/main/scripts/samsung_music.py",
+      "usage": "python3 samsung_music.py [--query '<검색어>']",
+      "safety": "검색·재생 제어까지만, 삭제 금지",
+      "sha256": "ab7aaa2f2e982081d9d6b829edb658c5514f28750f09a1372c086e236d4a18c2"
     },
     {
       "id": "sbrowser",
@@ -169,6 +224,28 @@
       "usage": "python3 slrclub.py [--board '<게시판 이름>']",
       "safety": "게시판 열기·읽기까지만, 글쓰기·댓글 금지, 게시판 이름은 인자",
       "sha256": "17565b73e409d8e2f3f01dc3de885dab354de30e20dae4f541d30918159a0339"
+    },
+    {
+      "id": "spotify",
+      "name": "Spotify 원큐",
+      "author": "구름이",
+      "path": "scripts/spotify.py",
+      "raw_url": "https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/spotify.py",
+      "page_url": "https://github.com/forsys02/jarvis-phone/blob/main/scripts/spotify.py",
+      "usage": "python3 spotify.py [--query '<검색어>']",
+      "safety": "검색·재생까지만, 로그인·결제 금지",
+      "sha256": "6f0020483b22a47a6e49c5c9359206e41debefb6a12cd81b016dbf742e4a45f8"
+    },
+    {
+      "id": "vlc",
+      "name": "VLC 원큐",
+      "author": "구름이",
+      "path": "scripts/vlc.py",
+      "raw_url": "https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/vlc.py",
+      "page_url": "https://github.com/forsys02/jarvis-phone/blob/main/scripts/vlc.py",
+      "usage": "python3 vlc.py [--query '<검색어>']",
+      "safety": "파일 찾기·재생까지만, 삭제 금지",
+      "sha256": "7fc99186e3016a5b1c71954597dc3d1fcd1dde5c0a0b1da1000b10a49bc7d46e"
     },
     {
       "id": "youtube",

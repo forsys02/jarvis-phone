@@ -1,0 +1,8 @@
+{
+  "id": "samsung_music",
+  "name": "삼성 뮤직 원큐",
+  "path": "scripts/samsung_music.py",
+  "usage": "python3 samsung_music.py [--query '<검색어>']",
+  "safety": "검색·재생 제어까지만, 삭제 금지",
+  "author": "구름이"
+}

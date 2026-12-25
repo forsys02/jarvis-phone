@@ -1,0 +1,8 @@
+{
+  "id": "coupang_play",
+  "name": "쿠팡플레이 원큐",
+  "path": "scripts/coupang_play.py",
+  "usage": "python3 coupang_play.py [--query '<검색어>']",
+  "safety": "검색·이어보기·재생까지만, 결제 금지",
+  "author": "구름이"
+}

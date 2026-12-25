@@ -1,0 +1,8 @@
+{
+  "id": "vlc",
+  "name": "VLC 원큐",
+  "path": "scripts/vlc.py",
+  "usage": "python3 vlc.py [--query '<검색어>']",
+  "safety": "파일 찾기·재생까지만, 삭제 금지",
+  "author": "구름이"
+}

@@ -1,0 +1,8 @@
+{
+  "id": "nplayer",
+  "name": "nPlayer 원큐",
+  "path": "scripts/nplayer.py",
+  "usage": "python3 nplayer.py [--query '<검색어>']",
+  "safety": "로컬 파일 찾기·재생까지만, 삭제 금지",
+  "author": "구름이"
+}

@@ -1,0 +1,8 @@
+{
+  "id": "hiby",
+  "name": "HiBy Music 원큐",
+  "path": "scripts/hiby.py",
+  "usage": "python3 hiby.py [--query '<검색어>']",
+  "safety": "검색·재생/일시정지/다음곡까지만",
+  "author": "구름이"
+}
