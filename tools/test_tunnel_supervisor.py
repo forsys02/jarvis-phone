@@ -21,12 +21,113 @@ class SupervisorTest(unittest.TestCase):
         self.assertEqual(ts.decide({}, True, True, True, now), "ok")
         self.assertEqual(ts.decide({}, False, True, True, now), "local_down")
         self.assertEqual(ts.decide({}, True, False, False, now), "restart_tunnel")
-        self.assertEqual(ts.decide({}, True, False, True, now), "restart_tunnel")
+        # 살아 있는 터널의 일시 health 실패 1회는 갈아타지 않는다
+        # (주소 변경 = 권한 팝업 반복). 연속 실패가 쌓이면 재시작.
+        self.assertEqual(ts.decide({"public_fail_streak": 1}, True, False, True, now),
+                         "wait_public_retry")
+        self.assertEqual(ts.decide({"public_fail_streak": 2}, True, False, True, now),
+                         "restart_tunnel")
         self.assertEqual(
             ts.decide({"next_retry_at": 2000}, True, False, False, now),
             "wait_backoff")
         self.assertEqual(ts.backoff_seconds(1), 60)
         self.assertEqual(ts.backoff_seconds(99), 600)
+
+    def test_tunnel_command_uses_identity_key_not_nokey(self):
+        # 전용 키가 있으면 nokey가 아닌 키 접속 → 주소 고정.
+        with tempfile.TemporaryDirectory() as td:
+            cfg = self.cfg(td)
+            key = ts.ensure_tunnel_identity(cfg)
+            self.assertIsNotNone(key)
+            self.assertTrue(key.exists())
+            cmd = ts.tunnel_command(cfg)
+            self.assertIn("localhost.run", cmd)
+            self.assertNotIn("nokey@localhost.run", cmd)
+            self.assertIn(str(key), cmd)
+            # 키를 지우면 nokey 폴백
+            key.unlink()
+            self.assertIn("nokey@localhost.run", ts.tunnel_command(cfg))
+            # 명시적 nokey 설정은 키가 있어도 익명
+            ts.ensure_tunnel_identity(cfg)
+            cfg2 = dict(cfg, tunnel_nokey=True)
+            self.assertIn("nokey@localhost.run", ts.tunnel_command(cfg2))
+
+    def test_transient_public_failure_keeps_tunnel_and_address(self):
+        # 공개 health 1회 실패: 새 터널을 띄우지 않고 주소 유지,
+        # 장애(trouble)로도 기록하지 않는다. 다음 틱 성공하면 streak 0.
+        import os
+        with tempfile.TemporaryDirectory() as td:
+            cfg = self.cfg(td)
+            paths = ts.state_paths(cfg)
+            ts.write_json_atomic(paths["status"], {
+                "public_url": "https://stable.lhr.life",
+                "tunnel_pid": os.getpid()})
+            spawned = []
+            calls = {"public": 0}
+
+            def health_fn(url):
+                if "127.0.0.1" in url:
+                    return True, {}
+                calls["public"] += 1
+                return calls["public"] > 1, {}
+
+            kw = dict(spawn_fn=lambda *a: spawned.append(a) or 1,
+                      publish_fn=lambda c, u: {"published": 0},
+                      sleep_fn=lambda s: None)
+            orig = ts.pid_is_tunnel
+            ts.pid_is_tunnel = lambda pid: True
+            try:
+                r1 = ts.ensure(cfg, health_fn=health_fn, now_fn=lambda: 7000, **kw)
+            finally:
+                ts.pid_is_tunnel = orig
+            self.assertEqual(r1["action"], "wait_public_retry")
+            self.assertEqual(spawned, [])
+            self.assertEqual(r1["public_url"], "https://stable.lhr.life")
+            self.assertNotIn("trouble", r1)
+            ts.pid_is_tunnel = lambda pid: True
+            try:
+                r2 = ts.ensure(cfg, health_fn=health_fn, now_fn=lambda: 7015, **kw)
+            finally:
+                ts.pid_is_tunnel = orig
+            self.assertTrue(r2["ok"], r2)
+            self.assertEqual(r2["public_fail_streak"], 0)
+            self.assertEqual(spawned, [])
+
+    def test_fixed_provider_never_spawns_tunnel(self):
+        # 고정 주소 모드: 옛 퀵터널 기록이 있어도 고정 주소만 쓰고,
+        # health가 죽어도 퀵터널을 띄우지 않는다(주소 불변).
+        with tempfile.TemporaryDirectory() as td:
+            cfg = dict(self.cfg(td), provider="fixed",
+                       public_url="https://relay.example.org/phone-relay")
+            # placeholder 도메인은 clean_url이 거른다 → 실도메인 형태 사용
+            cfg["public_url"] = "https://relay.fixed-host.dev/phone-relay"
+            paths = ts.state_paths(cfg)
+            ts.write_json_atomic(paths["status"], {
+                "public_url": "https://old123.lhr.life", "tunnel_pid": 999999})
+            spawned, published = [], []
+            state = {"public_ok": True}
+
+            def health_fn(url):
+                if "127.0.0.1" in url:
+                    return True, {}
+                return state["public_ok"] and "fixed-host" in url, {}
+
+            kw = dict(spawn_fn=lambda *a: spawned.append(a) or 1,
+                      publish_fn=lambda c, u: published.append(u) or {"published": 1},
+                      sleep_fn=lambda s: None)
+            r1 = ts.ensure(cfg, health_fn=health_fn, now_fn=lambda: 8000, **kw)
+            self.assertTrue(r1["ok"], r1)
+            self.assertEqual(r1["public_url"], cfg["public_url"])
+            self.assertEqual(published, [cfg["public_url"]])
+            state["public_ok"] = False
+            r2 = ts.ensure(cfg, health_fn=health_fn, now_fn=lambda: 8015, **kw)
+            self.assertEqual(r2["action"], "fixed_unhealthy")
+            r3 = ts.ensure(cfg, health_fn=health_fn, now_fn=lambda: 8030, **kw)
+            self.assertIn(r3["action"], ("fixed_unhealthy", "wait_backoff"))
+            self.assertEqual(r3["public_url"], cfg["public_url"])
+            self.assertEqual(spawned, [])
+            with self.assertRaises(ValueError):
+                ts.validate_config(dict(cfg, public_url=""))
 
     def _fake_health_opener(self, seen, fail_first=0):
         class Resp:

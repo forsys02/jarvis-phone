@@ -26,7 +26,9 @@
   python3 tunnel_supervisor.py install-cron    # 1분 cron 등록(멱등)
   python3 tunnel_supervisor.py status
 
-터널 제공자: localhost-run(기본, ssh -R 80:... nokey@localhost.run),
+터널 제공자: localhost-run(기본, 전용 SSH 키로 ssh -R 80:... localhost.run
+— 키에 묶인 주소가 재연결에도 유지돼 권한 팝업이 반복되지 않는다.
+nokey 익명은 재연결마다 주소가 바뀌어 폴백으로만 쓴다),
 cloudflared(cloudflared tunnel --url ...), custom(tunnel_command+url_regex).
 설정·상태는 홈 폴더(~/.config/nyangson/)에 둬 VM 교체에도 남는다.
 공개 주소의 단일 원본은 상태 파일 relay-state.json이다. 옛
@@ -54,11 +56,12 @@ from pathlib import Path
 CONFIG_DIR = Path.home() / ".config" / "nyangson"
 DEFAULT_CONFIG = CONFIG_DIR / "supervisor.json"
 DEFAULT_STATE_FILE = CONFIG_DIR / "relay-state.json"  # 관제 공간이 읽는 기록
-PROVIDERS = ("localhost-run", "cloudflared", "custom")
+PROVIDERS = ("localhost-run", "cloudflared", "custom", "fixed")
 URL_PATTERNS = {
     "localhost-run": r"https://[A-Za-z0-9.-]+\.lhr\.life",
     "cloudflared": r"https://[A-Za-z0-9.-]+\.trycloudflare\.com",
     "custom": r"https://[A-Za-z0-9.-]+(?::\d+)?",
+    "fixed": r"https://[A-Za-z0-9.-]+(?::\d+)?",
 }
 BACKOFF_BASE = 60
 BACKOFF_MAX = 600
@@ -76,6 +79,12 @@ PUBLISH_TIMEOUT = 10
 PUBLISH_RESERVE_SECONDS = 6
 # 후보 터널이 이만큼 넘게 health를 못 받으면 죽은 것으로 보고 교체한다.
 CANDIDATE_MAX_AGE_SECONDS = 180
+# 공개 health 일시 실패 1회로 살아 있는 터널을 갈아타지 않는다.
+# 새 터널 = 새 lhr.life 주소 = 폰/브라우저가 새 origin으로 봐서
+# 사이트 권한을 다시 묻는다(2026-12-26 사용자 신고). 터널 프로세스가
+# 살아 있으면 연속 이 횟수만큼 실패해야 재시작한다(15초 틱 기준
+# 최대 약 15초 지연). 프로세스가 죽었으면 즉시 재시작한다.
+PUBLIC_FAIL_RESTART_THRESHOLD = 2
 
 
 def expand(path):
@@ -107,7 +116,50 @@ def validate_config(cfg):
         raise ValueError("local_url은 루프백 http 주소여야 해요: %r" % local)
     if provider == "custom" and not cfg.get("tunnel_command"):
         raise ValueError("custom provider에는 tunnel_command가 필요해요")
+    if provider == "fixed":
+        # 고정 주소 모드: 퀵터널을 띄우지 않는다. 자기 도메인/고정
+        # 경로가 이미 릴레이로 닿는 구성(예: 리버스 프록시 경유)용.
+        # 주소가 영원히 같아 origin 단위 승인 카드가 한 번만 뜬다.
+        # 일반 사용자 기본값은 여전히 퀵터널+랑데부다.
+        url = clean_url(cfg.get("public_url"))
+        if not url or not url.startswith("https://"):
+            raise ValueError("fixed provider에는 https public_url이 필요해요")
     return cfg
+
+
+def tunnel_identity_path(cfg):
+    """localhost.run 주소 고정용 전용 SSH 키 경로.
+
+    nokey(익명) 무료 터널은 재연결마다 새 lhr.life 주소를 받고
+    몇 시간 단위로도 회전한다(제공자 설계). 주소가 바뀌면 폰/브라우저가
+    새 origin으로 봐서 사이트 권한을 다시 묻는다. 전용 키로 접속하면
+    키에 묶인 같은 서브도메인이 재연결에도 유지된다(2026-12-26 실측:
+    같은 키 2회 접속 → 같은 주소). 계정 가입은 필요 없다."""
+    if cfg.get("tunnel_identity"):
+        return expand(cfg["tunnel_identity"])
+    base = expand(cfg.get("state_dir") or CONFIG_DIR)
+    # state_dir는 .../supervisor-state, 키는 설정 폴더에 둔다.
+    if cfg.get("state_dir"):
+        base = base.parent
+    return base / "tunnel_ed25519"
+
+
+def ensure_tunnel_identity(cfg):
+    """전용 키가 없으면 만든다(실패하면 None → nokey 폴백)."""
+    if cfg.get("tunnel_nokey"):
+        return None
+    path = tunnel_identity_path(cfg)
+    if path.exists():
+        return path
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        subprocess.run(["ssh-keygen", "-t", "ed25519", "-N", "",
+                        "-f", str(path), "-q"],
+                       check=True, capture_output=True, timeout=15)
+        os.chmod(path, 0o600)
+        return path
+    except Exception:
+        return None
 
 
 def tunnel_command(cfg):
@@ -115,10 +167,17 @@ def tunnel_command(cfg):
     port = local.port or 80
     provider = cfg.get("provider") or "localhost-run"
     if provider == "localhost-run":
-        return ["ssh", "-o", "StrictHostKeyChecking=accept-new",
-                "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3",
-                "-o", "ExitOnForwardFailure=yes", "-o", "BatchMode=yes",
-                "-R", "80:127.0.0.1:%d" % port, "nokey@localhost.run"]
+        cmd = ["ssh", "-o", "StrictHostKeyChecking=accept-new",
+               "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3",
+               "-o", "ExitOnForwardFailure=yes", "-o", "BatchMode=yes"]
+        identity = None if cfg.get("tunnel_nokey") \
+            else tunnel_identity_path(cfg)
+        if identity is not None and identity.exists():
+            cmd += ["-i", str(identity), "-o", "IdentitiesOnly=yes"]
+            target = "localhost.run"
+        else:
+            target = "nokey@localhost.run"
+        return cmd + ["-R", "80:127.0.0.1:%d" % port, target]
     if provider == "cloudflared":
         return [cfg.get("cloudflared_binary") or "cloudflared",
                 "tunnel", "--no-autoupdate", "--url",
@@ -316,7 +375,8 @@ def decide(state, local_ok, public_ok, tunnel_alive, now):
     """감독자 판정(순수 함수, 테스트 대상).
 
     반환: "ok"(정상, 비콘 신선도만 확인) / "restart_tunnel" /
-          "wait_backoff" / "local_down"(릴레이부터)"""
+          "wait_backoff" / "wait_public_retry"(일시 실패 유예) /
+          "local_down"(릴레이부터)"""
     if not local_ok:
         return "local_down"
     if public_ok:
@@ -325,6 +385,11 @@ def decide(state, local_ok, public_ok, tunnel_alive, now):
     if state.get("next_retry_at") and now < state["next_retry_at"] \
             and not public_ok:
         return "wait_backoff"
+    if tunnel_alive and int(state.get("public_fail_streak") or 0) \
+            < PUBLIC_FAIL_RESTART_THRESHOLD:
+        # 살아 있는 터널은 일시 health 실패로 갈아타지 않는다.
+        # 갈아타면 주소가 바뀌어 권한 팝업이 반복된다.
+        return "wait_public_retry"
     return "restart_tunnel"
 
 
@@ -547,6 +612,7 @@ def _ensure_locked(cfg, paths, budget, deadline, real_deadline,
         return publish_fn(cfg, url)
 
     failures = int(state.get("failures") or 0)
+    public_fail_streak = int(state.get("public_fail_streak") or 0)
     candidate_url = state.get("candidate_url")
     candidate_since = state.get("candidate_since")
     trouble_since = state.get("trouble_since")
@@ -569,7 +635,8 @@ def _ensure_locked(cfg, paths, budget, deadline, real_deadline,
         write_json_atomic(paths["status"], {
             "public_url": public_url, "candidate_url": candidate_url,
             "candidate_since": candidate_since, "tunnel_pid": tunnel_pid,
-            "failures": failures, "next_retry_at": next_retry_at,
+            "failures": failures, "public_fail_streak": public_fail_streak,
+            "next_retry_at": next_retry_at,
             "checked_at": checked, "ok": ok, "action": action,
             "trouble": trouble,
             "trouble_since": trouble["since"] if trouble else None})
@@ -604,13 +671,19 @@ def _ensure_locked(cfg, paths, budget, deadline, real_deadline,
             paths["tunnel_log"].read_text(encoding="utf-8", errors="replace"), cfg)
     except OSError:
         pass
-    current_url = next((u for u in (clean_url(candidate_url),
-                                     clean_url(state.get("public_url")),
-                                     clean_url(record.get("public_url")),
-                                     clean_url(local_detail.get("public_url")),
-                                     clean_url(log_url),
-                                     clean_url(cfg.get("public_url"))) if u),
-                       None)
+    if (cfg.get("provider") or "") == "fixed":
+        # 고정 주소가 원본이다. 옛 퀵터널 주소 기록에 끌려가지 않는다.
+        current_url = clean_url(cfg.get("public_url"))
+        candidate_url = None
+        candidate_since = None
+    else:
+        current_url = next((u for u in (clean_url(candidate_url),
+                                         clean_url(state.get("public_url")),
+                                         clean_url(record.get("public_url")),
+                                         clean_url(local_detail.get("public_url")),
+                                         clean_url(log_url),
+                                         clean_url(cfg.get("public_url"))) if u),
+                           None)
     candidate_url = clean_url(candidate_url)
     tunnel_alive = pid_is_tunnel(tunnel_pid) if tunnel_pid else False
     # 공개 health가 예산을 다 먹으면 복구할 시간이 없다. 송출 몫을 남긴다.
@@ -619,7 +692,8 @@ def _ensure_locked(cfg, paths, budget, deadline, real_deadline,
     public_ok, public_detail = (call_health(current_url, public_cap)
                                 if current_url and local_ok
                                 else (False, {"error": "no_url"}))
-    if not public_ok and local_ok and log_url and log_url != current_url:
+    if not public_ok and local_ok and log_url and log_url != current_url \
+            and (cfg.get("provider") or "") != "fixed":
         # 제공자가 같은 터널에서 주소를 회전시키면 로그에만 새 주소가
         # 남는다. health가 되는 주소는 그 자체가 증거이므로 채택한다.
         log_ok, _log_detail = call_health(log_url, public_cap)
@@ -630,8 +704,13 @@ def _ensure_locked(cfg, paths, budget, deadline, real_deadline,
     result["public_url_before"] = current_url
     result["public_ok_before"] = public_ok
     result["tunnel_alive"] = tunnel_alive
+    # 연속 실패 횟수: 성공하면 0, 실패하면 +1. decide가 이 값으로
+    # 일시 실패 유예(wait_public_retry)와 재시작을 가른다.
+    public_fail_streak = 0 if public_ok else public_fail_streak + 1
+    result["public_fail_streak"] = public_fail_streak
+    decide_state = dict(state, public_fail_streak=public_fail_streak)
 
-    action = decide(state, local_ok, public_ok, tunnel_alive, now)
+    action = decide(decide_state, local_ok, public_ok, tunnel_alive, now)
     # 후보 터널이 살아 있으면 백오프 중이어도 health 재확인은 한다.
     # 예전에는 백오프(60~600초)가 재확인까지 막아 상태가 pending에
     # 머물렀고, --force는 새 터널을 또 띄워 주소만 회전시켰다.
@@ -670,11 +749,12 @@ def _ensure_locked(cfg, paths, budget, deadline, real_deadline,
         candidate_since = None
         publish_and_count(public_url)
         result["action"] = "none"
-    elif action == "restart_tunnel":
+    elif action == "restart_tunnel" and (cfg.get("provider") or "") != "fixed":
         write_progress(public_url, "restarting_tunnel",
                        error="new_tunnel_health_pending")
         new_url = None
         new_pid = None
+        old_tunnel_pid = None
         if candidate_reusable and candidate_url:
             # 살아 있는 후보 재사용: 새 터널을 띄우지 않는다.
             new_url = candidate_url
@@ -693,6 +773,11 @@ def _ensure_locked(cfg, paths, budget, deadline, real_deadline,
                 log_offset = paths["tunnel_log"].stat().st_size
             except OSError:
                 log_offset = 0
+            # 주소 고정 키 준비(없으면 생성). 키가 있으면 재연결에도
+            # 같은 lhr.life 주소가 유지돼 권한 팝업이 반복되지 않는다.
+            if (cfg.get("provider") or "localhost-run") == "localhost-run":
+                ensure_tunnel_identity(cfg)
+            old_tunnel_pid = tunnel_pid
             new_pid = spawn_fn(tunnel_command(cfg), paths["tunnel_log"],
                                paths["tunnel_pid"])
             tunnel_pid = new_pid
@@ -733,14 +818,17 @@ def _ensure_locked(cfg, paths, budget, deadline, real_deadline,
                 break
             sleep_fn(min(2, left))
         if new_url and verified:
-            if tunnel_pid and str(tunnel_pid) != str(new_pid):
+            # 옛 터널 정리: 예전에는 tunnel_pid를 새 PID로 먼저 덮어써
+            # 이 비교가 항상 거짓이라 옛 터널이 쌓였다(주소 여럿 공존).
+            if old_tunnel_pid and str(old_tunnel_pid) != str(new_pid):
                 try:
-                    os.kill(int(tunnel_pid), signal.SIGTERM)
+                    os.kill(int(old_tunnel_pid), signal.SIGTERM)
                 except (OSError, ValueError, TypeError):
                     pass
             tunnel_pid = new_pid
             public_url = new_url
             public_ok = True
+            public_fail_streak = 0
             candidate_url = None
             candidate_since = None
             publish_and_count(public_url)
@@ -758,6 +846,16 @@ def _ensure_locked(cfg, paths, budget, deadline, real_deadline,
             failures += 1
     elif action == "wait_backoff":
         result["action"] = "wait_backoff"
+    elif action == "wait_public_retry":
+        # 일시 실패 유예: 터널·주소 그대로, 다음 틱에 재확인한다.
+        # failures를 올리지 않아 백오프도 걸리지 않는다.
+        result["action"] = "wait_public_retry"
+    elif action == "restart_tunnel" and (cfg.get("provider") or "") == "fixed":
+        # 고정 주소 모드에서는 퀵터널을 띄우지 않는다. 주소가 죽으면
+        # 장애로 기록만 하고 고정 경로 복구를 기다린다(주소 불변).
+        result["action"] = "fixed_unhealthy"
+        result["error"] = "fixed_address_unhealthy"
+        failures += 1
     else:  # local_down
         result["error"] = "local_relay_down"
         failures += 1
@@ -783,7 +881,8 @@ def _ensure_locked(cfg, paths, budget, deadline, real_deadline,
     result["elapsed_seconds"] = round(budget - remaining(), 2)
 
     trouble = None
-    if not result["ok"]:
+    if not result["ok"] and action != "wait_public_retry":
+        # 일시 실패 유예 1틱은 장애로 기록하지 않는다(관제 경고 깜빡임 방지).
         reason = (result.get("error") or result.get("beacon_error") or action)
         trouble = {"reason": reason, "failures": failures,
                    "since": trouble_since or now,
@@ -814,6 +913,9 @@ def _trouble_hint(reason):
             "후보가 3분 넘게 응답 없으면 자동 교체",
         "wait_backoff":
             "실패 백오프 대기 중. next_retry_at 이후 자동 재시도",
+        "fixed_address_unhealthy":
+            "고정 주소 health 실패. 퀵터널로 갈아타지 않는다(주소 불변). "
+            "고정 경로(리버스 프록시/역터널) 복구를 확인",
     }
     return hints.get(reason, "health와 상태 파일을 읽고 조치")
 

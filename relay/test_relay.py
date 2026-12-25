@@ -109,7 +109,7 @@ class RelayTest(unittest.TestCase):
             self.relay.admin_token = None
         self.assertEqual(status, 200)
         self.assertTrue(body["ok"])
-        self.assertEqual(body["version"], "0.10.62")
+        self.assertEqual(body["version"], "0.10.63")
         self.assertEqual(body["blueprint_version"], "0.10.73")
         self.assertEqual(body["space_prompt_version"], "0.10.73")
         self.assertTrue(body["update_manifest_url"].endswith("/MANIFEST.json"))
