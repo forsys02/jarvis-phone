@@ -401,6 +401,53 @@ class SupervisorTest(unittest.TestCase):
             status = json.loads(paths["status"].read_text(encoding="utf-8"))
             self.assertIsNone(status["candidate_url"])
 
+    def test_wait_backoff_does_not_extend_next_retry(self):
+        # 2026-12-26 척척이 장애 회귀: wait_backoff 틱마다
+        # next_retry_at을 now+backoff로 다시 쓰면 15초 틱에서
+        # 영원히 백오프에 갇혀 restart_tunnel에 도달하지 못한다.
+        with tempfile.TemporaryDirectory() as td:
+            cfg = self.cfg(td)
+            paths = ts.state_paths(cfg)
+            ts.write_json_atomic(paths["status"], {
+                "public_url": "https://dead.lhr.life", "tunnel_pid": 999999,
+                "failures": 1, "next_retry_at": 10060,
+                "trouble_since": 10000})
+            spawned = []
+
+            def health_fn(url):
+                if "127.0.0.1" in url:
+                    return True, {}
+                return "new123" in url, {}
+
+            def spawn_fn(cmd, log_path, pid_path):
+                spawned.append(cmd)
+                log_path.write_text("https://new123.lhr.life\n",
+                                    encoding="utf-8")
+                import os
+                pid_path.write_text(str(os.getpid()), encoding="utf-8")
+                return os.getpid()
+
+            for now in (10000, 10015, 10030, 10045):
+                result = ts.ensure(
+                    cfg, health_fn=health_fn, spawn_fn=spawn_fn,
+                    publish_fn=lambda c, u: {"published": 1},
+                    sleep_fn=lambda s: None, now_fn=lambda n=now: n)
+                self.assertEqual(result["action"], "wait_backoff", result)
+                self.assertEqual(result["next_retry_at"], 10060, result)
+                status = json.loads(
+                    paths["status"].read_text(encoding="utf-8"))
+                self.assertEqual(status["next_retry_at"], 10060)
+                self.assertEqual(status["trouble"]["next_retry_at"], 10060)
+            self.assertEqual(spawned, [])
+            # 백오프 만료 틱에서는 restart로 넘어간다.
+            result = ts.ensure(
+                cfg, health_fn=health_fn, spawn_fn=spawn_fn,
+                publish_fn=lambda c, u: {"published": 1},
+                sleep_fn=lambda s: None, now_fn=lambda: 10060)
+            self.assertEqual(result["action"], "tunnel_restarted", result)
+            self.assertTrue(result["ok"], result)
+            self.assertEqual(len(spawned), 1)
+
     def test_address_rotation_during_wait(self):
         # 대기 중 로그에 새 주소가 또 나오면 최신 주소로 검증한다.
         with tempfile.TemporaryDirectory() as td:

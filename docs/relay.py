@@ -122,7 +122,7 @@ class _NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
 
-VERSION = "0.10.61"
+VERSION = "0.10.62"
 BLUEPRINT_VERSION = "0.10.73"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
 SPACE_VERSION = BLUEPRINT_VERSION  # 같은 값의 별칭
 PROTOCOL_VERSION = "1.0"  # APK-릴레이 규약. 메이저가 다르면 호환 불가
@@ -1613,6 +1613,29 @@ class Relay:
                or now - last_published >= BOARD_ADVERTISE_INTERVAL)
         if not due:
             return {"advertised": 0, "skipped": True, "address": address}
+        if not adopted:
+            # 죽은 주소를 verified로 재송출하지 않는다(2026-12-26
+            # 척척이 장애: 터널 사망 중 옛 주소를 계속 광고).
+            # health가 죽으면 광고를 중단하고, 감독자가 새 주소를
+            # 만들면 주소 변경 감지로 즉시 재송출된다.
+            check = health_fn or _public_health_ok
+            try:
+                healthy = bool(check(address))
+            except Exception:
+                healthy = False
+            if not healthy:
+                self.board_advertise_state = {
+                    "last_advertised_at":
+                        self.board_advertise_state.get("last_advertised_at"),
+                    "verified": 0, "address": last_address,
+                    "failures": int(self.board_advertise_state.get(
+                        "failures") or 0),
+                    "next_retry_at": None,
+                    "unhealthy_address": address}
+                return {"advertised": 0, "skipped": True,
+                        "error": "address_unhealthy",
+                        "address": address,
+                        "address_changed": address_changed}
         outcome = self.publish_all_board(address, force=True)
         verified = 0
         read = getattr(self.board, "read", None)

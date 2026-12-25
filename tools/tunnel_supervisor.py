@@ -767,7 +767,16 @@ def _ensure_locked(cfg, paths, budget, deadline, real_deadline,
     if beacon is not None:
         result["beacon"] = beacon
     result["failures"] = failures
-    result["next_retry_at"] = (now + backoff_seconds(failures)) if failures else None
+    if not failures:
+        result["next_retry_at"] = None
+    elif action == "wait_backoff" and state.get("next_retry_at"):
+        # 백오프 대기 중에는 기존 재시도 시각을 연장하지 않는다.
+        # 매 틱(15초) now+backoff로 다시 쓰면 now < next_retry_at이
+        # 영원히 참이 돼 restart_tunnel에 도달하지 못한다
+        # (2026-12-26 척척이 약 40분 오프라인 장애).
+        result["next_retry_at"] = state["next_retry_at"]
+    else:
+        result["next_retry_at"] = now + backoff_seconds(failures)
     result["ok"] = bool(local_ok and result["public_ok"]
                         and not result.get("beacon_error")
                         and not result.get("error"))

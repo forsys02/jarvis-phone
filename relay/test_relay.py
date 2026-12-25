@@ -109,7 +109,7 @@ class RelayTest(unittest.TestCase):
             self.relay.admin_token = None
         self.assertEqual(status, 200)
         self.assertTrue(body["ok"])
-        self.assertEqual(body["version"], "0.10.61")
+        self.assertEqual(body["version"], "0.10.62")
         self.assertEqual(body["blueprint_version"], "0.10.73")
         self.assertEqual(body["space_prompt_version"], "0.10.73")
         self.assertTrue(body["update_manifest_url"].endswith("/MANIFEST.json"))
@@ -1388,6 +1388,11 @@ class BoardTest(unittest.TestCase):
     def make_relay(self, board):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
+        # 광고 전 health 게이트 기본값은 통과로 두고, 죽은 주소
+        # 케이스만 health_fn을 명시해 검증한다.
+        orig = relay_mod._public_health_ok
+        relay_mod._public_health_ok = lambda url, **kw: True
+        self.addCleanup(setattr, relay_mod, "_public_health_ok", orig)
         return relay_mod.Relay(os.path.join(tmp.name, "data.json"),
                                board_client=board)
 
@@ -1610,6 +1615,44 @@ class BoardTest(unittest.TestCase):
         self.assertEqual(relay.board_advertise_state["address"],
                          "https://new.lhr.life")
         self.assertEqual(relay.board_advertise_state["failures"], 0)
+
+    def test_advertise_dead_address_not_readvertised(self):
+        # 2026-12-26 척척이 장애 회귀: 터널이 죽었는데 광고 루프가
+        # 옛 주소를 verified로 계속 재송출했다. health가 죽으면
+        # 광고를 중단하고, 새 주소가 살아나면 즉시 재송출한다.
+        board = FakeBoard()
+        relay = self.make_relay(board)
+        created = relay.pair_new()
+        relay.pair_claim(created["code"], "phone")
+        relay.publish_all_board("https://old.lhr.life")
+        first = relay.advertise_board_once(
+            state_file="/nonexistent/relay-state.json",
+            health_fn=lambda url: True)
+        self.assertEqual(first["verified"], 1)
+        cells_before = dict(board.cells)
+        # 터널 사망: 주기 도래+강제여도 죽은 주소는 광고하지 않는다.
+        pair = relay.store.data["pairs"][created["pair_id"]]
+        pair["board_published_at"] -= relay_mod.BOARD_ADVERTISE_INTERVAL + 1
+        out = relay.advertise_board_once(
+            state_file="/nonexistent/relay-state.json",
+            health_fn=lambda url: False, force=True)
+        self.assertTrue(out["skipped"])
+        self.assertEqual(out["error"], "address_unhealthy")
+        self.assertEqual(out["advertised"], 0)
+        self.assertEqual(board.cells, cells_before)  # 게시판 재송출 없음
+        self.assertEqual(relay.board_advertise_state["verified"], 0)
+        self.assertEqual(
+            relay.board_advertise_state["unhealthy_address"],
+            "https://old.lhr.life")
+        # 감독자 복구로 새 주소가 생기면 주소 변경 감지로 즉시 송출.
+        relay.store.data["public_url"] = "https://new.lhr.life"
+        out = relay.advertise_board_once(
+            state_file="/nonexistent/relay-state.json",
+            health_fn=lambda url: url == "https://new.lhr.life")
+        self.assertEqual(out["advertised"], 1)
+        self.assertEqual(out["verified"], 1)
+        self.assertEqual(relay.board_advertise_state["address"],
+                         "https://new.lhr.life")
 
 
 class SecurityTest(unittest.TestCase):
