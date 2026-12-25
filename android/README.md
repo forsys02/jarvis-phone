@@ -1,6 +1,6 @@
-# 냥손 (Nyangson) 0.11.14 — 자비스 폰 단계1
+# 냥손 (Nyangson) 0.11.15 — 자비스 폰 단계1
 
-현재 배포 APK: `docs/nyangson-0.11.14.apk` (부스터는 같은 폴더의
+현재 배포 APK: `docs/nyangson-0.11.15.apk` (부스터는 같은 폴더의
 `-booster` 접미사 별도 산출물, MANIFEST `booster_apk_url` 참조)
 
 설계: `~/workspace/proactivity/jarvis-phone-only-design-20261223.md` 단계1

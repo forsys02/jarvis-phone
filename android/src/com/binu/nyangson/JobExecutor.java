@@ -60,10 +60,9 @@ final class JobExecutor {
 
     static JSONObject relayTaskToJob(JSONObject task) throws Exception {
         String action = task.optString("action", "").trim();
-        JSONArray allowed = task.optJSONArray("allowed_actions");
-        if (allowed != null && allowed.length() > 0 && !contains(allowed, action)) {
-            throw new SecurityException("action_not_allowed: " + action);
-        }
+        // 릴레이 allowed_actions는 아는 액션 카탈로그일 뿐 게이트가 아니다.
+        // 옛 릴레이 목록에 없는 새 액션도 폰이 구현했으면 실행하고,
+        // 최종 판정은 아래 stepFor 스위치(없는 액션 거부)가 한다.
         JSONObject payload = task.optJSONObject("payload");
         if (payload == null) payload = new JSONObject();
 
@@ -90,10 +89,6 @@ final class JobExecutor {
                         || "audio_listen".equals(stepAction)
                         || "camera_capture".equals(stepAction)))) {
                     throw new SecurityException("program_action_not_allowed: " + stepAction);
-                }
-                if (allowed != null && allowed.length() > 0
-                        && !contains(allowed, stepAction)) {
-                    throw new SecurityException("action_not_allowed: " + stepAction);
                 }
                 if ("snapshot".equals(stepAction)) snapshots++;
                 if ("screenshot".equals(stepAction)) screenshots++;
@@ -624,13 +619,6 @@ final class JobExecutor {
             step.put("on_error", onError);
         }
         return step;
-    }
-
-    private static boolean contains(JSONArray arr, String value) {
-        for (int i = 0; i < arr.length(); i++) {
-            if (value.equals(arr.optString(i, ""))) return true;
-        }
-        return false;
     }
 
     private static String firstNonEmpty(JSONObject obj, String... keys) {

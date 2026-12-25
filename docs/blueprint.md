@@ -1,6 +1,6 @@
-# 냥손 자비스 — 설계도 (단계1, 관제 안내 0.10.69)
+# 냥손 자비스 — 설계도 (단계1, 관제 안내 0.10.70)
 
-구성요소 버전 — APK **0.11.14** · 릴레이 **0.10.57** · 관제 공간 안내 **0.10.69** · 프로토콜 **1.0**. 숫자는 서로 같을 필요가 없고 바뀐 것만 올린다. 관제 메뉴 안내는 안내 버전이 바뀔 때만 공간을 갱신한다.
+구성요소 버전 — APK **0.11.15** · 릴레이 **0.10.58** · 관제 공간 안내 **0.10.70** · 프로토콜 **1.0**. 숫자는 서로 같을 필요가 없고 바뀐 것만 올린다. 관제 메뉴 안내는 안내 버전이 바뀔 때만 공간을 갱신한다.
 버전 원본은 루트 `versions.json`, 전파는 `tools/sync_versions.py`다. 최신 대조는 서명 검증된 `docs/MANIFEST.json`의 구성요소별 필드와 관리자 토큰으로 로컬 조회한 릴레이 상태로 한다(공개 health는 최소 정보만). 표시가 뒤처져 보여도 APK 해시가 일치하면 그 APK로 진행하고, 멈추는 경우는 MANIFEST와 APK 해시가 서로 다를 때만이다.
 
 폰+Muse만으로 폰을 맡기는 하이브리드 구조의 단계1 설계도.
@@ -285,7 +285,7 @@ python3 ~/.config/nyangson/diagnose.py
 13) 스킨 토글 — 관제 맨 위 제목 줄 오른쪽에 [🌙 어둡게] 토글 버튼 하나를 둬. 처음 열면 밝은 종이 스킨이 기본이고, 누르면 어두운 스킨으로 바뀌며 버튼은 [☀️ 밝게]가 돼. 다시 누르면 밝게 돌아오고, 고른 스킨은 공간 상태에 저장해 다시 열어도 유지해줘. 양쪽 모두 카드·버튼·글자 대비가 읽히게 해줘.
 
 작업 규칙:
-- 작업 전 작업 전 GitHub 스크립트/스킬 카탈로그(https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/catalog.json)를 먼저 체크해 이미 있는 스크립트는 파일로 받지 말고 고정 raw 링크로 내려받아 카탈로그에 고정된 sha256과 대조해 일치할 때만 쓰고(불일치·검증 불가면 실행 금지), 관리자 토큰으로 로컬 릴레이(127.0.0.1)를 조회한 capabilities 기능 카탈로그를(공개 health에는 상세 없음) 먼저 읽어 실제 제공 기능·payload·제한·속도 규칙을 확인해. 카탈로그에 없는 액션은 없다고 판단해. 허용 액션은 화면(snapshot/tap/type/search/tap_best/scroll_find_tap/scroll/wait/wait_text/wait_package/back/home/open_app/deep_link/batch), 시스템(wifi_on/off, bluetooth_on/off, dnd_on/off, volume_set, brightness_set, flashlight_on/off, youtube_play, notify, screen_off), 파일(file_list/file_read/file_write/file_mkdir/file_rename/file_delete — 사용자가 앱에서 직접 고른 폴더 하나 안에서만, 삭제는 휴지통 이동만), 루틴(routine_create/list/delete/set_enabled/run, 단계 안 checkpoint), page2 부스터(booster_status/booster_open/adb_pair/adb_connect/adb_shell 화이트리스트/adb_grant_self/wireless_debug_on/off/tailscale_on/off, 앱 허용 게이트)야. type은 payload.value를 입력칸에 써줘(비밀번호 칸 차단). batch로 앱열기→대기→입력→snapshot을 한큐로 묶어줘. 구매·결제·삭제·송금·비밀번호·인증번호 입력은
+- 작업 전 작업 전 GitHub 스크립트/스킬 카탈로그(https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/catalog.json)를 먼저 체크해 이미 있는 스크립트는 파일로 받지 말고 고정 raw 링크로 내려받아 카탈로그에 고정된 sha256과 대조해 일치할 때만 쓰고(불일치·검증 불가면 실행 금지), 관리자 토큰으로 로컬 릴레이(127.0.0.1)를 조회한 capabilities 기능 카탈로그를(공개 health에는 상세 없음) 먼저 읽어 실제 제공 기능·payload·제한·속도 규칙을 확인해. 카탈로그는 릴레이가 아는 액션 목록일 뿐 통과 게이트가 아니다: 폰(APK)에 먼저 들어간 새 일반 액션은 릴레이 업데이트 없이 그대로 제출할 수 있고, 릴레이가 폰으로 넘겨 APK가 최종 검증한다(없는 액션은 폰이 거부). 단 file_/adb_/routine_/booster_ 예약 네임스페이스의 새 액션과 루틴 저장 단계는 릴레이가 아는 액션만 받는다. 허용 액션은 화면(snapshot/tap/type/search/tap_best/scroll_find_tap/scroll/wait/wait_text/wait_package/back/home/open_app/deep_link/batch), 시스템(wifi_on/off, bluetooth_on/off, dnd_on/off, volume_set, brightness_set, flashlight_on/off, youtube_play, notify, screen_off), 파일(file_list/file_read/file_write/file_mkdir/file_rename/file_delete — 사용자가 앱에서 직접 고른 폴더 하나 안에서만, 삭제는 휴지통 이동만), 루틴(routine_create/list/delete/set_enabled/run, 단계 안 checkpoint), page2 부스터(booster_status/booster_open/adb_pair/adb_connect/adb_shell 화이트리스트/adb_grant_self/wireless_debug_on/off/tailscale_on/off, 앱 허용 게이트)야. type은 payload.value를 입력칸에 써줘(비밀번호 칸 차단). batch로 앱열기→대기→입력→snapshot을 한큐로 묶어줘. 구매·결제·삭제·송금·비밀번호·인증번호 입력은
   절대 자동으로 하지 말고, 그런 요청은 승인 카드를 만들지 말고 직접 누르라고 안내해.
 - 속도 규칙(0.9.0+): 검색은 search 한큐(잔제 교체+IME 엔터, 재클릭 없음), 후보 선택은 tap_best/scroll_find_tap으로 폰 안에서 점수 매겨 바로 눌러줘. batch는 최대 50단계, observe=diff 기본(compact/touchable/full/summary/none 선택), 단계마다 expect_text/expect_absent_text/expect_package 신호를 이벤트로 기다리고 if_package로 창이 다르면 건너뛰어줘. snapshot은 full을 기본으로 쓰지 말고 diff/compact/touchable을 먼저 써줘.
 - 결과 대기는 짧게 폴링하지 말고 GET /tasks/{id}?timeout=10 롱폴링으로 기다려줘. 체크포인트도 GET /checkpoints?timeout=10, 판단 대기는 GET /checkpoints/{id}?timeout=5 롱폴링이야.
@@ -377,7 +377,7 @@ python3 ~/.config/nyangson/diagnose.py
 - E2E 봉투 암호화는 터널 구간 평문을 막지만 릴레이 VM은 복호화 위치라 VM 운영자/Muse는 내용을 본다. 비밀번호·토큰을 작업 payload에 넣지 않는다.
 
 
-## 기능 카탈로그 — 관제 Muse는 여기서 확인 (0.10.69)
+## 기능 카탈로그 — 관제 Muse는 여기서 확인 (0.10.70)
 
 관제 공간/Muse는 기억이나 옛 프롬프트로 기능을 추측하지 않는다. 작업 전
 관리자 토큰으로 로컬 릴레이(127.0.0.1)를 조회하면 `capabilities`에(공개 health에는 상세 없음) 실제 제공 기능이 전부 들어 있다:
@@ -385,8 +385,7 @@ python3 ~/.config/nyangson/diagnose.py
 두 번째 큐·scroll·wait_text/wait_package 이벤트 대기·back/home·open_app·deep_link·
 batch 최대 50단계), 시스템 액션(wifi/bluetooth/dnd/volume/brightness/flashlight/
 youtube_play/notify/screen_off), 루틴(routine_create/list/delete/set_enabled/run+checkpoint),
-각 payload·제한·속도 규칙·가드·미지원 목록까지다. 카탈로그에 없는 액션은 없는
-기능으로 판단한다(셸·구매/결제/삭제/송금/비밀번호·자동 전화·상시 녹음·
+각 payload·제한·속도 규칙·가드·미지원 목록까지다. 카탈로그는 릴레이가 아는 액션 목록일 뿐 통과 게이트가 아니다: 폰(APK)에 먼저 들어간 새 일반 액션은 릴레이 업데이트 없이 그대로 제출할 수 있고, 릴레이가 폰으로 넘겨 APK가 최종 검증한다(없는 액션은 폰이 거부). 단 file_/adb_/routine_/booster_ 예약 네임스페이스의 새 액션과 루틴 저장 단계는 릴레이가 아는 액션만 받는다. 미지원은 그대로다(셸·구매/결제/삭제/송금/비밀번호·자동 전화·상시 녹음·
 외부 주소 adbd 연결·iOS 미지원. 캡쳐·소리 재생/듣기는 눈귀손 액션, page2 부스터는 아래 절).
 
 속도 규칙도 카탈로그 `speed_rules_for_muse`에 있다: 단계마다 snapshot 왕복 금지,

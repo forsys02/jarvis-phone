@@ -109,12 +109,12 @@ class RelayTest(unittest.TestCase):
             self.relay.admin_token = None
         self.assertEqual(status, 200)
         self.assertTrue(body["ok"])
-        self.assertEqual(body["version"], "0.10.57")
-        self.assertEqual(body["blueprint_version"], "0.10.69")
-        self.assertEqual(body["space_prompt_version"], "0.10.69")
+        self.assertEqual(body["version"], "0.10.58")
+        self.assertEqual(body["blueprint_version"], "0.10.70")
+        self.assertEqual(body["space_prompt_version"], "0.10.70")
         self.assertTrue(body["update_manifest_url"].endswith("/MANIFEST.json"))
         cap = body["capabilities"]
-        self.assertEqual(cap["catalog_version"], "0.10.69")
+        self.assertEqual(cap["catalog_version"], "0.10.70")
         for group in ("screen", "system", "routines"):
             self.assertIn(group, cap)
         self.assertIn("search", cap["screen"])
@@ -1951,6 +1951,55 @@ class SettingsActionTest(unittest.TestCase):
         note = relay_mod.CAPABILITIES["system"]["screen_off"]["note"]
         self.assertIn("GLOBAL_ACTION_LOCK_SCREEN", note)
         self.assertIn("마지막 단계", note)
+
+
+class UnknownActionForwardingTest(unittest.TestCase):
+    """새 폰 액션은 릴레이 업데이트 없이 통과한다(screen_off 403 재발 방지)."""
+
+    def check(self, action, payload):
+        return relay_mod.Relay._danger_check(action, payload)
+
+    def test_unknown_plain_action_passes(self):
+        # 릴레이가 모르는 미래 액션: 이름만 멀쩡하면 폰 검증으로 넘긴다.
+        self.assertIsNone(self.check("screen_dim_toggle", {}))
+        self.assertIsNone(self.check("future_sensor_read", {"mode": "once"}))
+        self.assertTrue(relay_mod.forwardable_action("brand_new_action"))
+
+    def test_unknown_in_batch_and_program_passes(self):
+        self.assertIsNone(self.check("batch", {"steps": [
+            {"action": "brand_new_action", "payload": {}}]}))
+        compiled, err = relay_mod.compile_program(
+            {"steps": [{"action": "brand_new_action", "payload": {}}]})
+        self.assertIsNone(err)
+        self.assertEqual(compiled["steps"][0]["action"], "brand_new_action")
+
+    def test_reserved_and_dangerous_unknown_blocked(self):
+        for a in ("shell", "run_shell", "exec_code", "file_shred",
+                  "adb_wipe", "routine_evil", "booster_evil",
+                  "payment_now", "delete_all", "Bad-Name", ""):
+            self.assertIsNotNone(self.check(a, {}), a)
+        self.assertIsNotNone(self.check(
+            "brand_new_action", {"command": "id"}))
+        self.assertIsNotNone(self.check(
+            "brand_new_action", {"is_password": True}))
+        self.assertIsNotNone(self.check(
+            "brand_new_action", {"label": "결제하기"}))
+        self.assertIsNotNone(self.check(
+            "brand_new_action", {"uri": "file:///etc/passwd"}))
+
+    def test_known_excluded_stays_excluded_in_program(self):
+        for a in ("screenshot", "camera_capture", "file_read",
+                  "settings_open", "airplane_on"):
+            _compiled, err = relay_mod.compile_program(
+                {"steps": [{"action": a, "payload": {}}]})
+            self.assertIsNotNone(err, a)
+
+    def test_routine_storage_stays_known_only(self):
+        routine = {"id": "r1", "name": "x",
+                   "trigger": {"type": "time", "time": "07:00"},
+                   "steps": [{"action": "brand_new_action", "payload": {}}]}
+        self.assertIsNotNone(self.check("routine_create",
+                                        {"routine": routine}))
 
 
 class PlaceholderUrlTest(unittest.TestCase):

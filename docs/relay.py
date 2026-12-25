@@ -122,8 +122,8 @@ class _NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
 
-VERSION = "0.10.57"
-BLUEPRINT_VERSION = "0.10.69"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
+VERSION = "0.10.58"
+BLUEPRINT_VERSION = "0.10.70"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
 SPACE_VERSION = BLUEPRINT_VERSION  # 같은 값의 별칭
 PROTOCOL_VERSION = "1.0"  # APK-릴레이 규약. 메이저가 다르면 호환 불가
 UPDATE_MANIFEST_URL = os.environ.get(
@@ -704,6 +704,28 @@ ALLOWED_ACTIONS = {"snapshot", "tap", "type", "search", "tap_best",
                    "booster_status", "booster_open", "adb_pair", "adb_connect",
                    "adb_shell", "adb_grant_self", "wireless_debug_on",
                    "wireless_debug_off", "tailscale_on", "tailscale_off"}
+# ALLOWED_ACTIONS는 릴레이가 아는 액션 카탈로그이지 통과 게이트가 아니다.
+# 폰(APK)에 새 액션이 먼저 들어가도 릴레이 업데이트를 기다리지 않게,
+# 모르는 일반 액션은 폰으로 그대로 넘기고 최종 검증은 APK가 한다
+# (APK stepFor에 없는 액션은 폰이 거부). 단, 전용 검증이 필요한
+# 예약 네임스페이스(file_/adb_/routine_/booster_)의 모르는 액션과
+# 셸·코드실행·결제류 이름은 릴레이가 계속 막는다. 예약 실행(루틴
+# 저장)은 종전대로 아는 액션만 받는다.
+KNOWN_ACTIONS = ALLOWED_ACTIONS
+RESERVED_ACTION_PREFIXES = ("file_", "adb_", "routine_", "booster_")
+BLOCKED_ACTION_TOKENS = {"shell", "exec", "eval", "code", "command",
+                         "terminal", "purchase", "payment", "checkout",
+                         "transfer", "password", "passwd", "secret",
+                         "credential", "delete", "wipe", "format"}
+
+
+def forwardable_action(action):
+    """릴레이가 모르는 새 폰 액션을 그대로 넘겨도 되는 이름인가."""
+    if not re.fullmatch(r"[a-z][a-z0-9_]{0,63}", action or ""):
+        return False
+    if action.startswith(RESERVED_ACTION_PREFIXES):
+        return False
+    return not (set(action.split("_")) & BLOCKED_ACTION_TOKENS)
 # 관제 Muse가 GET /health 한 번으로 실제 제공 기능을 확인하는 카탈로그.
 # 설명은 구현과 같은 파일에 둬서 기능 추가 시 함께 갱신한다.
 CAPABILITIES = {
@@ -711,7 +733,7 @@ CAPABILITIES = {
     "script_catalog": {"catalog_url": "https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/catalog.json", "page_url": "https://github.com/forsys02/jarvis-phone/tree/main/scripts",
                        "rule": "스크립트/스킬은 파일로 주고받지 않고 GitHub 링크로 받아 쓴다. 작업 전 카탈로그를 체크하고 있는 스크립트는 raw 링크+sha256 검증 후 사용, 새 스크립트는 개인정보 없이 카탈로그에 등록"},
     "keepalive_cron": {"id": "nyangson-keepalive", "runtime": "Muse 런타임 예약 작업(OS crontab 아님, tunnel_supervisor.py install-cron으로 대신 불가)", "interval": "1m", "body": "냥손 keepalive: python3 ~/.config/nyangson/keepalive.py 한 줄만 실행한다. 종료 코드 0이면 조용히 끝내고, 1이면 reason 한 줄만 보고한다. 매분 다운로드·해시 검증·관리자 토큰 조회 금지. keepalive.py가 없으면 고정 출처에서 keepalive.py·bootstrap_relay.py를 ~/.config/nyangson/에 내려받아 서명 MANIFEST keepalive_sha256·bootstrap_sha256 일치 시에만 두고 다시 실행한다.", "gate": "설치·업데이트·공간 갱신 완료 게이트: 크론 목록에서 id·1분·enabled와 가벼운 본문(keepalive.py 한 줄)을 값으로 확인하기 전 완료 선언 금지. 없거나 꺼져 있거나 본문이 무거우면 즉시 설치/교체한다."},
-    "how_to_use": "작업 전 관리자 토큰 Bearer로 GET /health의 capabilities와 script_catalog(GitHub 스크립트/스킬 카탈로그)를 먼저 체크한다. 이미 있는 스크립트는 파일로 받지 말고 카탈로그 raw 링크로 내려받아 sha256 검증 후 쓰고, 여기 없는 액션은 없다고 판단한다. 한 작업은 batch 한큐로 완결하고 결과는 GET /tasks/{id}?timeout=10 롱폴링으로 받는다.",
+    "how_to_use": "작업 전 관리자 토큰 Bearer로 GET /health의 capabilities와 script_catalog(GitHub 스크립트/스킬 카탈로그)를 먼저 체크한다. 이미 있는 스크립트는 파일로 받지 말고 카탈로그 raw 링크로 내려받아 sha256 검증 후 쓰고, 여기 없는 새 폰 액션도 릴레이 업데이트 없이 그대로 제출할 수 있다(릴레이는 모르는 일반 액션을 폰으로 넘기고 APK가 최종 검증한다). 단 file_/adb_/routine_/booster_ 예약 네임스페이스의 새 액션과 루틴 저장 단계는 릴레이가 아는 액션만 받는다. 한 작업은 batch 한큐로 완결하고 결과는 GET /tasks/{id}?timeout=10 롱폴링으로 받는다.",
     "screen": {
         "snapshot": {"payload": {"mode": "diff|compact|touchable|summary|full (기본 full, 관제 기본은 diff/compact)"},
                      "returns": "화면 구조·라벨·클릭 영역·generation·screen_hash·captured_at, 비밀번호 마스킹, 최대 200노드 우선순위 절단",
@@ -961,7 +983,10 @@ def compile_program(raw, max_steps=PROGRAM_MAX_STEPS):
         if not isinstance(st, dict):
             return None, "program_step_must_be_object"
         action = str(st.get("action", ""))
-        if action not in ROUTINE_STEP_ACTIONS:
+        if action not in ROUTINE_STEP_ACTIONS and (
+                action in KNOWN_ACTIONS or not forwardable_action(action)):
+            # 아는 액션 중 프로그램 제외분(캡쳐/파일/연결 토글 등)은
+            # 그대로 막고, 모르는 일반 액션만 폰 검증으로 넘긴다.
             return None, "program_action_not_allowed: " + action
         payload = st.get("payload") or {}
         if not isinstance(payload, dict):
@@ -1815,9 +1840,37 @@ class Relay:
 
     # ---- tasks --------------------------------------------------------
     @classmethod
+    def _unknown_action_check(cls, action, payload):
+        """모르는 새 액션의 최소 가드. 이름 정책 + 위험 payload 차단.
+
+        실제 실행 가능 여부와 액션별 검증은 폰(APK)이 최종 판정한다.
+        릴레이는 셸/코드 키, 비밀번호 칸, 위험 라벨, 차단 스킴 URI처럼
+        액션 종류와 무관하게 위험한 입력만 여기서 막는다.
+        """
+        if not forwardable_action(action):
+            return "action_not_allowed_stage1"
+        if payload.get("is_password"):
+            return "danger_blocked_password_field"
+        if any(k in payload for k in ("command", "cmd", "script", "code",
+                                      "shell")):
+            return "danger_blocked_code_payload"
+        label = " ".join(str(payload.get(k, "")) for k in
+                         ("label", "text", "target", "content_description",
+                          "hint", "query"))
+        if any(w in label.lower() for w in DANGER_WORDS):
+            return "danger_blocked"
+        for k in ("uri", "url"):
+            uri = str(payload.get(k, "") or "")
+            if uri and ":" in uri:
+                scheme = uri.split(":", 1)[0].lower()
+                if scheme in BLOCKED_SCHEMES:
+                    return "danger_blocked_scheme"
+        return None
+
+    @classmethod
     def _danger_check(cls, action, payload):
         if action not in ALLOWED_ACTIONS and action != "checkpoint":
-            return "action_not_allowed_stage1"
+            return cls._unknown_action_check(action, payload)
         if action == "batch":
             steps = payload.get("steps")
             if not isinstance(steps, list) or not steps:
@@ -2253,7 +2306,13 @@ class Relay:
                 "payload": payload,
                 "target_package": body.get("target_package"),
                 "observe": observe,
-                "allowed_actions": sorted(ALLOWED_ACTIONS),
+                # 폰이 이 목록으로 다시 막지 않게, 요청 액션과 단계
+                # 액션을 아는 카탈로그에 합쳐 보낸다(새 액션 포함).
+                "allowed_actions": sorted(
+                    ALLOWED_ACTIONS | {action} | {
+                        str(st.get("action", ""))
+                        for st in (payload.get("steps") or [])
+                        if isinstance(st, dict)}),
                 "idempotency_key": idem,
                 "status": "queued",
                 "result": None,
@@ -2415,7 +2474,11 @@ class Relay:
             if not isinstance(branch, list) or not 1 <= len(branch) <= 10:
                 return None, (400, "bad_branch_steps")
             for st in branch:
-                if not isinstance(st, dict) or str(st.get("action", "")) not in ROUTINE_STEP_ACTIONS - {"checkpoint"}:
+                step_action = str(st.get("action", "")) if isinstance(st, dict) else ""
+                if not isinstance(st, dict) or (
+                        step_action not in ROUTINE_STEP_ACTIONS - {"checkpoint"}
+                        and (step_action in KNOWN_ACTIONS
+                             or not forwardable_action(step_action))):
                     return None, (403, "branch_action_not_allowed")
                 err = self._danger_check(str(st["action"]), st.get("payload") or {})
                 if err:

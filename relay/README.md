@@ -2,7 +2,7 @@
 
 기능 카탈로그: 관리자 토큰 Bearer로 조회한 `GET /health`의 `capabilities`에 화면/시스템/루틴/page2 부스터 액션·payload·제한·속도 규칙·가드·미지원이 전부 들어 있다. 관제 Muse는 작업 전 이걸 읽는다.
 
-현재 릴레이 버전 — 릴레이 **0.10.57** · 관제 공간 안내 **0.10.69** · 프로토콜 **1.0** (`versions.json` 원본, `tools/sync_versions.py` 전파. health로 공간 업데이트 버튼에 제공)
+현재 릴레이 버전 — 릴레이 **0.10.58** · 관제 공간 안내 **0.10.70** · 프로토콜 **1.0** (`versions.json` 원본, `tools/sync_versions.py` 전파. health로 공간 업데이트 버튼에 제공)
 
 Muse ↔ 폰(APK) 사이 작업 큐. 폰이 밖으로 폴링하는 아웃바운드 방식이라
 폰에 인바운드 포트를 열지 않는다. Python 표준 라이브러리만 쓴다.
@@ -159,7 +159,7 @@ payload 안에 포함된다.
 
 ## 위험 가드 (단계1, 해제 불가)
 
-- 허용 액션 전체는 `GET /health` capabilities 카탈로그 기준(화면+시스템+루틴)이다. 셸 등 그 외 액션은 `403`. `type` payload는 `{"value":"안녕"}`(선택 `target`/`label`/`hint`, `clear`)이며 비밀번호 칸·위험 라벨 칸은 `403`, 값 누락/2000자 초과는 `400`. `batch` steps는 최대 50·중첩 금지·observe=diff 기본, 단계마다 같은 가드 적용.
+- `GET /health` capabilities는 릴레이가 아는 액션 카탈로그다. 폰에 먼저 들어간 새 일반 액션은 릴레이 업데이트 없이 통과해 APK가 최종 검증하고(없는 액션은 폰이 거부), 셸·코드실행·결제류 이름과 file_/adb_/routine_/booster_ 예약 네임스페이스의 모르는 액션은 `403`이다. 루틴 저장 단계는 아는 액션만 받는다. `type` payload는 `{"value":"안녕"}`(선택 `target`/`label`/`hint`, `clear`)이며 비밀번호 칸·위험 라벨 칸은 `403`, 값 누락/2000자 초과는 `400`. `batch` steps는 최대 50·중첩 금지·observe=diff 기본, 단계마다 같은 가드 적용.
 - `tap` 대상 라벨에 구매/결제/삭제/송금/이체/비밀번호/인증번호
   (영문 purchase/payment/delete/transfer/password 등 포함)가 있으면 `403`.
 - `payload.is_password=true` 인 탭은 `403`.
