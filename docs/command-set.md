@@ -81,6 +81,15 @@ screen_off(화면 끄기)도 허용한다(취침 루틴). 릴레이가 모르는
 방문차량 예약. 개인 값은 인자만, 예약하기→완료되었습니다,
 취소→취소하시겠어요 분기 포함).
 
+실측 기록 (2026-12-25, APK 0.11.19·릴레이 0.10.61):
+- 잠금화면이면 `open_app`이 앱을 뒤에서 열어둬도 전경 전환이
+  안 돼 `open_app_foreground_timeout: current=com.android.systemui`로
+  실패하고 예외 루틴은 `kind=none`이다. expect program 전에 화면
+  깨우기+잠금 해제를 먼저 확인한다(잠금 해제는 사람 몫).
+- 잠금 해제 후 같은 program: 3단계 완료, 단계 elapsed
+  227/225/3ms, `expect_mode=all` matched 2개, branch_text 감지,
+  `wait ms=30000`은 expect 감지로 `skipped_fixed_wait=true`.
+
 ## 예외 루틴 (뇌 호출 전 자동 분기)
 
 예상 화면이 안 나오는 이유는 대부분 광고팝업이나 권한 창이다. 그래서

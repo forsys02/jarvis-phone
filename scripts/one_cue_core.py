@@ -112,7 +112,10 @@ def expect_step(action, expect_texts, expect_mode="any",
                 expect_timeout_ms=8000, **kw):
     """눈감고 귀열고 단계: 다음 분기에 나올 글자를 미리 적어두고
     감지되면 즉시 넘어간다. 고정 sleep 없음. 타임아웃이면 예외
-    루틴 -> checkpoint(그때만 snapshot/diff + 뇌 호출)로 간다."""
+    루틴 -> checkpoint(그때만 snapshot/diff + 뇌 호출)로 간다.
+    실측(2026-12-25): 잠금화면이면 open_app_foreground_timeout
+    (current=com.android.systemui, 예외 kind=none)이라 program 전에
+    화면 깨우기+잠금 해제를 먼저 확인한다."""
     texts = [str(t).strip() for t in expect_texts if str(t).strip()]
     if not 1 <= len(texts) <= 8:
         raise ValueError("expect_texts 1~8개")
