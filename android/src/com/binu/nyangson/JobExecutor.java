@@ -77,6 +77,7 @@ final class JobExecutor {
             int snapshots = 0;
             int screenshots = 0;
             int listens = 0;
+            int cameras = 0;
             for (int i = 0; i < raw.length(); i++) {
                 JSONObject item = raw.getJSONObject(i);
                 String stepAction = item.optString("action", "").trim();
@@ -86,7 +87,8 @@ final class JobExecutor {
                         || stepAction.startsWith("adb_")
                         || ("program_run".equals(action)
                         && ("screenshot".equals(stepAction)
-                        || "audio_listen".equals(stepAction)))) {
+                        || "audio_listen".equals(stepAction)
+                        || "camera_capture".equals(stepAction)))) {
                     throw new SecurityException("program_action_not_allowed: " + stepAction);
                 }
                 if (allowed != null && allowed.length() > 0
@@ -96,6 +98,7 @@ final class JobExecutor {
                 if ("snapshot".equals(stepAction)) snapshots++;
                 if ("screenshot".equals(stepAction)) screenshots++;
                 if ("audio_listen".equals(stepAction)) listens++;
+                if ("camera_capture".equals(stepAction)) cameras++;
                 JSONObject stepPayload = item.optJSONObject("payload");
                 steps.put(stepFor(stepAction,
                         stepPayload == null ? new JSONObject() : stepPayload));
@@ -103,6 +106,7 @@ final class JobExecutor {
             if (snapshots > 2) throw new IllegalArgumentException("batch_too_many_snapshots");
             if (screenshots > 1) throw new IllegalArgumentException("batch_too_many_screenshots");
             if (listens > 1) throw new IllegalArgumentException("batch_too_many_audio_listen");
+            if (cameras > 1) throw new IllegalArgumentException("batch_too_many_camera_capture");
         } else {
             steps.put(stepFor(action, payload));
         }
@@ -555,6 +559,21 @@ final class JobExecutor {
             case "audio_stop":
                 step.put("action", action);
                 break;
+            case "camera_capture": {
+                String facing = payload.optString("facing", "back").trim().toLowerCase();
+                int maxWidth = payload.optInt("max_width", 1280);
+                int quality = payload.optInt("quality", 80);
+                if (!facing.matches("back|front")
+                        || maxWidth < 320 || maxWidth > 1920
+                        || quality < 40 || quality > 90) {
+                    throw new IllegalArgumentException("bad_camera_capture_params");
+                }
+                step.put("action", action);
+                step.put("facing", facing);
+                step.put("max_width", maxWidth);
+                step.put("quality", quality);
+                break;
+            }
             case "checkpoint": {
                 step.put("action", action);
                 step.put("question", payload.optString("question", ""));
@@ -835,7 +854,7 @@ final class JobExecutor {
             case "media_volume_mute": case "media_shuffle_all":
             case "youtube_play": case "dnd_on": case "dnd_off":
             case "screenshot": case "audio_play": case "audio_listen":
-            case "audio_stop":
+            case "audio_stop": case "camera_capture":
             case "search_text": case "tap_best": case "scroll_find_tap":
                 return 0;
             case "tap_text": case "tap_xy": case "type_text": case "scroll":
@@ -909,6 +928,7 @@ final class JobExecutor {
             case "hotspot_on": case "hotspot_off":
             case "settings_open": case "settings_status":
             case "audio_play": case "audio_listen": case "audio_stop":
+            case "camera_capture":
                 return true;
             default:
                 return false;

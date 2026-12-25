@@ -1,6 +1,6 @@
 # 냥손 자비스
 
-구성요소 버전 — APK **0.11.11** (`docs/nyangson-0.11.11.apk`) · 릴레이 **0.10.54** · 관제 공간 안내 **0.10.66** · 프로토콜 **1.0** (숫자는 따로 올린다. 원본은 `versions.json`, 전파는 `tools/sync_versions.py`)
+구성요소 버전 — APK **0.11.12** (`docs/nyangson-0.11.12.apk`) · 릴레이 **0.10.55** · 관제 공간 안내 **0.10.67** · 프로토콜 **1.0** (숫자는 따로 올린다. 원본은 `versions.json`, 전파는 `tools/sync_versions.py`)
 
 PC 없이 내 Muse와 안드로이드 핸드폰만으로, 화면 읽기·승인 후 탭·텍스트 입력·스크롤·배치를 맡기는 하이브리드 자비스입니다.
 
@@ -28,7 +28,7 @@ PC 없이 내 Muse와 안드로이드 핸드폰만으로, 화면 읽기·승인 
 
 - 저장소: https://github.com/forsys02/jarvis-phone
 - 앱 소스: `android/` · 릴레이 소스: `relay/relay.py`
-- APK 파일: `docs/nyangson-0.11.11.apk` · 버전·SHA-256 해시: `docs/MANIFEST.json`
+- APK 파일: `docs/nyangson-0.11.12.apk` · 버전·SHA-256 해시: `docs/MANIFEST.json`
 - 설치 페이지 소스: `docs/index.html`, `docs/install.html`
 
 APK 안전검사는 설치 전 처음 1회 합니다. Muse가 위 소스 위치의 앱·릴레이 코드, APK 권한, `MANIFEST.json`의 버전·해시가 설명과 맞는지 확인해 사용자에게 설명하고, 통과 후 사용자 승인을 받아 설치 안내로 넘어갑니다. 같은 버전·같은 해시인 동안에는 단계마다 검사를 처음부터 다시 하며 멈추지 않고, 버전이나 해시가 바뀌면 그때 다시 1회 검사합니다. 설명과 다르거나 확인할 수 없으면 설치하지 않고 멈춥니다.
@@ -65,7 +65,7 @@ E2E도 처음에 말해줘: 작업·결과·snapshot은 페어링 비밀 기반 
 
 연결 후 첫 명령 예시는 Muse에게 “메모장 열어서 안녕 써줘”라고 말해보는 것입니다. 메모장을 여는 승인 탭과 화면 읽기로 연결을 확인한 뒤, 텍스트 입력 액션(`type`)으로 “안녕”까지 실제로 써집니다. 비밀번호 칸에는 입력하지 않습니다.
 
-직접 설치하려면 [`docs/install.html`](docs/install.html) 안내를 따라 APK([`docs/nyangson-0.11.11.apk`](docs/nyangson-0.11.11.apk), 버전·SHA-256은 [`docs/MANIFEST.json`](docs/MANIFEST.json))를 받으면 됩니다. 안드로이드 8 이상(minSdk 26) 전용입니다.
+직접 설치하려면 [`docs/install.html`](docs/install.html) 안내를 따라 APK([`docs/nyangson-0.11.12.apk`](docs/nyangson-0.11.12.apk), 버전·SHA-256은 [`docs/MANIFEST.json`](docs/MANIFEST.json))를 받으면 됩니다. 안드로이드 8 이상(minSdk 26) 전용입니다.
 
 ## 구조 — 뇌 / 관제판 / 손 / 신경
 
@@ -103,19 +103,19 @@ VM 웹드라이브(dufs)는 **기본 설치 계획·프롬프트·완료 게이�
 - `snapshot`: 현재 화면 구조(노드·라벨·클릭 가능 영역, 최대 200노드)를 읽어 Muse에 반환. 비밀번호 칸은 `***`로 마스킹합니다.
 
 - **눈귀손 (2026-12-25)**: 이왕 권한 붙일 거 눈·귀·손을 한 세트로 한다.
-  눈=`screenshot`(Android 11+ 접근성 캡쳐, JPEG base64, 기본 너비 720·품질 70,
+  눈=`camera_capture`(실제 카메라 한 장, facing back|front·기본 너비 1280·품질 80, 상시 촬영·동영상 없음)·`screenshot`(Android 11+ 접근성 캡쳐, JPEG base64, 기본 너비 720·품질 70,
   구조로 안 보이는 아이콘·이미지·캔버스 화면용. 구조 snapshot이 먼저다),
   손=기존 구조 읽기(snapshot)·터치·입력, 귀·입=`audio_play`(Muse 음성 파일
   audio_base64 mp3 등 최대 3MB를 냥손이 직접 재생하거나 text를 기기 TTS로
   읽기, `wait`면 끝까지 대기)·`audio_listen`(마이크 짧은 구간 기본 5초·최대
   30초 WAV base64 반환, 상시 녹음 없음)·`audio_stop`. 권한은
-  RECORD_AUDIO+READ_MEDIA_AUDIO를 앱 「눈귀손 권한」 버튼으로 한 번에
+  CAMERA+RECORD_AUDIO+READ_MEDIA_AUDIO를 앱 「눈귀손 권한」 버튼으로 한 번에
   요청하고(작업 중 권한 창은 「앱 사용 중일 때만 허용」 자동 규칙 그대로),
-  릴레이 포그라운드 서비스는 마이크 권한이 있을 때만 microphone 타입을
-  얹는다(권한 새로 허용 후 서비스 재시작 때 반영). screenshot/audio_listen은
+  릴레이 포그라운드 서비스는 마이크/카메라 권한이 있을 때만 microphone/camera 타입을
+  얹는다(권한 새로 허용 후 서비스 재시작 때 반영). screenshot/audio_listen/camera_capture는
   민감 액션이라 폰 확인(기본 ON)을 거치고 민감 앱·설치 모드 캡쳐는 차단하며,
   루틴·명령집합(program) 예약 실행에서는 제외한다(반복 수집 방지).
-  batch에서는 캡쳐·듣기 각 최대 1회. 결과 image_base64/audio_base64는
+  batch에서는 캡쳐·듣기·카메라 각 최대 1회. 결과 image_base64/audio_base64는
   result_ttl 뒤 삭제되니 Muse가 바로 가져가고, 감사 로그에는 액션 이름만
   남는다. 음성 인식(STT)은 냥손이 하지 않고 Muse가 WAV를 받아 처리한다.
 - 승인 후 탭 1회: Muse가 계획 카드를 띄우고 사용자가 승인한 뒤에만 `tap`(라벨 또는 좌표) 작업을 릴레이에 넣습니다.
@@ -239,8 +239,8 @@ Gradle 없이 수동 빌드합니다. JDK와 Android SDK(build-tools, platforms)
 ```bash
 cd android
 ./build.sh
-# 출력: ../dist/nyangson-0.11.11.apk
-#       ../docs/nyangson-0.11.11.apk 복사 (GitHub Pages에서 바로 받게)
+# 출력: ../dist/nyangson-0.11.12.apk
+#       ../docs/nyangson-0.11.12.apk 복사 (GitHub Pages에서 바로 받게)
 #       ../docs/MANIFEST.json sha256 갱신
 ```
 
@@ -253,12 +253,12 @@ cd android
 배포본을 설치하기 전에 최소한 아래를 대조합니다.
 
 ```bash
-python3 tools/verify_apk.py docs/nyangson-0.11.11.apk --manifest docs/MANIFEST.json
+python3 tools/verify_apk.py docs/nyangson-0.11.12.apk --manifest docs/MANIFEST.json
 # 소스를 다시 빌드했다면 배포본과 내용 해시 비교(서명 파일·zip 타임스탬프 제외)
-python3 tools/verify_apk.py docs/nyangson-0.11.11.apk --manifest docs/MANIFEST.json --compare dist/nyangson-0.11.11.apk
-apksigner verify --print-certs docs/nyangson-0.11.11.apk
-aapt2 dump badging docs/nyangson-0.11.11.apk
-aapt2 dump permissions docs/nyangson-0.11.11.apk
+python3 tools/verify_apk.py docs/nyangson-0.11.12.apk --manifest docs/MANIFEST.json --compare dist/nyangson-0.11.12.apk
+apksigner verify --print-certs docs/nyangson-0.11.12.apk
+aapt2 dump badging docs/nyangson-0.11.12.apk
+aapt2 dump permissions docs/nyangson-0.11.12.apk
 ```
 
 MANIFEST 서명 공개키 지문(별도 게시): RSA-3072, 공개키 DER SHA256 `25528c1463c93d5620cc378aa59ec54338780c44fd97060206018412a1dcdb1e`. 설치 페이지에도 같은 지문이 게시돼 있습니다. 해시만으로는 같은 출처에서 MANIFEST와 APK가 함께 변조된 경우를 막지 못하므로, 먼저 MANIFEST 서명을 이 지문의 공개키로 검증하고 그다음 해시를 대조하세요.
@@ -276,7 +276,7 @@ MANIFEST 서명 공개키 지문(별도 게시): RSA-3072, 공개키 DER SHA256 
 
 스크립트는 파일로 주고받지 않고 GitHub에 올려 링크로 받아 쓴다. 스크립트 카탈로그 실행은 핵심 설치 승인과 분리해 별도 승인 후에만 한다. 관제 Muse는 작업 전에 [`scripts/catalog.json`](scripts/catalog.json)(https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/catalog.json)을 먼저 체크하고, 있는 스크립트는 고정 raw 링크로 내려받아 카탈로그에 고정된 sha256과 대조해 일치할 때만 쓴다(불일치·검증 불가면 실행 금지). 목록·사용법은 [`scripts/README.md`](scripts/README.md).
 
-## 기능 카탈로그 — 관제 Muse는 여기서 확인 (0.10.66)
+## 기능 카탈로그 — 관제 Muse는 여기서 확인 (0.10.67)
 
 관제 공간/Muse는 기억이나 옛 프롬프트로 기능을 추측하지 않는다. 작업 전
 관리자 토큰으로 로컬 릴레이(127.0.0.1)를 조회하면 `capabilities`에(공개 health에는 상세 없음) 실제 제공 기능이 전부 들어 있다:

@@ -3,6 +3,20 @@ package com.binu.nyangson;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.ImageFormat;
+import android.graphics.Matrix;
+import android.hardware.camera2.CameraCaptureSession;
+import android.hardware.camera2.CameraCharacteristics;
+import android.hardware.camera2.CameraDevice;
+import android.hardware.camera2.CameraManager;
+import android.hardware.camera2.CaptureRequest;
+import android.media.Image;
+import android.media.ImageReader;
+import android.os.Handler;
+import android.os.HandlerThread;
+import android.util.Size;
 import android.media.AudioAttributes;
 import android.media.AudioFormat;
 import android.media.AudioManager;
@@ -19,6 +33,9 @@ import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.ByteBuffer;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.Locale;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -26,7 +43,7 @@ import java.util.concurrent.TimeUnit;
 /**
  * 눈귀손의 귀·입. 캡쳐(눈)는 HandService.screenshot, 구조·터치(손)는
  * 기존 접근성 액션이 맡고, 여기는 소리 재생(audio_play)과 소리
- * 듣기(audio_listen)만 맡는다.
+ * 듣기(audio_listen)와 실제 카메라 한 장(camera_capture)을 맡는다.
  *
  * audio_play: Muse가 만든 음성 파일(audio_base64, 예: 릴리 목소리
  * mp3)을 폰 스피커로 재생하거나, text를 기기 TTS로 읽는다.
@@ -51,6 +68,7 @@ final class Senses {
             case "audio_play": return play(ctx, step);
             case "audio_listen": return listen(ctx, step, stop);
             case "audio_stop": return stopAll();
+            case "camera_capture": return cameraCapture(ctx, step, stop);
             default: throw new IllegalArgumentException("unknown_sense_action: " + action);
         }
     }
@@ -296,6 +314,187 @@ final class Senses {
         o.put("peak", peak);
         o.put("captured_at", started);
         o.put("audio_base64", Base64.encodeToString(wav, Base64.NO_WRAP));
+        return o;
+    }
+
+
+    // ---- 카메라 눈 (한 장만, 상시 촬영·동영상 없음) ----
+
+    private static JSONObject cameraCapture(Context ctx, JSONObject step,
+                                            JobExecutor.StopCheck stop)
+            throws Exception {
+        if (InstallMode.active(ctx)) {
+            throw new SecurityException(
+                    "install_mode_action_blocked: camera_capture");
+        }
+        if (ctx.checkSelfPermission(android.Manifest.permission.CAMERA)
+                != PackageManager.PERMISSION_GRANTED) {
+            Intent i = new Intent(ctx, MainActivity.class)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                            | Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                    .putExtra(MainActivity.EXTRA_REQUEST_SENSES, true);
+            ctx.startActivity(i);
+            throw new IllegalStateException(
+                    "camera_capture_permission_needed_request_opened");
+        }
+        String facing = step.optString("facing", "back").trim().toLowerCase(Locale.ROOT);
+        int maxWidth = Math.max(320, Math.min(1920, step.optInt("max_width", 1280)));
+        int quality = Math.max(40, Math.min(90, step.optInt("quality", 80)));
+        int wantFacing = "front".equals(facing)
+                ? CameraCharacteristics.LENS_FACING_FRONT
+                : CameraCharacteristics.LENS_FACING_BACK;
+        CameraManager cm = ctx.getSystemService(CameraManager.class);
+        if (cm == null) throw new IllegalStateException("camera_unavailable");
+        String cameraId = null;
+        CameraCharacteristics chars = null;
+        for (String id : cm.getCameraIdList()) {
+            CameraCharacteristics c = cm.getCameraCharacteristics(id);
+            Integer f = c.get(CameraCharacteristics.LENS_FACING);
+            if (f != null && f == wantFacing) { cameraId = id; chars = c; break; }
+        }
+        if (cameraId == null) {
+            throw new IllegalStateException("camera_not_found: " + facing);
+        }
+        Size[] sizes = chars.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
+                .getOutputSizes(ImageFormat.JPEG);
+        Size chosen = null;
+        for (Size s : sizes) {
+            if (s.getWidth() <= 1920 && s.getWidth() >= 640
+                    && (chosen == null || s.getWidth() > chosen.getWidth())) {
+                chosen = s;
+            }
+        }
+        if (chosen == null) chosen = sizes[0];
+        Integer sensorOrientation = chars.get(
+                CameraCharacteristics.SENSOR_ORIENTATION);
+        int rotation = sensorOrientation == null ? 0 : sensorOrientation;
+        if (wantFacing == CameraCharacteristics.LENS_FACING_FRONT) {
+            rotation = (360 - rotation) % 360;
+        }
+
+        HandlerThread thread = new HandlerThread("nyangson-camera");
+        thread.start();
+        Handler handler = new Handler(thread.getLooper());
+        ImageReader reader = ImageReader.newInstance(chosen.getWidth(),
+                chosen.getHeight(), ImageFormat.JPEG, 2);
+        final byte[][] jpegBox = new byte[1][];
+        final String[] errorBox = new String[1];
+        final CountDownLatch imageLatch = new CountDownLatch(1);
+        reader.setOnImageAvailableListener(r -> {
+            try (Image image = r.acquireLatestImage()) {
+                if (image != null) {
+                    ByteBuffer buf = image.getPlanes()[0].getBuffer();
+                    byte[] bytes = new byte[buf.remaining()];
+                    buf.get(bytes);
+                    jpegBox[0] = bytes;
+                }
+            } catch (Exception e) {
+                errorBox[0] = String.valueOf(e.getMessage());
+            } finally {
+                imageLatch.countDown();
+            }
+        }, handler);
+        final CameraDevice[] deviceBox = new CameraDevice[1];
+        final CountDownLatch openLatch = new CountDownLatch(1);
+        long started = System.currentTimeMillis();
+        try {
+            cm.openCamera(cameraId, new CameraDevice.StateCallback() {
+                @Override public void onOpened(CameraDevice camera) {
+                    deviceBox[0] = camera;
+                    openLatch.countDown();
+                }
+                @Override public void onDisconnected(CameraDevice camera) {
+                    errorBox[0] = "camera_disconnected";
+                    camera.close();
+                    openLatch.countDown();
+                }
+                @Override public void onError(CameraDevice camera, int error) {
+                    errorBox[0] = "camera_error: " + error;
+                    camera.close();
+                    openLatch.countDown();
+                }
+            }, handler);
+            if (!openLatch.await(10, TimeUnit.SECONDS) || deviceBox[0] == null) {
+                throw new IllegalStateException(errorBox[0] != null
+                        ? errorBox[0] : "camera_open_timeout");
+            }
+            CameraDevice camera = deviceBox[0];
+            final CameraCaptureSession[] sessionBox = new CameraCaptureSession[1];
+            final CountDownLatch sessionLatch = new CountDownLatch(1);
+            camera.createCaptureSession(
+                    Collections.singletonList(reader.getSurface()),
+                    new CameraCaptureSession.StateCallback() {
+                        @Override public void onConfigured(
+                                CameraCaptureSession session) {
+                            sessionBox[0] = session;
+                            sessionLatch.countDown();
+                        }
+                        @Override public void onConfigureFailed(
+                                CameraCaptureSession session) {
+                            errorBox[0] = "camera_configure_failed";
+                            sessionLatch.countDown();
+                        }
+                    }, handler);
+            if (!sessionLatch.await(10, TimeUnit.SECONDS)
+                    || sessionBox[0] == null) {
+                throw new IllegalStateException(errorBox[0] != null
+                        ? errorBox[0] : "camera_configure_timeout");
+            }
+            CaptureRequest.Builder req = camera.createCaptureRequest(
+                    CameraDevice.TEMPLATE_STILL_CAPTURE);
+            req.addTarget(reader.getSurface());
+            req.set(CaptureRequest.CONTROL_AF_MODE,
+                    CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE);
+            req.set(CaptureRequest.CONTROL_AE_MODE,
+                    CaptureRequest.CONTROL_AE_MODE_ON);
+            req.set(CaptureRequest.JPEG_QUALITY, (byte) quality);
+            sessionBox[0].capture(req.build(), null, handler);
+            long deadline = System.currentTimeMillis() + 15_000L;
+            while (!imageLatch.await(250, TimeUnit.MILLISECONDS)) {
+                if (stop != null && stop.stopped()) {
+                    throw new IllegalStateException("stopped_by_user");
+                }
+                if (System.currentTimeMillis() > deadline) {
+                    throw new IllegalStateException("camera_capture_timeout");
+                }
+            }
+            if (jpegBox[0] == null) {
+                throw new IllegalStateException(errorBox[0] != null
+                        ? errorBox[0] : "camera_no_image");
+            }
+        } finally {
+            if (deviceBox[0] != null) deviceBox[0].close();
+            reader.close();
+            thread.quitSafely();
+        }
+        Bitmap bitmap = BitmapFactory.decodeByteArray(
+                jpegBox[0], 0, jpegBox[0].length);
+        if (bitmap == null) throw new IllegalStateException("camera_decode_failed");
+        if (rotation != 0) {
+            Matrix m = new Matrix();
+            m.postRotate(rotation);
+            Bitmap rotated = Bitmap.createBitmap(bitmap, 0, 0,
+                    bitmap.getWidth(), bitmap.getHeight(), m, true);
+            if (rotated != bitmap) { bitmap.recycle(); bitmap = rotated; }
+        }
+        if (bitmap.getWidth() > maxWidth) {
+            int h = Math.max(1, bitmap.getHeight() * maxWidth / bitmap.getWidth());
+            Bitmap scaled = Bitmap.createScaledBitmap(bitmap, maxWidth, h, true);
+            if (scaled != bitmap) { bitmap.recycle(); bitmap = scaled; }
+        }
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        bitmap.compress(Bitmap.CompressFormat.JPEG, quality, out);
+        byte[] jpeg = out.toByteArray();
+        JSONObject o = ok("camera_capture");
+        o.put("mime", "image/jpeg");
+        o.put("format", "jpeg");
+        o.put("facing", facing);
+        o.put("width", bitmap.getWidth());
+        o.put("height", bitmap.getHeight());
+        o.put("bytes", jpeg.length);
+        o.put("captured_at", started);
+        o.put("image_base64", Base64.encodeToString(jpeg, Base64.NO_WRAP));
+        bitmap.recycle();
         return o;
     }
 

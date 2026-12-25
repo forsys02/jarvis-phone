@@ -45,8 +45,8 @@ final class Security {
             "tailscale_on", "tailscale_off",
             "wireless_debug_on", "wireless_debug_off",
             "routine_create", "routine_delete",
-            // 눈귀손: 화면 이미지 캡쳐와 마이크 듣기는 민감 액션이다.
-            "screenshot", "audio_listen"));
+            // 눈귀손: 화면 캡쳐·마이크 듣기·카메라 촬영은 민감 액션이다.
+            "screenshot", "audio_listen", "camera_capture"));
 
     static boolean isSensitiveAction(String action) {
         return action != null && SENSITIVE_ACTIONS.contains(action);

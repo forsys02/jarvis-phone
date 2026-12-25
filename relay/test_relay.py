@@ -109,12 +109,12 @@ class RelayTest(unittest.TestCase):
             self.relay.admin_token = None
         self.assertEqual(status, 200)
         self.assertTrue(body["ok"])
-        self.assertEqual(body["version"], "0.10.54")
-        self.assertEqual(body["blueprint_version"], "0.10.66")
-        self.assertEqual(body["space_prompt_version"], "0.10.66")
+        self.assertEqual(body["version"], "0.10.55")
+        self.assertEqual(body["blueprint_version"], "0.10.67")
+        self.assertEqual(body["space_prompt_version"], "0.10.67")
         self.assertTrue(body["update_manifest_url"].endswith("/MANIFEST.json"))
         cap = body["capabilities"]
-        self.assertEqual(cap["catalog_version"], "0.10.66")
+        self.assertEqual(cap["catalog_version"], "0.10.67")
         for group in ("screen", "system", "routines"):
             self.assertIn(group, cap)
         self.assertIn("search", cap["screen"])
@@ -748,6 +748,8 @@ class RelayTest(unittest.TestCase):
                 "audio_base64": voice, "format": "mp3", "wait": True}},
             {"action": "audio_listen", "payload": {"duration_ms": 5000}},
             {"action": "audio_stop"},
+            {"action": "camera_capture", "payload": {"facing": "back"}},
+            {"action": "camera_capture", "payload": {"facing": "front", "max_width": 1280}},
         ]
         for body in ok_bodies:
             status, _ = call(self.base, "POST", "/tasks", body, token=muse)
@@ -762,12 +764,19 @@ class RelayTest(unittest.TestCase):
             {"action": "audio_play", "payload": {
                 "audio_base64": voice, "format": "exe"}},
             {"action": "audio_listen", "payload": {"duration_ms": 60000}},
+            {"action": "camera_capture", "payload": {"facing": "side"}},
+            {"action": "camera_capture", "payload": {"max_width": 9999}},
+            {"action": "batch", "payload": {"steps": [
+                {"action": "camera_capture"}, {"action": "camera_capture"}]}},
             {"action": "batch", "payload": {"steps": [
                 {"action": "screenshot"}, {"action": "screenshot"}]}},
             # 캡쳐/듣기는 루틴·명령집합 예약 실행 금지.
             {"action": "program_run", "payload": {"program": {
                 "format": "nyangson-program/1", "id": "p1", "steps": [
                     {"action": "audio_listen", "payload": {}}]}}},
+            {"action": "program_run", "payload": {"program": {
+                "format": "nyangson-program/1", "id": "p2", "steps": [
+                    {"action": "camera_capture", "payload": {}}]}}},
         ]
         for body in bad:
             status, _ = call(self.base, "POST", "/tasks", body, token=muse)

@@ -85,6 +85,7 @@ final class SystemActions {
             case "settings_status": return settingsStatus(ctx);
             // 눈귀손 귀·입: 소리 재생(뮤즈 음성/TTS)·듣기(마이크)·정지
             case "audio_play": case "audio_listen": case "audio_stop":
+            case "camera_capture":
                 return Senses.run(ctx, action, step, stop);
             default: throw new IllegalArgumentException("unknown_system_action: " + action);
         }
@@ -928,6 +929,9 @@ final class SystemActions {
         o.put("media_audio_granted", android.os.Build.VERSION.SDK_INT < 33
                 || ctx.checkSelfPermission(
                 android.Manifest.permission.READ_MEDIA_AUDIO)
+                == android.content.pm.PackageManager.PERMISSION_GRANTED);
+        o.put("camera_granted", ctx.checkSelfPermission(
+                android.Manifest.permission.CAMERA)
                 == android.content.pm.PackageManager.PERMISSION_GRANTED);
         o.put("screenshot_supported",
                 android.os.Build.VERSION.SDK_INT >= 30);

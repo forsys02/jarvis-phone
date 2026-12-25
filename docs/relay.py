@@ -122,8 +122,8 @@ class _NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
 
-VERSION = "0.10.54"
-BLUEPRINT_VERSION = "0.10.66"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
+VERSION = "0.10.55"
+BLUEPRINT_VERSION = "0.10.67"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
 SPACE_VERSION = BLUEPRINT_VERSION  # 같은 값의 별칭
 PROTOCOL_VERSION = "1.0"  # APK-릴레이 규약. 메이저가 다르면 호환 불가
 UPDATE_MANIFEST_URL = os.environ.get(
@@ -697,7 +697,7 @@ ALLOWED_ACTIONS = {"snapshot", "tap", "type", "search", "tap_best",
                    "mobile_data_on", "mobile_data_off", "hotspot_on",
                    "hotspot_off", "settings_open", "settings_status",
                    # 눈귀손: 캡쳐(눈)·소리 재생/듣기/정지(귀·입)
-                   "screenshot", "audio_play", "audio_listen", "audio_stop",
+                   "screenshot", "audio_play", "audio_listen", "audio_stop", "camera_capture",
                    "routine_create", "routine_list", "routine_delete",
                    "routine_set_enabled", "routine_run", "program_run",
                    # page2 고급 부스터 (필요한 사람만, 앱 허용 게이트)
@@ -738,7 +738,7 @@ CAPABILITIES = {
                   "speed": "act+observe 한큐, 단계마다 expect_text/expect_absent_text/expect_package 신호·if_package 창 조건, 실패 지점 관찰 동봉·전체 재실행 금지, 단계별 elapsed_ms"},
     },
     "senses": {
-        "note": "눈귀손: 캡쳐(눈)+구조/터치(손)+소리 재생·듣기(귀·입). screenshot/audio_listen은 민감 액션이라 폰 확인(확인 토글 ON 기본)을 거치고, 루틴·명령집합(program) 예약 실행에서는 제외된다. 결과의 image_base64/audio_base64는 result_ttl 뒤 삭제되니 바로 가져간다",
+        "note": "눈귀손: 카메라(camera_capture, 실제 눈)+캡쳐+구조/터치(손)+소리 재생·듣기(귀·입). screenshot/audio_listen/camera_capture는 민감 액션이라 폰 확인(확인 토글 ON 기본)을 거치고, 루틴·명령집합(program) 예약 실행에서는 제외된다. 결과의 image_base64/audio_base64는 result_ttl 뒤 삭제되니 바로 가져간다",
         "screenshot": {"payload": {"max_width": "320~1440, 기본 720", "quality": "JPEG 40~90, 기본 70"},
                        "returns": "image_base64(JPEG)·width·height·bytes·pkg·generation·captured_at. Android 11+ 접근성 캡쳐, 민감 앱·설치 모드 차단, batch 최대 1",
                        "speed": "구조(snapshot diff/compact) 먼저, 아이콘·이미지·캔버스처럼 구조로 안 보일 때만 캡쳐"},
@@ -747,6 +747,8 @@ CAPABILITIES = {
         "audio_listen": {"payload": {"duration_ms": "1000~30000, 기본 5000", "sample_rate": "8000|16000|44100|48000, 기본 16000"},
                          "returns": "audio_base64(WAV PCM16 mono)·duration_ms·rms·peak·captured_at. RECORD_AUDIO 권한 필요(없으면 권한 요청 화면을 열고 실패), 상시 녹음 없음, batch 최대 1"},
         "audio_stop": "audio_play 재생(음성 파일/TTS) 정지",
+        "camera_capture": {"payload": {"facing": "back|front, 기본 back", "max_width": "320~1920, 기본 1280", "quality": "JPEG 40~90, 기본 80"},
+                         "returns": "image_base64(JPEG)·width·height·bytes·facing·captured_at. CAMERA 권한 필요(없으면 권한 요청 화면을 열고 실패), 상시 촬영·동영상 없음, 한 장만, 설치 모드 차단, batch 최대 1"},
     },
     "system": {
         "wifi_on/wifi_off": "패널+접근성 토글 후 실제 상태 검증",
@@ -856,7 +858,7 @@ CAPABILITIES = {
         "undo": "wireless_debug_off, tailscale_off, 앱 page2 되돌리기 버튼, 부스터 허용 끄기",
         "warnings": ["개발자 옵션을 켜면 일부 은행·결제 앱이 막을 수 있음", "Wi-Fi 없으면 무선디버깅 시작 불가", "Android 11~12는 허용 네트워크를 재부팅 후 잊을 수 있음", "VPN은 1개만이라 다른 VPN·광고차단과 충돌 가능", "\"VPN 없이 연결 차단\"은 기본 끔 유지"],
     },
-    "not_supported": ["임의 셸 명령(화이트리스트 외)", "상시 녹음·백그라운드 청취", "구매·결제·삭제·송금·비밀번호/인증번호 자동 입력",
+    "not_supported": ["임의 셸 명령(화이트리스트 외)", "상시 녹음·백그라운드 청취·상시 촬영·동영상", "구매·결제·삭제·송금·비밀번호/인증번호 자동 입력",
                       "자동 전화 걸기·통화 중 음성 재생", "음성 인식(STT)은 릴레이 밖 Muse가 audio_listen WAV를 받아 처리", "외부 주소 adbd 연결", "iOS",
                       "파일 영구 삭제, 허용 폴더 밖 파일 읽기·쓰기"],
 }
@@ -872,8 +874,8 @@ ROUTINE_STEP_ACTIONS = (ALLOWED_ACTIONS - {"batch", "routine_create", "routine_l
                         "airplane_on", "airplane_off", "mobile_data_on",
                         "mobile_data_off", "hotspot_on", "hotspot_off",
                         "location_on", "location_off", "settings_open",
-                        # 눈귀손 캡쳐/듣기는 예약·프로그램 실행 금지(반복 수집 방지).
-                        "screenshot", "audio_listen"}) | {"checkpoint"}
+                        # 눈귀손 캡쳐/듣기/카메라는 예약·프로그램 실행 금지(반복 수집 방지).
+                        "screenshot", "audio_listen", "camera_capture"}) | {"checkpoint"}
 # ---- 명령집합(program): 안전한 액션 목록만 해석한다 -------------------
 # py/셸/임의 코드는 실행하지 않는다. JSON과 XML은 같은 의미이며 릴레이가
 # 컴파일(검증+정규화)해 steps로 폰에 보내고, APK가 다시 검증하며 실행한다.
@@ -1826,6 +1828,9 @@ class Relay:
             if sum(1 for st in steps if isinstance(st, dict)
                    and st.get("action") == "audio_listen") > 1:
                 return "batch_too_many_audio_listen"
+            if sum(1 for st in steps if isinstance(st, dict)
+                   and st.get("action") == "camera_capture") > 1:
+                return "batch_too_many_camera_capture"
             for st in steps:
                 if not isinstance(st, dict):
                     return "batch_step_must_be_object"
@@ -2006,6 +2011,15 @@ class Relay:
             if not 1000 <= duration <= 30_000 or sample_rate not in (
                     8000, 16000, 44100, 48000):
                 return "bad_audio_listen_params"
+        elif action == "camera_capture":
+            try:
+                max_width = int(payload.get("max_width", 1280))
+                quality = int(payload.get("quality", 80))
+            except (TypeError, ValueError):
+                return "bad_camera_capture_params"
+            if str(payload.get("facing", "back")).lower() not in ("back", "front") \
+                    or not 320 <= max_width <= 1920 or not 40 <= quality <= 90:
+                return "bad_camera_capture_params"
         elif action == "checkpoint":
             if str(payload.get("on_timeout", "stop_and_report")) not in (
                     "stop_and_report", "continue"):

@@ -49,7 +49,7 @@ scroll_find_tap/scroll/wait/wait_text/wait_package/back/home/open_app/
 deep_link, 시스템·미디어 액션, checkpoint.
 제외: batch/program_run 중첩, routine_*, file_*, adb_*/booster,
 settings_open, 비행기/데이터/핫스팟/위치 토글,
-screenshot/audio_listen(눈귀손 캡쳐·듣기는 예약 실행 금지).
+screenshot/audio_listen/camera_capture(눈귀손 캡쳐·듣기·카메라는 예약 실행 금지).
 audio_play/audio_stop은 허용한다(루틴 음성 안내).
 구매·결제·삭제·송금·비밀번호·인증번호 가드는 릴레이+APK 양쪽 그대로다.
 

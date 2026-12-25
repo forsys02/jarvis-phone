@@ -279,6 +279,10 @@ public class RelayService extends Service {
                     == android.content.pm.PackageManager.PERMISSION_GRANTED) {
                 type |= ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE;
             }
+            if (checkSelfPermission(android.Manifest.permission.CAMERA)
+                    == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                type |= ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA;
+            }
             startForeground(NOTIF_ID, n, type);
         } else {
             startForeground(NOTIF_ID, n);

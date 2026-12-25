@@ -195,7 +195,7 @@ public class MainActivity extends Activity {
         }));
 
         wizardCard.addView(button(
-                "6. 눈귀손 권한 (마이크 듣기·음악 읽기 허용)",
+                "6. 눈귀손 권한 (카메라·마이크 듣기·음악 읽기 허용)",
                 v -> requestSensesPermissions()));
 
         LinearLayout installCard = card(root);
@@ -643,13 +643,17 @@ public class MainActivity extends Activity {
                 != android.content.pm.PackageManager.PERMISSION_GRANTED) {
             need.add("android.permission.RECORD_AUDIO");
         }
+        if (checkSelfPermission("android.permission.CAMERA")
+                != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            need.add("android.permission.CAMERA");
+        }
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(
                 "android.permission.READ_MEDIA_AUDIO")
                 != android.content.pm.PackageManager.PERMISSION_GRANTED) {
             need.add("android.permission.READ_MEDIA_AUDIO");
         }
         if (need.isEmpty()) {
-            showMessage("눈귀손 권한이 이미 허용돼 있어요. 캡쳐·소리 재생·듣기를 쓸 수 있어요.");
+            showMessage("눈귀손 권한이 이미 허용돼 있어요. 카메라·캡쳐·소리 재생·듣기를 쓸 수 있어요.");
             return;
         }
         requestPermissions(need.toArray(new String[0]), 3);
