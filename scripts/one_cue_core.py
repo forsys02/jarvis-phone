@@ -9,6 +9,8 @@
 - 단일 비행: 같은 폰에 동시 실행 금지 (락 파일).
 - 검증은 구조(snapshot) + 캡쳐 폴백 쌍으로, 값으로 보고한다.
 - 예상 밖 화면이면 멈추고 보고. 결제·삭제·발행·비밀번호는 넣지 않는다.
+- 시스템 권한 팝업은 묻지 말고 자동 허용: "앱 사용 중일 때만 허용"
+  (표기 변형 포함) 우선, 없을 때만 "허용". "이번만 허용"은 금지.
 - 개인 값은 인자/환경변수로만. 하드코딩 금지.
 
 앱별 py는 이 코어로 batch를 조립만 하고, 실행은 릴레이 batch 한 번이다.
@@ -17,6 +19,29 @@ dry-run 기본: batch JSON을 출력만 한다. 실제 전송은 호출자 몫�
 import argparse, fcntl, json, os, sys, time
 
 DANGER_LABELS = ("결제하기", "주문하기", "구매하기", "발행하기", "송금")
+
+# 권한 팝업 자동 허용 우선순위(묻지 않음). 이번만 허용은 다시 떠서 금지.
+PERMISSION_ALLOW_PREFERENCE = (
+    "앱 사용 중일 때만 허용", "앱 사용 중에만 허용",
+    "while using the app", "허용", "allow",
+)
+PERMISSION_ONLY_THIS_TIME = ("이번만 허용", "only this time")
+
+def choose_permission_allow(visible_labels):
+    """보이는 라벨 중 자동 허용할 것을 우선순위로 고른다. 없으면 None."""
+    seen = {str(x).strip().lower() for x in visible_labels or ()}
+    for label in PERMISSION_ALLOW_PREFERENCE:
+        if label in seen:
+            return label
+    return None
+
+def permission_branch(visible_labels):
+    """권한 팝업 분기 단계. 고를 게 없으면 빈 목록(멈추고 보고)."""
+    label = choose_permission_allow(visible_labels)
+    if label is None:
+        return []
+    return [step("tap_text", text=label, exact=True),
+            step("wait", ms=800)]
 
 def single_flight(name):
     """같은 앱 동시 실행 방지. 락을 못 잡으면 즉시 중단."""
@@ -65,6 +90,8 @@ def guard_batch(batch):
         text = str(s.get("text", ""))
         if any(d in text for d in DANGER_LABELS):
             raise ValueError(f"danger label in batch: {text}")
+        if text.strip().lower() in PERMISSION_ONLY_THIS_TIME:
+            raise ValueError(f"permission only-this-time forbidden: {text}")
     if len(batch) > 50:
         raise ValueError("batch 50단계 초과")
     return batch

@@ -109,12 +109,12 @@ class RelayTest(unittest.TestCase):
             self.relay.admin_token = None
         self.assertEqual(status, 200)
         self.assertTrue(body["ok"])
-        self.assertEqual(body["version"], "0.10.46")
-        self.assertEqual(body["blueprint_version"], "0.10.58")
-        self.assertEqual(body["space_prompt_version"], "0.10.58")
+        self.assertEqual(body["version"], "0.10.47")
+        self.assertEqual(body["blueprint_version"], "0.10.59")
+        self.assertEqual(body["space_prompt_version"], "0.10.59")
         self.assertTrue(body["update_manifest_url"].endswith("/MANIFEST.json"))
         cap = body["capabilities"]
-        self.assertEqual(cap["catalog_version"], "0.10.58")
+        self.assertEqual(cap["catalog_version"], "0.10.59")
         for group in ("screen", "system", "routines"):
             self.assertIn(group, cap)
         self.assertIn("search", cap["screen"])
@@ -617,11 +617,13 @@ class RelayTest(unittest.TestCase):
             self.assertEqual(status, 201, body)
             self.assertNotIn("observe", task)
             self.assertNotIn("target_package", task)
-        # 사용자 명시 승인 표시(user_approved_allow)는 권한 창 허용
-        # 라벨 정확 일치 탭에만 붙을 수 있다.
+        # 권한 창 허용은 묻지 말고 자동: 앱 사용 중일 때만 허용 우선,
+        # 없으면 허용. 옛 표시(user_approved_allow)는 호환만 유지한다.
         for body in ({"action": "tap", "payload": {
                         "label": "허용", "exact": True,
                         "user_approved_allow": True}},
+                     {"action": "tap", "payload": {
+                        "label": "앱 사용 중일 때만 허용"}},
                      {"action": "tap", "payload": {
                         "label": "앱 사용 중에만 허용",
                         "user_approved_allow": True}},
@@ -635,6 +637,11 @@ class RelayTest(unittest.TestCase):
                                            "user_approved_allow": True}}, 403),
             ({"action": "tap", "payload": {"label": "허용 안함",
                                            "user_approved_allow": True}}, 403),
+            # 이번만 허용은 표시 유무와 무관하게 금지.
+            ({"action": "tap", "payload": {"label": "이번만 허용"}}, 403),
+            ({"action": "tap", "payload": {"label": "이번만 허용",
+                                           "user_approved_allow": True}}, 403),
+            ({"action": "tap", "payload": {"label": "Only this time"}}, 403),
             ({"action": "search", "payload": {"value": "x",
                                               "label": "비밀번호"}}, 403),
             ({"action": "tap_best", "payload": {"query": "구매하기"}}, 403),

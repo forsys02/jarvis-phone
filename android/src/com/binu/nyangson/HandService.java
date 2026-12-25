@@ -378,21 +378,87 @@ public class HandService extends AccessibilityService {
     }
 
     /**
-     * 권한 창에서 누를 수 있는 허용 라벨. "허용 안함"은 여기 없다 —
-     * 거부 쪽은 원래대로 일반 탭으로 누를 수 있다.
+     * 권한 창 자동 허용 우선순위(2026-12-25 사용자 지시: 묻지 말고 자동).
+     * "앱 사용 중일 때만 허용"(표기 변형 포함)이 있으면 그걸, 없을 때만
+     * "허용"을 누른다. "이번만 허용"은 팝업이 다시 뜨므로 절대 누르지
+     * 않는다. "허용 안함"은 여기 없다 — 거부 쪽은 일반 탭으로 누를 수 있다.
      */
-    private static final String[] PERMISSION_ALLOW_LABELS = {
-            "허용", "앱 사용 중에만 허용", "이번만 허용",
-            "allow", "while using the app", "only this time"
+    static final String[] PERMISSION_ALLOW_PREFERENCE = {
+            "앱 사용 중일 때만 허용", "앱 사용 중에만 허용",
+            "while using the app", "허용", "allow"
+    };
+    private static final String[] PERMISSION_ONLY_THIS_TIME_LABELS = {
+            "이번만 허용", "only this time"
     };
 
     static boolean isPermissionAllowLabel(String s) {
         if (s == null) return false;
         String t = s.trim().toLowerCase(Locale.ROOT);
-        for (String a : PERMISSION_ALLOW_LABELS) {
+        for (String a : PERMISSION_ALLOW_PREFERENCE) {
             if (t.equals(a)) return true;
         }
         return false;
+    }
+
+    static boolean isPermissionOnlyThisTimeLabel(String s) {
+        if (s == null) return false;
+        String t = s.trim().toLowerCase(Locale.ROOT);
+        for (String a : PERMISSION_ONLY_THIS_TIME_LABELS) {
+            if (t.equals(a)) return true;
+        }
+        return false;
+    }
+
+    /**
+     * 작업 실행 중 시스템 권한 창이 떠 있으면 묻지 않고 우선순위대로
+     * 자동 허용한다. 권한 창이 아니거나 누를 허용 라벨이 없으면 null.
+     * 유휴 상태(작업 밖)에서는 호출하지 않으므로 사용자가 직접 쓰는
+     * 중에 뜬 권한 창까지 대신 누르지 않는다.
+     */
+    JSONObject autoResolvePermissionDialog() throws Exception {
+        AccessibilityNodeInfo root = getRootInActiveWindow();
+        if (root == null) return null;
+        String rootPkg = str(root.getPackageName());
+        if (!isPermissionPackage(rootPkg)) {
+            root.recycle();
+            return null;
+        }
+        for (String label : PERMISSION_ALLOW_PREFERENCE) {
+            AccessibilityNodeInfo found = findByText(root, label, true);
+            if (found == null) continue;
+            String danger = tapDangerLabel(found, true);
+            if (danger != null) {
+                found.recycle();
+                root.recycle();
+                throw new SecurityException("danger_guard: " + danger);
+            }
+            Rect b = new Rect();
+            found.getBoundsInScreen(b);
+            String method = clickNodeOrAncestor(found);
+            found.recycle();
+            root.recycle();
+            boolean clicked = method != null;
+            if (!clicked && b.width() > 0 && b.height() > 0) {
+                String verdict = coordinateVerdict(b.centerX(), b.centerY());
+                if (verdict != null && verdict.startsWith("danger:")) {
+                    throw new SecurityException("danger_guard: "
+                            + verdict.substring("danger:".length()));
+                }
+                clicked = dispatchTap(b.centerX(), b.centerY());
+                method = "gesture";
+            }
+            if (!clicked) {
+                throw new IllegalStateException(
+                        "permission_auto_allow_tap_failed: " + label);
+            }
+            JSONObject out = new JSONObject();
+            out.put("permission_auto_allow", label);
+            out.put("method", method);
+            out.put("generation", generation.get());
+            return out;
+        }
+        root.recycle();
+        return null;
     }
 
     String currentPackage() {
@@ -718,15 +784,20 @@ public class HandService extends AccessibilityService {
     }
 
     /**
-     * userApprovedAllow: 사용자가 "허용 눌러"라고 명시 지시한 경우에만
-     * Muse가 실어 보내는 승인 표시. 시스템 권한 창의 허용 라벨은 이
-     * 표시가 없으면 기본 차단하고, 표시가 있어도 권한 창 안에서
-     * 허용 라벨 정확 일치일 때만 통과한다(앱 안 "허용" 버튼 우회 금지).
+     * userApprovedAllow: 옛 호출자 호환 표시(더 이상 필수 아님).
+     * 시스템 권한 창 허용은 묻지 않고 자동이다(2026-12-25): 권한 창
+     * 안에서 "앱 사용 중일 때만 허용" 우선, 없으면 "허용"으로
+     * 갈아타 누르고, "이번만 허용"은 거부한다. 권한 창 밖에서는
+     * 이 표시로 앱 안 "허용" 버튼을 우회할 수 없다.
      */
     JSONObject tapText(String query, boolean exact, boolean userApprovedAllow)
             throws Exception {
         if (query == null || query.isEmpty()) throw new IllegalArgumentException("text required");
         if (isDangerous(query)) throw new SecurityException("danger_guard: " + query);
+        if (isPermissionOnlyThisTimeLabel(query)) {
+            throw new SecurityException(
+                    "permission_only_this_time_forbidden: " + query);
+        }
         if (userApprovedAllow && !isPermissionAllowLabel(query)) {
             throw new SecurityException("user_approved_allow_bad_label: " + query);
         }
@@ -740,11 +811,17 @@ public class HandService extends AccessibilityService {
         }
         if (root == null) throw new IllegalStateException("no_active_window");
         String rootPkg = str(root.getPackageName());
-        if (isPermissionPackage(rootPkg) && isPermissionAllowLabel(query)
-                && !userApprovedAllow) {
+        if (isPermissionPackage(rootPkg) && isPermissionAllowLabel(query)) {
+            // 보낸 라벨이 "허용"이어도 화면에 "앱 사용 중일 때만 허용"이
+            // 있으면 그쪽을 누른다(우선순위 강제, 묻지 않음).
             root.recycle();
-            throw new SecurityException("permission_allow_needs_user_approval: "
-                    + "사용자가 허용을 명시 지시한 경우에만 user_approved_allow=true로 다시 보내세요");
+            JSONObject auto = autoResolvePermissionDialog();
+            if (auto == null) {
+                throw new IllegalStateException("not_found: " + query);
+            }
+            auto.put("tapped_text", auto.optString("permission_auto_allow"));
+            auto.put("ok", true);
+            return auto;
         }
         if (userApprovedAllow && !isPermissionPackage(rootPkg)) {
             root.recycle();

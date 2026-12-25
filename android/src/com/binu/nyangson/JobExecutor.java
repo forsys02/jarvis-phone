@@ -156,10 +156,15 @@ final class JobExecutor {
                 }
                 boolean userApprovedAllow =
                         payload.optBoolean("user_approved_allow", false);
+                if (HandService.isPermissionOnlyThisTimeLabel(label)) {
+                    // "이번만 허용"은 팝업이 다시 떠서 금지(2026-12-25).
+                    throw new SecurityException(
+                            "permission_only_this_time_forbidden: " + label);
+                }
                 if (userApprovedAllow) {
-                    // 사용자 명시 승인 표시는 시스템 권한 창 허용 라벨
-                    // 정확 일치 탭에만 붙을 수 있다. 좌표 탭·다른 라벨에
-                    // 붙이면 변환 단계에서 거부한다(가드 우회 스위치 금지).
+                    // 옛 호환 표시: 시스템 권한 창 허용 라벨 정확 일치
+                    // 탭에만 붙을 수 있다. 좌표 탭·다른 라벨에 붙이면
+                    // 변환 단계에서 거부한다(가드 우회 스위치 금지).
                     if (!HandService.isPermissionAllowLabel(label)
                             || payload.has("x") || payload.has("y")) {
                         throw new SecurityException(
@@ -170,6 +175,7 @@ final class JobExecutor {
                     step.put("action", "tap_text");
                     step.put("text", label);
                     step.put("exact", userApprovedAllow
+                            || HandService.isPermissionAllowLabel(label)
                             || payload.optBoolean("exact", false));
                     if (userApprovedAllow) {
                         step.put("user_approved_allow", true);
@@ -614,6 +620,8 @@ final class JobExecutor {
                             + step.optLong("generation", -1)
                             + " current=" + hand.generation());
                 }
+                JSONObject permissionAuto = autoResolvePermission(
+                        ctx, hand, action, step);
                 guard(ctx, hand, targetPkg, action, step);
                 long genBefore = hand == null ? 0 : hand.generation();
                 long stepStartedAt = System.currentTimeMillis();
@@ -630,6 +638,9 @@ final class JobExecutor {
                 // snapshot 왕복 없이 다음 단계로 간다.
                 JSONObject expect = awaitExpect(hand, step, stop);
                 if (expect != null) r.put("expect", expect);
+                if (permissionAuto != null) {
+                    r.put("permission_auto", permissionAuto);
+                }
                 r.put("action", action);
                 r.put("elapsed_ms", System.currentTimeMillis() - stepStartedAt);
                 stepResults.put(r);
@@ -790,6 +801,39 @@ final class JobExecutor {
         }
     }
 
+    /**
+     * 작업 중 시스템 권한 창 자동 허용(2026-12-25: 묻지 말고 자동).
+     * "앱 사용 중일 때만 허용" 우선, 없으면 "허용", "이번만 허용" 금지.
+     * 설치 모드(최종 승인 사용자 직접)와 탈출(back)·거부 탭에서는
+     * 자동 허용하지 않는다. 다른 위험 가드는 그대로다.
+     */
+    private static JSONObject autoResolvePermission(Context ctx,
+            HandService hand, String action, JSONObject step)
+            throws Exception {
+        if (hand == null || ctx == null) return null;
+        if (InstallMode.active(ctx)) return null;
+        if ("back".equals(action) || "home".equals(action)) return null;
+        if ("tap_text".equals(action)) {
+            String text = step.optString("text", "").trim().toLowerCase();
+            if (text.equals("허용 안함") || text.equals("허용하지 않음")
+                    || text.equals("don't allow")
+                    || text.equals("do not allow")) {
+                return null;  // 거부 의도는 존중한다
+            }
+        }
+        JSONObject last = null;
+        for (int i = 0; i < 3; i++) {
+            if (!HandService.isPermissionPackage(hand.currentPackage())) break;
+            JSONObject auto = hand.autoResolvePermissionDialog();
+            if (auto == null) break;
+            Security.audit(ctx, "tap_permission_allow", "ok", null,
+                    "auto:" + auto.optString("permission_auto_allow"));
+            last = auto;
+            hand.awaitQuiet(hand.generation(), 800, 40);
+        }
+        return last;
+    }
+
     private static void guard(Context ctx, HandService hand, String targetPkg, String action, JSONObject step) {
         if (InstallMode.active(ctx)) {
             // 설치 모드 허용 액션 화이트리스트. 여기 없는 액션은 전부
@@ -812,8 +856,8 @@ final class JobExecutor {
                     && !(step.optBoolean("user_approved_allow", false)
                             && HandService.isPermissionAllowLabel(
                                     step.optString("text", "")))) {
-                // 설치 모드에서도 허용 라벨은 사용자 명시 승인 표시가
-                // 있을 때만 연다. 최종 승인은 기본 사용자 직접이다.
+                // 설치 모드에서는 자동 허용을 하지 않는다. 허용 라벨은
+                // 옛 호환 표시가 있을 때만 열고 최종 승인은 사용자 직접이다.
                 throw new SecurityException("install_mode_tap_not_allowed: "
                         + step.optString("text", ""));
             }
@@ -890,32 +934,28 @@ final class JobExecutor {
         }
         if (HandService.isPermissionPackage(cur)) {
             // 시스템 권한 창은 대상 앱이 띄운 창이라 target과 어긋나는
-            // 게 정상이다. 보기(snapshot/wait_text)와 탈출(back)은
-            // 통과시키고, 허용 탭은 사용자 명시 승인 표시가 있을 때만
-            // 연다. 표시 없는 허용 탭은 이유를 분명히 해 거부한다 —
-            // Muse가 사용자에게 묻고, 사용자가 "허용 눌러"라고 하면
-            // user_approved_allow=true로 다시 보내 진행한다.
+            // 게 정상이다. 허용은 묻지 않고 자동이다(2026-12-25):
+            // 단계 전 autoResolvePermission이 "앱 사용 중일 때만 허용"
+            // 우선으로 눌렀고, 여기 남은 허용 탭도 그대로 연다.
+            // "이번만 허용"만 금지한다.
+            if ("tap_text".equals(action)
+                    && HandService.isPermissionOnlyThisTimeLabel(
+                            step.optString("text", ""))) {
+                throw new SecurityException(
+                        "permission_only_this_time_forbidden: "
+                        + step.optString("text", ""));
+            }
             if ("snapshot".equals(action) || "wait_text".equals(action)
-                    || "back".equals(action)) {
+                    || "back".equals(action)
+                    || "tap_text".equals(action)) {
                 return;
             }
-            if ("tap_text".equals(action)
-                    && HandService.isPermissionAllowLabel(
-                            step.optString("text", ""))) {
-                if (step.optBoolean("user_approved_allow", false)) return;
-                throw new SecurityException(
-                        "permission_allow_needs_user_approval: "
-                        + "사용자가 허용을 명시 지시한 경우에만 "
-                        + "user_approved_allow=true로 다시 보내세요");
-            }
-            if ("tap_text".equals(action)) return;  // 허용 안함 등 거부 쪽
         }
         if (cur == null && "tap_text".equals(action)
-                && step.optBoolean("user_approved_allow", false)
                 && HandService.isPermissionAllowLabel(
                         step.optString("text", ""))) {
-            // current를 끝내 못 읽어도 승인된 허용 탭은 tapText가
-            // 실제 루트 패키지를 다시 검사하므로 여기서 막지 않는다.
+            // current를 끝내 못 읽어도 허용 탭은 tapText가 실제 루트
+            // 패키지를 다시 검사하므로 여기서 막지 않는다.
             // 권한 창이 아니면 tapText가 거부한다.
             return;
         }
@@ -980,8 +1020,11 @@ final class JobExecutor {
                 JSONObject tapped = hand.tapText(step.optString("text", ""),
                         InstallMode.active(ctx) || step.optBoolean("exact", false),
                         userApprovedAllow);
-                if (userApprovedAllow) {
-                    // 사용자 명시 승인으로 권한 창 허용을 눌렀다는 기록.
+                if (tapped.has("permission_auto_allow")) {
+                    Security.audit(ctx, "tap_permission_allow", "ok", null,
+                            "auto:" + tapped.optString(
+                                    "permission_auto_allow"));
+                } else if (userApprovedAllow) {
                     Security.audit(ctx, "tap_permission_allow", "ok", null,
                             "user_approved_allow");
                     tapped.put("user_approved_allow", true);

@@ -146,7 +146,7 @@
       "page_url": "https://github.com/forsys02/jarvis-phone/blob/main/scripts/one_cue_core.py",
       "usage": "앱별 py가 import",
       "safety": "결제·삭제·발행 라벨 batch 거부",
-      "sha256": "d5d5678abb6b53147428f624cdc6d50c59da3634322ffcee6232bb75083cdc12"
+      "sha256": "a0d2942e8ef2378f3b50c9cd47e0c638642848de490d7945f454b9ebe9c371c5"
     },
     {
       "id": "sbrowser",

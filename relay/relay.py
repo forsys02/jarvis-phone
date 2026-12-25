@@ -121,8 +121,8 @@ class _NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
 
-VERSION = "0.10.46"
-BLUEPRINT_VERSION = "0.10.58"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
+VERSION = "0.10.47"
+BLUEPRINT_VERSION = "0.10.59"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
 SPACE_VERSION = BLUEPRINT_VERSION  # 같은 값의 별칭
 PROTOCOL_VERSION = "1.0"  # APK-릴레이 규약. 메이저가 다르면 호환 불가
 UPDATE_MANIFEST_URL = os.environ.get(
@@ -712,7 +712,7 @@ CAPABILITIES = {
                      "returns": "화면 구조·라벨·클릭 영역·generation·screen_hash·captured_at, 비밀번호 마스킹, 최대 200노드 우선순위 절단",
                      "note": "이미지 분석이 아니라 접근성 구조 분석. 스크린샷 없음"},
         "tap": {"payload": {"label": "정확한 라벨 우선", "exact": True, "x/y": "좌표는 최후수단",
-                            "user_approved_allow": "시스템 권한 창 허용 탭 전용. 기본은 가드가 막는다(permission_allow_needs_user_approval). 이 오류를 받으면 실패로 끝내지 말고 사용자에게 '허용 눌러 / 아니야' 선택권을 제시한다(채팅 객관식 등 사용자가 실제로 고를 수 있는 형태). 선택 전에는 누르지 않는다. 사용자가 '허용 눌러'를 고른 경우에만 true로 다시 보내 진행하고, '아니야'를 고르면 허용 안함을 누르거나 중단한다. 허용/앱 사용 중에만 허용/이번만 허용/allow 등 허용 라벨 정확 일치에만 붙일 수 있고 좌표 탭·다른 라벨에는 거부된다. 권한 창이 아닌 화면에서는 APK가 거부한다"}},
+                            "user_approved_allow": "옛 호환 표시(필수 아님). 시스템 권한 창 허용은 묻지 말고 자동이다: 사용자에게 허용 눌러/아니야 선택권을 제시하지 마라. 작업 중 권한 창이 뜨면 APK가 앱 사용 중일 때만 허용(표기 변형 포함)을 우선 누르고, 그 옵션이 없을 때만 허용을 누른다. 이번만 허용은 팝업이 다시 뜨므로 절대 누르지 마라(릴레이+APK 거부). 직접 탭을 보낼 때도 같은 우선순위를 쓰고 허용 라벨 정확 일치만, 좌표 탭 금지. 권한 창이 아닌 화면에서는 APK가 거부하고 실행은 감사 로그에 남는다. 구매·결제·삭제·송금·비밀번호 등 다른 가드는 그대로다"}},
 
         "type": {"payload": {"value": "최대 2000자", "target/label/hint": "입력칸 지정", "clear": "true면 교체"},
                  "note": "키보드 앱과 무관하게 ACTION_SET_TEXT 직접 입력, 비밀번호/위험 라벨 칸 차단"},
@@ -858,12 +858,14 @@ DANGER_WORDS = (
     "checkout", "buy now", "구입", "주문하기", "주문 완료", "결제하기",
     "송금하기", "이체하기", "삭제하기", "탈퇴", "해지하기",
 )
-# 시스템 권한 창 허용 라벨. user_approved_allow(사용자 명시 승인 표시)는
-# 이 라벨 정확 일치 탭에만 붙을 수 있다(APK HandService와 같은 목록).
+# 시스템 권한 창 자동 허용(2026-12-25: 묻지 말고 자동). 우선순위는
+# "앱 사용 중일 때만 허용"(표기 변형 포함) > "허용"이고, "이번만 허용"은
+# 팝업이 다시 떠서 금지한다(APK HandService와 같은 목록).
 PERMISSION_ALLOW_LABELS = {
-    "허용", "앱 사용 중에만 허용", "이번만 허용",
-    "allow", "while using the app", "only this time",
+    "앱 사용 중일 때만 허용", "앱 사용 중에만 허용",
+    "while using the app", "허용", "allow",
 }
+PERMISSION_ONLY_THIS_TIME_LABELS = {"이번만 허용", "only this time"}
 MAX_BODY = 256 * 1024
 
 
@@ -1712,10 +1714,17 @@ class Relay:
                 return "danger_blocked_password_field"
             if any(w in text.lower() for w in DANGER_WORDS):
                 return "danger_blocked"
+            _perm_label = ""
+            for k in ("label", "text", "target", "content_description"):
+                if str(payload.get(k, "")).strip():
+                    _perm_label = str(payload[k]).strip()
+                    break
+            if _perm_label.lower() in PERMISSION_ONLY_THIS_TIME_LABELS:
+                return "permission_only_this_time_forbidden"
             if payload.get("user_approved_allow"):
-                # 사용자 명시 승인 표시는 시스템 권한 창 허용 라벨
-                # 정확 일치 탭에만 붙을 수 있다. 좌표 탭이나 다른
-                # 라벨에 붙이면 가드 우회 스위치가 되므로 거부한다.
+                # 옛 호환 표시는 시스템 권한 창 허용 라벨 정확 일치
+                # 탭에만 붙을 수 있다. 좌표 탭이나 다른 라벨에 붙이면
+                # 가드 우회 스위치가 되므로 거부한다.
                 label = ""
                 for k in ("label", "text", "target", "content_description"):
                     if str(payload.get(k, "")).strip():
