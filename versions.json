@@ -1,16 +1,16 @@
 {
   "_comment": "구성요소별 버전 단일 원본. 숫자는 서로 같을 필요가 없다. 바뀐 구성요소만 올리고 tools/sync_versions.py 로 전파한다. 관제 메뉴 안내는 space가 바뀔 때만 공간을 갱신한다.",
   "apk": {
-    "version": "0.11.12",
-    "version_code": 50
+    "version": "0.11.13",
+    "version_code": 51
   },
   "protocol": {
     "version": "1.0"
   },
   "relay": {
-    "version": "0.10.55"
+    "version": "0.10.56"
   },
   "space": {
-    "version": "0.10.67"
+    "version": "0.10.68"
   }
 }

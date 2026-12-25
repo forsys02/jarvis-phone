@@ -109,12 +109,12 @@ class RelayTest(unittest.TestCase):
             self.relay.admin_token = None
         self.assertEqual(status, 200)
         self.assertTrue(body["ok"])
-        self.assertEqual(body["version"], "0.10.55")
-        self.assertEqual(body["blueprint_version"], "0.10.67")
-        self.assertEqual(body["space_prompt_version"], "0.10.67")
+        self.assertEqual(body["version"], "0.10.56")
+        self.assertEqual(body["blueprint_version"], "0.10.68")
+        self.assertEqual(body["space_prompt_version"], "0.10.68")
         self.assertTrue(body["update_manifest_url"].endswith("/MANIFEST.json"))
         cap = body["capabilities"]
-        self.assertEqual(cap["catalog_version"], "0.10.67")
+        self.assertEqual(cap["catalog_version"], "0.10.68")
         for group in ("screen", "system", "routines"):
             self.assertIn(group, cap)
         self.assertIn("search", cap["screen"])
@@ -590,6 +590,32 @@ class RelayTest(unittest.TestCase):
         saved = task["payload"]["routine"]
         self.assertNotIn("program", saved)
         self.assertEqual(len(saved["steps"]), 2)
+
+    def test_exception_resolve_allowed_and_guarded(self):
+        created, claimed = self.pair()
+        muse = created["muse_token"]
+        # 단독·batch·program 어디서든 허용(예외 루틴)
+        for payload in ({"action": "exception_resolve",
+                         "payload": {"max_rounds": 3}},
+                        {"action": "batch", "payload": {"steps": [
+                            {"action": "exception_resolve",
+                             "payload": {"max_rounds": 1}}]}},
+                        {"action": "program_run", "payload": {"program": {
+                            "format": "nyangson-program/1", "id": "exc",
+                            "steps": [{"action": "exception_resolve",
+                                       "payload": {}}]}}}):
+            status, _ = call(self.base, "POST", "/tasks", payload, token=muse)
+            self.assertEqual(status, 201, payload)
+        # max_rounds 범위 밖은 거부
+        for bad in (0, 4, "x"):
+            status, _ = call(self.base, "POST", "/tasks",
+                             {"action": "exception_resolve",
+                              "payload": {"max_rounds": bad}}, token=muse)
+            self.assertIn(status, (400, 403), bad)
+        # capabilities에 예외 루틴이 실린다
+        note = relay_mod.CAPABILITIES["screen"]["exception_resolve"]["note"]
+        self.assertIn("x일간 열지 않기", note)
+        self.assertIn("checkpoint", note)
 
     def test_checkpoint_round_trip(self):
         created, claimed = self.pair()

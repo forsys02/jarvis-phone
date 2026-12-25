@@ -122,8 +122,8 @@ class _NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
 
-VERSION = "0.10.55"
-BLUEPRINT_VERSION = "0.10.67"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
+VERSION = "0.10.56"
+BLUEPRINT_VERSION = "0.10.68"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
 SPACE_VERSION = BLUEPRINT_VERSION  # 같은 값의 별칭
 PROTOCOL_VERSION = "1.0"  # APK-릴레이 규약. 메이저가 다르면 호환 불가
 UPDATE_MANIFEST_URL = os.environ.get(
@@ -685,7 +685,7 @@ MEDIA_ACTIONS = ("media_play_pause", "media_play", "media_pause",
 ALLOWED_ACTIONS = {"snapshot", "tap", "type", "search", "tap_best",
                    "scroll_find_tap", "scroll", "wait",
                    "wait_text", "wait_package", "back", "home", "open_app",
-                   "deep_link", "batch", "file_list", "file_read", "file_write",
+                   "deep_link", "batch", "exception_resolve", "file_list", "file_read", "file_write",
                    "file_mkdir", "file_rename", "file_delete", "file_stat",
                    "wifi_on", "wifi_off", "bluetooth_on", "bluetooth_off",
                    "dnd_on", "dnd_off", "volume_set", "brightness_set",
@@ -736,6 +736,9 @@ CAPABILITIES = {
         "deep_link": {"payload": {"uri": "URI 허용 목록(https/http/market/geo/지도/유튜브 등)만, 자기 스킴·tel/sms/file/content/intent 차단"}},
         "batch": {"payload": {"steps": "최대 50단계, 중첩 금지, snapshot 최대 2", "observe": "diff 기본|compact|touchable|full|summary|none"},
                   "speed": "act+observe 한큐, 단계마다 expect_text/expect_absent_text/expect_package 신호·if_package 창 조건, 실패 지점 관찰 동봉·전체 재실행 금지, 단계별 elapsed_ms"},
+        "exception_resolve": {"payload": {"max_rounds": "1~3, 기본 3(겹친 팝업/권한 창 차례 처리)"},
+                  "returns": "resolved·kind(permission|ad_popup|popup|none)·actions[]",
+                  "note": "예외 루틴: 예상 화면이 안 나올 때 뇌(checkpoint) 호출 전에 폰 안에서 자동 분기한다. 시스템 권한 창이면 자동 허용, 광고/공지 팝업이면 x일간 열지 않기·오늘 하루 보지 않기 체크박스를 먼저 체크하고 닫기/나중에/건너뛰기로 닫는다. 둘 다 아니면 아무것도 누르지 않고 kind=none이라 checkpoint로 넘긴다. batch/program 단계 실패 시 APK가 자동으로 먼저 시도하고 원래 단계를 한 번 재시도하며, 그래도 안 되면 예외 처리 내역을 붙여 checkpoint로 간다. 구매·결제·삭제·동의 라벨은 절대 누르지 않고, 설치 모드·민감 앱·냥손 자기 화면은 건드리지 않는다"},
     },
     "senses": {
         "note": "눈귀손: 카메라(camera_capture, 실제 눈)+캡쳐+구조/터치(손)+소리 재생·듣기(귀·입). screenshot/audio_listen/camera_capture는 민감 액션이라 폰 확인(확인 토글 ON 기본)을 거치고, 루틴·명령집합(program) 예약 실행에서는 제외된다. 결과의 image_base64/audio_base64는 result_ttl 뒤 삭제되니 바로 가져간다",
@@ -802,7 +805,7 @@ CAPABILITIES = {
     "program": {
         "format": "nyangson-program/1 (JSON) 또는 같은 의미의 XML <program><step action=.../></program>",
         "program_run": {"payload": {"program": "JSON 객체 또는 XML 문자열", "format": "json|xml (선택, 자동 판별)"},
-                        "note": "안전 액션 목록만 해석한다(루틴 단계 액션과 동일: batch/routine_*/file_*/adb_*/booster/settings_open/연결 토글 제외). py·셸·임의 코드 실행 없음. 단계 기본 on_error=checkpoint: 실패하면 폰이 snapshot+실패 단계·사유를 /checkpoints에 올려 Muse 판단을 기다리고 continue=다음 단계, branch=대체 단계 실행 후 다음 단계, stop/ask_user/무응답=중단+보고. 단계별 on_error=stop|continue|checkpoint로 바꿀 수 있다"},
+                        "note": "안전 액션 목록만 해석한다(루틴 단계 액션과 동일: batch/routine_*/file_*/adb_*/booster/settings_open/연결 토글 제외). py·셸·임의 코드 실행 없음. 단계 기본 on_error=checkpoint: 실패하면 먼저 예외 루틴(권한 창 자동 허용/광고팝업 x일간 열지 않기 체크+닫기)으로 폰 안에서 처리하고 원래 단계를 한 번 재시도하며, 그래도 안 되면 폰이 snapshot+실패 단계·사유·예외 처리 내역을 /checkpoints에 올려 Muse 판단을 기다리고 continue=다음 단계, branch=대체 단계 실행 후 다음 단계, stop/ask_user/무응답=중단+보고. 단계별 on_error=stop|continue|checkpoint로 바꿀 수 있다"},
         "routine_create_program": "routine.steps 대신 routine.program(JSON/XML)을 주면 릴레이가 컴파일해 steps로 저장한다(루틴 상한 20단계)",
         "xml": "DOCTYPE/ENTITY 금지, 64KB·50단계 상한. step 속성 중 action/on_error 외는 payload가 되고 true/false/정수는 형 변환된다. Tasker XML 원본은 직접 실행하지 않고 Muse가 이 명령집합으로 변환한다",
     },
@@ -2020,6 +2023,13 @@ class Relay:
             if str(payload.get("facing", "back")).lower() not in ("back", "front") \
                     or not 320 <= max_width <= 1920 or not 40 <= quality <= 90:
                 return "bad_camera_capture_params"
+        elif action == "exception_resolve":
+            try:
+                rounds = int(payload.get("max_rounds", 3))
+            except (TypeError, ValueError):
+                return "bad_max_rounds"
+            if not 1 <= rounds <= 3:
+                return "bad_max_rounds"
         elif action == "checkpoint":
             if str(payload.get("on_timeout", "stop_and_report")) not in (
                     "stop_and_report", "continue"):

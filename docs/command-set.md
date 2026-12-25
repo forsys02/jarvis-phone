@@ -46,20 +46,49 @@ Tasker XML 원본은 직접 실행하지 않는다. Muse가 트리거/액션을 
 
 루틴 단계 액션과 동일하다: snapshot/tap/type/search/tap_best/
 scroll_find_tap/scroll/wait/wait_text/wait_package/back/home/open_app/
-deep_link, 시스템·미디어 액션, checkpoint.
+deep_link/exception_resolve, 시스템·미디어 액션, checkpoint.
 제외: batch/program_run 중첩, routine_*, file_*, adb_*/booster,
 settings_open, 비행기/데이터/핫스팟/위치 토글,
 screenshot/audio_listen/camera_capture(눈귀손 캡쳐·듣기·카메라는 예약 실행 금지).
 audio_play/audio_stop은 허용한다(루틴 음성 안내).
 구매·결제·삭제·송금·비밀번호·인증번호 가드는 릴레이+APK 양쪽 그대로다.
 
+## 예외 루틴 (뇌 호출 전 자동 분기)
+
+예상 화면이 안 나오는 이유는 대부분 광고팝업이나 권한 창이다. 그래서
+단계가 실패하면 checkpoint로 바로 가지 않고, 폰 안에서 먼저 분기한다
+(`exception_resolve`, `max_rounds` 1~3 기본 3):
+
+1. **권한인가** — 시스템 권한 창(permissioncontroller)이면 묻지 말고
+   「앱 사용 중일 때만 허용」 우선 자동 허용(「이번만 허용」 금지).
+2. **광고팝업인가** — 「x일간 열지 않기/오늘 하루 보지 않기/다시 보지
+   않기」 체크박스가 있으면 **먼저 체크**하고(미체크일 때만, 이미
+   체크됐으면 다시 누르지 않음) 닫기/나중에/건너뛰기 등으로 닫는다.
+   닫기 버튼이 구조에 없으면 체크 후 뒤로가기로 다이얼로그만 닫는다.
+3. **공지/혜택 팝업인가** — 광고·이벤트·공지·혜택·쿠폰 등 신호와
+   닫기류 라벨이 함께 있으면 닫는다.
+4. **둘 다 아니면** — 아무것도 누르지 않고 `kind=none`으로 돌려준다.
+   그때만 checkpoint(뇌 판단)로 넘긴다.
+
+처리했으면 원래 단계를 한 번 재시도한다(expect 타임아웃이면 expect만
+다시 확인해 중복 탭/입력을 피한다). 재시도까지 실패하면 예외 처리
+내역(kind·actions)을 붙여 checkpoint 질문에 싣는다. batch 기본
+`on_error=stop`이어도 예외 루틴+재시도는 먼저 돈다. 구매·결제·삭제·
+동의 라벨은 여기서도 절대 누르지 않고, 설치 모드·민감 앱·냥손 자기
+화면은 건드리지 않는다. 앱 열기 직후처럼 팝업이 예상되는 자리에는
+`{"action": "exception_resolve", "payload": {"max_rounds": 3}}` 단계를
+직접 끼워 넣어도 된다(처리할 게 없으면 `resolved=false`로 통과).
+원큐 코어(`scripts/one_cue_core.py`)의 `classify_exception`/
+`exception_resolve_step`이 같은 규칙을 뇌 쪽에도 둔다.
+
 ## 예외 → Muse 호출
 
 단계 기본 `on_error`는 `checkpoint`다(프로그램 전체 기본값, 단계별
 덮어쓰기 가능: checkpoint|stop|continue).
 
-- 단계가 실패하면(expect 타임아웃 포함) 폰이 멈추고 snapshot+실패
-  단계·사유를 릴레이 `/checkpoints`에 올린다.
+- 단계가 실패하면(expect 타임아웃 포함) 위 예외 루틴을 먼저 시도하고,
+  그래도 안 되면 폰이 멈추고 snapshot+실패 단계·사유·예외 처리 내역을
+  릴레이 `/checkpoints`에 올린다.
 - Muse가 `GET /checkpoints?timeout=10` 롱폴링으로 받아 판단한다:
   continue=다음 단계, branch=대체 단계(최대 10) 실행 후 다음 단계,
   stop/ask_user=중단+보고.

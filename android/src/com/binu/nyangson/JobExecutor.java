@@ -574,6 +574,16 @@ final class JobExecutor {
                 step.put("quality", quality);
                 break;
             }
+            case "exception_resolve": {
+                // 예외 루틴: 팝업인가 권한인가 폰 안에서 자동 분기한다.
+                int rounds = payload.optInt("max_rounds", 3);
+                if (rounds < 1 || rounds > 3) {
+                    throw new IllegalArgumentException("bad_max_rounds");
+                }
+                step.put("action", action);
+                step.put("max_rounds", rounds);
+                break;
+            }
             case "checkpoint": {
                 step.put("action", action);
                 step.put("question", payload.optString("question", ""));
@@ -745,20 +755,112 @@ final class JobExecutor {
                             || msg.contains("sensitive_confirmation")
                             || msg.contains("feature_disabled")
                             || msg.contains("permission_only_this_time");
-                    if (hardStop || "stop".equals(onError)) {
+                    if (hardStop) {
                         result.put("failed_step", i);
                         result.put("failed_action", action);
+                        throw e;
+                    }
+                    // 뇌 호출 전 예외 루틴: 예상 화면이 안 나온 이유가
+                    // 권한 창/광고·공지 팝업이면 폰 안에서 먼저 처리하고
+                    // 원래 단계를 한 번 재시도한다. 그래도 안 되면 아래
+                    // checkpoint로 뇌 판단을 받는다.
+                    JSONObject exceptionInfo = null;
+                    if (hand != null && !InstallMode.active(ctx)
+                            && !"exception_resolve".equals(action)) {
+                        try {
+                            exceptionInfo = hand.resolveException(3);
+                        } catch (Exception resolveErr) {
+                            String rmsg = String.valueOf(
+                                    resolveErr.getMessage());
+                            if (rmsg.contains("danger")
+                                    || rmsg.contains("guard")) {
+                                result.put("failed_step", i);
+                                result.put("failed_action", action);
+                                throw resolveErr;
+                            }
+                            exceptionInfo = null;
+                        }
+                    }
+                    if (exceptionInfo != null
+                            && exceptionInfo.optBoolean("resolved", false)) {
+                        Security.audit(ctx, "exception_resolve", "ok", null,
+                                exceptionInfo.optString("kind", "none"));
+                        try {
+                            // 팝업만 치우면 expect가 바로 맞는 경우가 많다.
+                            // 그때는 단계를 다시 실행하지 않는다(중복 탭/입력 방지).
+                            JSONObject retryExpect = null;
+                            boolean expectOnly = false;
+                            if (msg.startsWith("expect_timeout")) {
+                                retryExpect = awaitExpect(hand, step, stop);
+                                expectOnly = true;
+                            }
+                            JSONObject retry = expectOnly
+                                    ? ok(true) : runStep(ctx, hand, action,
+                                            step, stop,
+                                            job.optString("routine_id", ""));
+                            if (!expectOnly) {
+                                retryExpect = awaitExpect(hand, step, stop);
+                            }
+                            retry.put("recovered", "exception:"
+                                    + exceptionInfo.optString("kind", ""));
+                            retry.put("exception", exceptionInfo);
+                            retry.put("first_error", msg);
+                            r = retry;
+                            expect = retryExpect;
+                            // 아래 공통 후처리로 합류한다.
+                            if (expect != null) r.put("expect", expect);
+                            if (permissionAuto != null) {
+                                r.put("permission_auto", permissionAuto);
+                            }
+                            r.put("action", action);
+                            r.put("elapsed_ms",
+                                    System.currentTimeMillis() - stepStartedAt);
+                            stepResults.put(r);
+                            continue;
+                        } catch (Exception retryErr) {
+                            String rmsg = String.valueOf(retryErr.getMessage());
+                            if (rmsg.startsWith("stopped_by_user")
+                                    || rmsg.contains("danger")
+                                    || rmsg.contains("guard")
+                                    || rmsg.contains("sensitive_confirmation")
+                                    || rmsg.contains("feature_disabled")
+                                    || rmsg.contains(
+                                            "permission_only_this_time")) {
+                                result.put("failed_step", i);
+                                result.put("failed_action", action);
+                                throw retryErr;
+                            }
+                            // 재시도도 실패: 예외 처리 내역을 붙여 뇌로 넘긴다.
+                            e = retryErr;
+                            msg = rmsg;
+                        }
+                    }
+                    if ("stop".equals(onError)) {
+                        // 예외 루틴으로도 못 살렸으면 batch 기본대로 중단.
+                        // 실패 관찰은 바깥 catch가 같은 응답에 싣는다.
+                        result.put("failed_step", i);
+                        result.put("failed_action", action);
+                        if (exceptionInfo != null) {
+                            result.put("exception", exceptionInfo);
+                        }
                         throw e;
                     }
                     r = new JSONObject();
                     r.put("ok", false);
                     r.put("error", e.getClass().getSimpleName() + ": " + msg);
                     r.put("recovered", onError);
+                    if (exceptionInfo != null) r.put("exception", exceptionInfo);
                     if ("checkpoint".equals(onError)) {
                         JSONObject cpStep = new JSONObject();
                         cpStep.put("action", "checkpoint");
                         cpStep.put("question", "명령집합 단계 " + i + " (" + action
                                 + ") 실패: " + msg
+                                + (exceptionInfo == null ? ""
+                                        : " (예외 루틴 먼저 시도: kind="
+                                        + exceptionInfo.optString("kind", "none")
+                                        + " actions="
+                                        + exceptionInfo.optJSONArray("actions")
+                                        + ")")
                                 + " — 화면을 보고 continue(다음 단계)/branch(대체 단계)/stop 중 판단");
                         cpStep.put("timeout_seconds", 120);
                         cpStep.put("on_timeout", "stop_and_report");
@@ -1148,6 +1250,18 @@ final class JobExecutor {
                 }
                 return hand.screenshot(step.optInt("max_width", 720),
                         step.optInt("quality", 70));
+            case "exception_resolve": {
+                if (InstallMode.active(ctx)) {
+                    throw new SecurityException(
+                            "install_mode_action_blocked: exception_resolve");
+                }
+                JSONObject resolved = hand.resolveException(
+                        step.optInt("max_rounds", 3));
+                Security.audit(ctx, "exception_resolve",
+                        resolved.optBoolean("resolved", false) ? "ok" : "none",
+                        null, resolved.optString("kind", "none"));
+                return resolved;
+            }
             case "snapshot":
                 if (InstallMode.active(ctx)) {
                     return installModeSnapshot(ctx, hand, true);

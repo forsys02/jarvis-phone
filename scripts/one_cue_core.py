@@ -11,12 +11,16 @@
 - 예상 밖 화면이면 멈추고 보고. 결제·삭제·발행·비밀번호는 넣지 않는다.
 - 시스템 권한 팝업은 묻지 말고 자동 허용: "앱 사용 중일 때만 허용"
   (표기 변형 포함) 우선, 없을 때만 "허용". "이번만 허용"은 금지.
+- 예외 루틴(exception_resolve): 예상 화면이 안 나오면 뇌 호출 전에
+  팝업인가 권한인가 자동 분기한다. 광고팝업은 "x일간 열지 않기"
+  체크박스를 먼저 체크하고 닫는다. APK가 단계 실패 시 자동으로 먼저
+  시도+원래 단계 1회 재시도하고, 그래도 안 되면 checkpoint로 넘긴다.
 - 개인 값은 인자/환경변수로만. 하드코딩 금지.
 
 앱별 py는 이 코어로 batch를 조립만 하고, 실행은 릴레이 batch 한 번이다.
 dry-run 기본: batch JSON을 출력만 한다. 실제 전송은 호출자 몫이다.
 """
-import argparse, fcntl, json, os, sys, time
+import argparse, fcntl, json, os, re, sys, time
 
 DANGER_LABELS = ("결제하기", "주문하기", "구매하기", "발행하기", "송금")
 
@@ -72,6 +76,45 @@ def search_enter(query, search_label="검색", results_hint=None):
         steps.append(step("wait_text", text=results_hint, timeout_ms=8000))
     steps.append(step("snapshot", observe="diff"))
     return steps
+
+# 예외 루틴 분류(APK HandService.classifyException과 같은 규칙).
+# 뇌가 snapshot 라벨만 보고도 같은 판정을 내릴 수 있게 코어에도 둔다.
+DONT_SHOW_RE = re.compile(
+    r".*(일간|일\s*동안|오늘\s*하루|하루\s*동안|일주일|다시|더\s*이상|오늘은)"
+    r".*(열지\s*않기|보지\s*않기|표시하지\s*않기|표시하지\s*않음"
+    r"|뜨지\s*않기|그만\s*보기)"
+    r"|.*(don't show again|do not show again|not show today)",
+    re.IGNORECASE)
+POPUP_SIGNALS = ("광고", "이벤트", "공지", "혜택", "쿠폰", "프로모션",
+                 "업데이트", "알림 받", "푸시 알림", "마케팅", "출석",
+                 "룰렛", "팝업", "promotion", "special offer")
+POPUP_CLOSE_LABELS = ("닫기", "나중에", "다음에 하기", "다음에", "건너뛰기",
+                      "그만 보기", "오늘은 그만", "괜찮아요", "괜찮습니다",
+                      "아니요", "아니오", "close", "skip", "later",
+                      "not now", "no thanks")
+
+def classify_exception(visible_labels, package=""):
+    """예상 밖 화면 분류: permission|ad_popup|popup|none.
+    none이면 아무것도 누르지 말고 checkpoint(뇌 판단)로 넘긴다."""
+    if package and "permissioncontroller" in package:
+        return "permission"
+    labels = [str(x).strip() for x in visible_labels or ()]
+    dont_show = any(DONT_SHOW_RE.match(t) for t in labels)
+    signal = any(sig in t.lower() for t in labels for sig in POPUP_SIGNALS)
+    close = any(t.lower() in POPUP_CLOSE_LABELS for t in labels)
+    if dont_show:
+        return "ad_popup"
+    if signal and (close or "확인" in labels):
+        return "popup"
+    return "none"
+
+def exception_resolve_step(max_rounds=3):
+    """예외 루틴 한 단계. 앱 열기 직후/예상 화면 게이트 앞에 끼워 넣으면
+    광고팝업·권한 창을 뇌 왕복 없이 치운다. 처리할 게 없으면
+    resolved=false, kind=none으로 그냥 통과한다."""
+    if not 1 <= int(max_rounds) <= 3:
+        raise ValueError("max_rounds 1~3")
+    return step("exception_resolve", max_rounds=int(max_rounds))
 
 def popup_branch(confirm_label="확인"):
     """팝업/수량0/최소구매수량: 확인 탭 후 원래 흐름 복귀용 분기 단계."""

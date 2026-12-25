@@ -461,6 +461,290 @@ public class HandService extends AccessibilityService {
         return null;
     }
 
+
+    // ---------- 예외 루틴: 팝업인가 권한인가 (2026-12-25) ----------
+    // 예상 화면이 안 나올 때 뇌(Muse) 호출 전에 폰 안에서 먼저 분기한다:
+    //  1) 시스템 권한 창이면 자동 허용(기존 규칙)
+    //  2) 광고/공지 팝업이면 "x일간 열지 않기"류 체크박스를 먼저 체크하고
+    //     닫기/나중에/건너뛰기 등으로 닫는다
+    //  3) 둘 다 아니면 아무것도 누르지 않고 kind=none으로 돌려줘
+    //     호출자가 checkpoint(뇌 판단)로 넘긴다.
+    // 구매·결제·삭제·동의 등 위험 라벨은 여기서도 절대 누르지 않는다.
+    private static final Pattern DONT_SHOW_RE = Pattern.compile(
+            ".*(일간|일\\s*동안|오늘\\s*하루|하루\\s*동안|일주일|다시|더\\s*이상|오늘은)"
+            + ".*(열지\\s*않기|보지\\s*않기|표시하지\\s*않기|표시하지\\s*않음"
+            + "|뜨지\\s*않기|그만\\s*보기).*"
+            + "|.*(don'?t show again|do not show again|not show today).*",
+            Pattern.CASE_INSENSITIVE);
+    private static final String[] POPUP_SIGNALS = {
+            "광고", "이벤트", "공지", "혜택", "쿠폰", "프로모션", "업데이트",
+            "알림 받", "푸시 알림", "마케팅", "출석", "룰렛", "팝업",
+            "promotion", "special offer"};
+    private static final String[] POPUP_CLOSE_LABELS = {
+            "닫기", "나중에", "다음에 하기", "다음에", "건너뛰기",
+            "그만 보기", "오늘은 그만", "괜찮아요", "괜찮습니다",
+            "아니요", "아니오", "close", "skip", "later", "not now",
+            "no thanks"};
+
+    static boolean isDontShowLabel(String s) {
+        return s != null && DONT_SHOW_RE.matcher(s.trim()).matches();
+    }
+
+    /** 화면 라벨 목록으로 예외 종류를 분류한다(순수 판정, 탭 없음). */
+    static String classifyException(String pkg, java.util.List<String> labels) {
+        if (isPermissionPackage(pkg)) return "permission";
+        boolean dontShow = false, signal = false, close = false;
+        for (String label : labels) {
+            if (label == null) continue;
+            String t = label.trim();
+            if (isDontShowLabel(t)) dontShow = true;
+            String low = t.toLowerCase(Locale.ROOT);
+            for (String sig : POPUP_SIGNALS) if (low.contains(sig)) signal = true;
+            for (String c : POPUP_CLOSE_LABELS) if (low.equals(c)) close = true;
+            if (t.equals("확인")) close = close || signal;
+        }
+        if (dontShow) return "ad_popup";
+        if (signal && close) return "popup";
+        return "none";
+    }
+
+    private java.util.List<String> screenLabels(AccessibilityNodeInfo root) {
+        java.util.List<String> out = new ArrayList<>();
+        ArrayDeque<AccessibilityNodeInfo> queue = new ArrayDeque<>();
+        queue.add(AccessibilityNodeInfo.obtain(root));
+        int visited = 0;
+        while (!queue.isEmpty() && visited < 2000) {
+            AccessibilityNodeInfo n = queue.poll();
+            visited++;
+            if (!n.isPassword()) {
+                String t = str(n.getText());
+                if (!t.isEmpty()) out.add(t);
+            }
+            String d = str(n.getContentDescription());
+            if (!d.isEmpty()) out.add(d);
+            for (int i = 0; i < n.getChildCount(); i++) {
+                AccessibilityNodeInfo child = n.getChild(i);
+                if (child != null) queue.add(child);
+            }
+            n.recycle();
+        }
+        while (!queue.isEmpty()) queue.poll().recycle();
+        return out;
+    }
+
+    /** 서브트리에서 checkable 노드를 찾는다. 반환 노드는 호출자가 recycle. */
+    private AccessibilityNodeInfo findCheckable(AccessibilityNodeInfo node,
+                                                int depth) {
+        if (depth > 4) return null;
+        if (node.isCheckable() && node.isEnabled()) {
+            return AccessibilityNodeInfo.obtain(node);
+        }
+        for (int i = 0; i < node.getChildCount(); i++) {
+            AccessibilityNodeInfo child = node.getChild(i);
+            if (child == null) continue;
+            AccessibilityNodeInfo found = findCheckable(child, depth + 1);
+            child.recycle();
+            if (found != null) return found;
+        }
+        return null;
+    }
+
+    /**
+     * "x일간 열지 않기" 체크 대상을 찾는다. 라벨 노드 자체가 checkable이거나,
+     * 형제 체크박스(부모 서브트리), 클릭 가능한 행(조상) 순으로 본다.
+     * checkedOut[0]에 이미 체크됐는지 담는다. 반환 노드는 호출자 recycle.
+     */
+    private AccessibilityNodeInfo findDontShowTarget(
+            AccessibilityNodeInfo root, boolean[] checkedOut,
+            String[] labelOut) {
+        ArrayDeque<AccessibilityNodeInfo> queue = new ArrayDeque<>();
+        queue.add(AccessibilityNodeInfo.obtain(root));
+        int visited = 0;
+        while (!queue.isEmpty() && visited < 2000) {
+            AccessibilityNodeInfo n = queue.poll();
+            visited++;
+            String label = n.isPassword() ? "" : str(n.getText());
+            if (!isDontShowLabel(label)) label = str(n.getContentDescription());
+            if (isDontShowLabel(label) && n.isEnabled()) {
+                labelOut[0] = label;
+                if (n.isCheckable()) {
+                    checkedOut[0] = n.isChecked();
+                    AccessibilityNodeInfo hit = AccessibilityNodeInfo.obtain(n);
+                    n.recycle();
+                    while (!queue.isEmpty()) queue.poll().recycle();
+                    return hit;
+                }
+                AccessibilityNodeInfo checkable = findCheckable(n, 0);
+                if (checkable == null) {
+                    AccessibilityNodeInfo parent = n.getParent();
+                    if (parent != null) {
+                        checkable = findCheckable(parent, 0);
+                        if (checkable == null && parent.isClickable()
+                                && parent.isEnabled()) {
+                            // 행 전체가 토글인 경우. 다이얼로그 전체를
+                            // 누르는 사고를 막으려 행 높이만 허용한다.
+                            Rect b = new Rect();
+                            parent.getBoundsInScreen(b);
+                            Rect screen = new Rect();
+                            root.getBoundsInScreen(screen);
+                            if (b.height() > 0 && (screen.height() <= 0
+                                    || b.height() < screen.height() / 4)) {
+                                checkedOut[0] = parent.isChecked();
+                                checkable = AccessibilityNodeInfo.obtain(parent);
+                            }
+                        }
+                        parent.recycle();
+                    }
+                }
+                if (checkable != null) {
+                    if (checkable.isCheckable()) {
+                        checkedOut[0] = checkable.isChecked();
+                    }
+                    n.recycle();
+                    while (!queue.isEmpty()) queue.poll().recycle();
+                    return checkable;
+                }
+                if (n.isClickable()) {
+                    checkedOut[0] = n.isChecked();
+                    AccessibilityNodeInfo hit = AccessibilityNodeInfo.obtain(n);
+                    n.recycle();
+                    while (!queue.isEmpty()) queue.poll().recycle();
+                    return hit;
+                }
+            }
+            for (int i = 0; i < n.getChildCount(); i++) {
+                AccessibilityNodeInfo child = n.getChild(i);
+                if (child != null) queue.add(child);
+            }
+            n.recycle();
+        }
+        while (!queue.isEmpty()) queue.poll().recycle();
+        return null;
+    }
+
+    private boolean clickExceptionTarget(AccessibilityNodeInfo target)
+            throws Exception {
+        String danger = tapDangerLabel(target, true);
+        if (danger != null) {
+            throw new SecurityException("danger_guard: " + danger);
+        }
+        Rect b = new Rect();
+        target.getBoundsInScreen(b);
+        String method = clickNodeOrAncestor(target);
+        if (method != null) return true;
+        if (b.width() > 0 && b.height() > 0) {
+            String verdict = coordinateVerdict(b.centerX(), b.centerY());
+            if (verdict != null && verdict.startsWith("danger:")) {
+                throw new SecurityException(
+                        "danger_guard: " + verdict.substring(7));
+            }
+            return dispatchTap(b.centerX(), b.centerY());
+        }
+        return false;
+    }
+
+    /**
+     * 예외 자동 분기 실행. maxRounds(1~3)만큼 겹친 팝업/권한 창을 차례로
+     * 처리한다. 처리한 게 없으면 resolved=false, kind=none이라 호출자가
+     * 뇌(checkpoint)로 넘긴다. 자기 화면·민감 앱은 건드리지 않는다.
+     */
+    JSONObject resolveException(int maxRounds) throws Exception {
+        int rounds = Math.min(Math.max(maxRounds, 1), 3);
+        JSONArray actions = new JSONArray();
+        String kind = "none";
+        for (int round = 0; round < rounds; round++) {
+            AccessibilityNodeInfo root = getRootInActiveWindow();
+            if (root == null) break;
+            String pkg = str(root.getPackageName());
+            if (getPackageName().equals(pkg)
+                    || Security.isSensitivePackage(this, pkg)) {
+                root.recycle();
+                break;
+            }
+            java.util.List<String> labels = screenLabels(root);
+            String thisKind = classifyException(pkg, labels);
+            if ("permission".equals(thisKind)) {
+                root.recycle();
+                JSONObject auto = autoResolvePermissionDialog();
+                if (auto == null) break;
+                kind = "permission";
+                actions.put("permission_allow:"
+                        + auto.optString("permission_auto_allow"));
+                awaitQuiet(generation.get(), 800, 40);
+                continue;
+            }
+            if ("none".equals(thisKind)) {
+                root.recycle();
+                break;
+            }
+            // 광고/공지 팝업: 체크박스 먼저, 그다음 닫기.
+            boolean acted = false;
+            if ("ad_popup".equals(thisKind)) {
+                boolean[] checked = {false};
+                String[] label = {""};
+                AccessibilityNodeInfo target =
+                        findDontShowTarget(root, checked, label);
+                if (target != null) {
+                    if (!checked[0]) {
+                        if (clickExceptionTarget(target)) {
+                            actions.put("dont_show_check:" + label[0]);
+                            acted = true;
+                        }
+                    } else {
+                        actions.put("dont_show_already_checked:" + label[0]);
+                    }
+                    target.recycle();
+                    if (acted) awaitQuiet(generation.get(), 600, 40);
+                }
+            }
+            root.recycle();
+            // 닫기 라벨은 체크 후 화면에서 다시 찾는다(화면이 바뀌었을 수 있다).
+            String closeLabel = null;
+            AccessibilityNodeInfo root2 = getRootInActiveWindow();
+            if (root2 != null) {
+                java.util.List<String> labels2 = screenLabels(root2);
+                root2.recycle();
+                for (String c : POPUP_CLOSE_LABELS) {
+                    for (String l : labels2) {
+                        if (l.trim().toLowerCase(Locale.ROOT).equals(c)) {
+                            closeLabel = l.trim();
+                            break;
+                        }
+                    }
+                    if (closeLabel != null) break;
+                }
+                if (closeLabel == null && "ad_popup".equals(thisKind)) {
+                    for (String l : labels2) {
+                        if (l.trim().equals("확인")) { closeLabel = "확인"; break; }
+                    }
+                }
+            }
+            if (closeLabel != null) {
+                // tapText가 위험 라벨·확인 문맥(취소+금액) 가드를 다시 건다.
+                tapText(closeLabel, true);
+                actions.put("popup_close:" + closeLabel);
+                acted = true;
+                awaitQuiet(generation.get(), 800, 40);
+            } else if ("ad_popup".equals(thisKind) && acted) {
+                // 닫기 버튼이 구조에 없는 광고 팝업(X 아이콘 캔버스 등):
+                // 체크는 했으니 뒤로가기로 다이얼로그만 닫는다.
+                if (global(AccessibilityService.GLOBAL_ACTION_BACK)) {
+                    actions.put("popup_close:back");
+                    awaitQuiet(generation.get(), 800, 40);
+                }
+            }
+            if (!acted) break;
+            kind = thisKind;
+        }
+        JSONObject out = new JSONObject();
+        out.put("ok", true);
+        out.put("resolved", actions.length() > 0);
+        out.put("kind", kind);
+        out.put("actions", actions);
+        out.put("generation", generation.get());
+        return out;
+    }
+
     String currentPackage() {
         AccessibilityNodeInfo root = getRootInActiveWindow();
         if (root != null) {
