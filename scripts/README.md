@@ -11,6 +11,7 @@ raw 링크로 내려받아 `catalog.json`의 sha256과 대조한 뒤 쓴다. 없
 
 | id | 용도 | 만든 쪽 | 링크 | sha256 앞자리 |
 |---|---|---|---|---|
+| `camera` | 카메라 원큐 | 구름이 | [raw](https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/camera.py) · [보기](https://github.com/forsys02/jarvis-phone/blob/main/scripts/camera.py) | `5f17a65bf077fe81…` |
 | `coupang` | 쿠팡 원큐 | 구름이 | [raw](https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/coupang.py) · [보기](https://github.com/forsys02/jarvis-phone/blob/main/scripts/coupang.py) | `dd5c06c4c9224b1c…` |
 | `coupang-cart-template` | 쿠팡 장바구니 연습 템플릿 | 구름이 | [raw](https://raw.githubusercontent.com/forsys02/jarvis-phone/main/examples/coupang-cart-template.py) · [보기](https://github.com/forsys02/jarvis-phone/blob/main/examples/coupang-cart-template.py) | `636d23faccca6490…` |
 | `coupang_play` | 쿠팡플레이 원큐 | 구름이 | [raw](https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/coupang_play.py) · [보기](https://github.com/forsys02/jarvis-phone/blob/main/scripts/coupang_play.py) | `1db210268d9b233b…` |
@@ -19,17 +20,20 @@ raw 링크로 내려받아 `catalog.json`의 sha256과 대조한 뒤 쓴다. 없
 | `hiby` | HiBy Music 원큐 | 구름이 | [raw](https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/hiby.py) · [보기](https://github.com/forsys02/jarvis-phone/blob/main/scripts/hiby.py) | `dfdf27d8ad5dc303…` |
 | `hometax` | 홈택스 원큐 | 구름이 | [raw](https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/hometax.py) · [보기](https://github.com/forsys02/jarvis-phone/blob/main/scripts/hometax.py) | `b25f7fedf1a553be…` |
 | `hometax-tax-invoice-template` | 홈택스 전자세금계산서 연습 템플릿 | 구름이 | [raw](https://raw.githubusercontent.com/forsys02/jarvis-phone/main/examples/hometax-tax-invoice-template.py) · [보기](https://github.com/forsys02/jarvis-phone/blob/main/examples/hometax-tax-invoice-template.py) | `071a8f34db9ee456…` |
-| `install` | 냥손 소스 복제 설치 | 구름이 | [raw](https://raw.githubusercontent.com/forsys02/jarvis-phone/main/tools/install.py) · [보기](https://github.com/forsys02/jarvis-phone/blob/main/tools/install.py) | `79c973602340cde5…` |
+| `install` | 냥손 소스 복제 설치 | 구름이 | [raw](https://raw.githubusercontent.com/forsys02/jarvis-phone/main/tools/install.py) · [보기](https://github.com/forsys02/jarvis-phone/blob/main/tools/install.py) | `6bd89d8b9e47ff22…` |
+| `jetaudio` | jetAudio 원큐 | 구름이 | [raw](https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/jetaudio.py) · [보기](https://github.com/forsys02/jarvis-phone/blob/main/scripts/jetaudio.py) | `d1e65431d848f312…` |
 | `kakao_notify` | 카카오톡 자기계정 알림/요약/끝말잇기 | 구름이 | [raw](https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/kakao_notify.py) · [보기](https://github.com/forsys02/jarvis-phone/blob/main/scripts/kakao_notify.py) | `ca5eae30c9a60710…` |
 | `kakaotalk` | 카카오톡 원큐 | 구름이 | [raw](https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/kakaotalk.py) · [보기](https://github.com/forsys02/jarvis-phone/blob/main/scripts/kakaotalk.py) | `d6adb52131536254…` |
 | `korail` | 코레일톡 원큐 | 구름이 | [raw](https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/korail.py) · [보기](https://github.com/forsys02/jarvis-phone/blob/main/scripts/korail.py) | `b4c8247962470cc6…` |
 | `kurly` | 컬리 일반 장바구니 담기 | 척척이 (구름이 정리) | [raw](https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/kurly.py) · [보기](https://github.com/forsys02/jarvis-phone/blob/main/scripts/kurly.py) | `6221c067bc23f609…` |
 | `muse` | 뮤즈앱 원큐 | 구름이 | [raw](https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/muse.py) · [보기](https://github.com/forsys02/jarvis-phone/blob/main/scripts/muse.py) | `59f7a8f9331c55c5…` |
+| `music` | 음악앱 통합 원큐 | 구름이 | [raw](https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/music.py) · [보기](https://github.com/forsys02/jarvis-phone/blob/main/scripts/music.py) | `02cc5f88c8397730…` |
 | `mxplayer` | MX Player 원큐 | 구름이 | [raw](https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/mxplayer.py) · [보기](https://github.com/forsys02/jarvis-phone/blob/main/scripts/mxplayer.py) | `b754f34a59000686…` |
 | `nplayer` | nPlayer 원큐 | 구름이 | [raw](https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/nplayer.py) · [보기](https://github.com/forsys02/jarvis-phone/blob/main/scripts/nplayer.py) | `ba2ef34cbe4341a6…` |
-| `one_cue_core` | 원큐 공통 코어 | 구름이 | [raw](https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/one_cue_core.py) · [보기](https://github.com/forsys02/jarvis-phone/blob/main/scripts/one_cue_core.py) | `a0d2942e8ef2378f…` |
-| `samsung_music` | 삼성 뮤직 원큐 | 구름이 | [raw](https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/samsung_music.py) · [보기](https://github.com/forsys02/jarvis-phone/blob/main/scripts/samsung_music.py) | `ab7aaa2f2e982081…` |
+| `one_cue_core` | 원큐 공통 코어 | 구름이 | [raw](https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/one_cue_core.py) · [보기](https://github.com/forsys02/jarvis-phone/blob/main/scripts/one_cue_core.py) | `b3f56e7ffa407f5b…` |
+| `samsung_music` | 삼성 뮤직 원큐 | 구름이 | [raw](https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/samsung_music.py) · [보기](https://github.com/forsys02/jarvis-phone/blob/main/scripts/samsung_music.py) | `c1bc94a77f22e794…` |
 | `sbrowser` | 삼성 브라우저 원큐 | 구름이 | [raw](https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/sbrowser.py) · [보기](https://github.com/forsys02/jarvis-phone/blob/main/scripts/sbrowser.py) | `61eb3550697af71e…` |
+| `settings` | 안드로이드 설정 원큐 | 구름이 | [raw](https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/settings.py) · [보기](https://github.com/forsys02/jarvis-phone/blob/main/scripts/settings.py) | `0820ab60424dc174…` |
 | `slrclub` | SLR클럽 원큐 | 구름이 | [raw](https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/slrclub.py) · [보기](https://github.com/forsys02/jarvis-phone/blob/main/scripts/slrclub.py) | `17565b73e409d8e2…` |
 | `spotify` | Spotify 원큐 | 구름이 | [raw](https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/spotify.py) · [보기](https://github.com/forsys02/jarvis-phone/blob/main/scripts/spotify.py) | `6f0020483b22a47a…` |
 | `vlc` | VLC 원큐 | 구름이 | [raw](https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/vlc.py) · [보기](https://github.com/forsys02/jarvis-phone/blob/main/scripts/vlc.py) | `7fc99186e3016a5b…` |
@@ -37,6 +41,7 @@ raw 링크로 내려받아 `catalog.json`의 sha256과 대조한 뒤 쓴다. 없
 
 ## 사용법·안전 가드
 
+- `camera`: python3 camera.py [--facing front] [--app samsung|xiaomi --shutter] — 한 장 촬영까지만, 상시 촬영·동영상 녹화·삭제 금지
 - `coupang`: python3 coupang.py --query '<검색어>' — 담기까지만, 결제 금지
 - `coupang-cart-template`: 템플릿을 읽고 자기 값은 인자/환경변수로만 넣어 실행 — 담기/확인까지만, 실제 결제 금지
 - `coupang_play`: python3 coupang_play.py [--query '<검색어>'] — 검색·이어보기·재생까지만, 결제 금지
@@ -46,16 +51,19 @@ raw 링크로 내려받아 `catalog.json`의 sha256과 대조한 뒤 쓴다. 없
 - `hometax`: python3 hometax.py --supply-amount '<금액>' — 최종 비밀번호 화면까지만
 - `hometax-tax-invoice-template`: 템플릿을 읽고 자기 값은 인자/환경변수로만 넣어 실행 — 최종 비밀번호 화면까지만 준비, 발행·비밀번호는 사람 직접
 - `install`: python3 install.py (설치 지도 규격 파일 트리 배치+릴레이 기동+health 확인, 크론 본문·다음 단계 JSON 출력) — 서명 MANIFEST 검증+파일별 sha256 대조 후에만 배치, 데이터·페어링·토큰 보존, 비밀 값 출력 금지, 멱등
+- `jetaudio`: python3 jetaudio.py [--shuffle-all] [--control play-pause|next|prev] — 셔플·재생 제어까지만, 삭제·구매 금지
 - `kakao_notify`: python3 kakao_notify.py --dry-run --friend-name '<방 제목>' --message '<문구>' — 방 제목 정확 일치 게이트 후에만 전송, 전송 말풍선 검증, IME 무변경. 친구·방·기기 값은 인자로만 넣고 하드코딩 금지
 - `kakaotalk`: python3 kakaotalk.py --room '<방>' --message '<문구>' — 제목 게이트 후 전송
 - `korail`: python3 korail.py [--from-station '<출발역>'] [--to-station '<도착역>'] [--lookup] — 열차 조회까지만, 예매·결제 금지, 역 이름은 인자, 위치 권한은 앱 사용 중에만 허용
 - `kurly`: python3 kurly.py '<검색어>' ['<검색어2>' ...] [--qty 1] (릴레이 주소·페어링 파일은 --relay-url/--pair-file 인자 또는 NYANGSON_RELAY_URL/NYANGSON_PAIR_FILE 환경변수) — 담기까지만, 결제·주문 금지. 자동완성 탭 금지(검색 아이콘으로 결과 확인), 담았어요 문구 검증, 개인 값 하드코딩 없음
 - `muse`: python3 muse.py [--space '<공간 이름>'] [--radio start|stop] [--chat] — 공간 열기·방송 시작/종료까지만. 웹뷰 버튼은 좌표 비율+스크린샷 ON AIR 검증, 공간 이름은 인자
+- `music`: python3 music.py --shuffle-all | --control play-pause|next|prev | --volume 80 | --player samsung|jetaudio|hiby — 셔플·재생 제어·검색까지만, 삭제·결제 금지
 - `mxplayer`: python3 mxplayer.py [--query '<검색어>'] — 폴더 열기·검색·재생까지만, 삭제 금지
 - `nplayer`: python3 nplayer.py [--query '<검색어>'] — 로컬 파일 찾기·재생까지만, 삭제 금지
 - `one_cue_core`: 앱별 py가 import — 결제·삭제·발행 라벨 batch 거부
-- `samsung_music`: python3 samsung_music.py [--query '<검색어>'] — 검색·재생 제어까지만, 삭제 금지
+- `samsung_music`: python3 samsung_music.py [--query '<검색어>'] [--shuffle-all] [--control play-pause|next|prev] — 검색·셔플·재생 제어까지만, 삭제 금지
 - `sbrowser`: python3 sbrowser.py [--url '<주소>'] [--read-aloud] — 주소 열기·읽어주기까지만, 주소는 인자
+- `settings`: python3 settings.py [--screen wifi|display|sound|apps|accessibility] [--status] [--search '<검색어>'] [--tasker-map] — 설정 화면 열기·상태 조회·밝기/시간만, 보안/잠금/개발자 화면 제외
 - `slrclub`: python3 slrclub.py [--board '<게시판 이름>'] — 게시판 열기·읽기까지만, 글쓰기·댓글 금지, 게시판 이름은 인자
 - `spotify`: python3 spotify.py [--query '<검색어>'] — 검색·재생까지만, 로그인·결제 금지
 - `vlc`: python3 vlc.py [--query '<검색어>'] — 파일 찾기·재생까지만, 삭제 금지

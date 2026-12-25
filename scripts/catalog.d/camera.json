@@ -1,0 +1,8 @@
+{
+  "id": "camera",
+  "name": "카메라 원큐",
+  "path": "scripts/camera.py",
+  "usage": "python3 camera.py [--facing front] [--app samsung|xiaomi --shutter]",
+  "safety": "한 장 촬영까지만, 상시 촬영·동영상 녹화·삭제 금지",
+  "author": "구름이"
+}

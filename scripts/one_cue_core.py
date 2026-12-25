@@ -96,9 +96,20 @@ def guard_batch(batch):
         raise ValueError("batch 50단계 초과")
     return batch
 
+def timing_plan(batch):
+    """속도가 눈에 익게: 고정 대기 합·단계 수·snapshot 수를 같이 낸다.
+    실제 구간 시간은 batch 결과 elapsed_ms로 보고, 고정 대기가 크면
+    wait_text 신호로 바꿀 후보로 본다."""
+    fixed = sum(int(s.get("ms", 0)) for s in batch if s.get("action") == "wait")
+    return {"steps": len(batch), "fixed_wait_ms": fixed,
+            "snapshots": sum(1 for s in batch if s.get("action") == "snapshot"),
+            "signal_waits": sum(1 for s in batch
+                                if s.get("action") in ("wait_text", "wait_package"))}
+
 def emit(app, batch, note=""):
     guard_batch(batch)
     print(json.dumps({"app": app, "batch": batch, "note": note,
+                      "timing_plan": timing_plan(batch),
                       "ts": int(time.time())}, ensure_ascii=False, indent=2))
 
 def base_parser(app):

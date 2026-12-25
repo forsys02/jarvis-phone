@@ -1,0 +1,8 @@
+{
+  "id": "jetaudio",
+  "name": "jetAudio 원큐",
+  "path": "scripts/jetaudio.py",
+  "usage": "python3 jetaudio.py [--shuffle-all] [--control play-pause|next|prev]",
+  "safety": "셔플·재생 제어까지만, 삭제·구매 금지",
+  "author": "구름이"
+}

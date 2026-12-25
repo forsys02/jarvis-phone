@@ -6,6 +6,17 @@
   "merge_howto": "scripts/<id>.py + scripts/catalog.d/<id>.json 추가 후 python3 tools/build_scripts_catalog.py",
   "scripts": [
     {
+      "id": "camera",
+      "name": "카메라 원큐",
+      "author": "구름이",
+      "path": "scripts/camera.py",
+      "raw_url": "https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/camera.py",
+      "page_url": "https://github.com/forsys02/jarvis-phone/blob/main/scripts/camera.py",
+      "usage": "python3 camera.py [--facing front] [--app samsung|xiaomi --shutter]",
+      "safety": "한 장 촬영까지만, 상시 촬영·동영상 녹화·삭제 금지",
+      "sha256": "5f17a65bf077fe81a04fdc2547f51a8561f20707d5ab79bd71ea179486f5e021"
+    },
+    {
       "id": "coupang",
       "name": "쿠팡 원큐",
       "author": "구름이",
@@ -102,7 +113,18 @@
       "page_url": "https://github.com/forsys02/jarvis-phone/blob/main/tools/install.py",
       "usage": "python3 install.py (설치 지도 규격 파일 트리 배치+릴레이 기동+health 확인, 크론 본문·다음 단계 JSON 출력)",
       "safety": "서명 MANIFEST 검증+파일별 sha256 대조 후에만 배치, 데이터·페어링·토큰 보존, 비밀 값 출력 금지, 멱등",
-      "sha256": "79c973602340cde57a87982c9a44528a88ec61e447e6fd3a382eb6b59609775b"
+      "sha256": "6bd89d8b9e47ff22c9871ea30da59a32ebb6e0be351692d2554829e6fe0c3777"
+    },
+    {
+      "id": "jetaudio",
+      "name": "jetAudio 원큐",
+      "author": "구름이",
+      "path": "scripts/jetaudio.py",
+      "raw_url": "https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/jetaudio.py",
+      "page_url": "https://github.com/forsys02/jarvis-phone/blob/main/scripts/jetaudio.py",
+      "usage": "python3 jetaudio.py [--shuffle-all] [--control play-pause|next|prev]",
+      "safety": "셔플·재생 제어까지만, 삭제·구매 금지",
+      "sha256": "d1e65431d848f3128f40e48fcb61117d916ba8ce75e0c6778eb377886c3e4ddf"
     },
     {
       "id": "kakao_notify",
@@ -160,6 +182,17 @@
       "sha256": "59f7a8f9331c55c5d1d522ae201b881d45ab5777314c64395f6a8339683480fb"
     },
     {
+      "id": "music",
+      "name": "음악앱 통합 원큐",
+      "author": "구름이",
+      "path": "scripts/music.py",
+      "raw_url": "https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/music.py",
+      "page_url": "https://github.com/forsys02/jarvis-phone/blob/main/scripts/music.py",
+      "usage": "python3 music.py --shuffle-all | --control play-pause|next|prev | --volume 80 | --player samsung|jetaudio|hiby",
+      "safety": "셔플·재생 제어·검색까지만, 삭제·결제 금지",
+      "sha256": "02cc5f88c8397730ec6714a880184affdf74989c6ad707e3a3b8f3b0bda7e939"
+    },
+    {
       "id": "mxplayer",
       "name": "MX Player 원큐",
       "author": "구름이",
@@ -190,7 +223,7 @@
       "page_url": "https://github.com/forsys02/jarvis-phone/blob/main/scripts/one_cue_core.py",
       "usage": "앱별 py가 import",
       "safety": "결제·삭제·발행 라벨 batch 거부",
-      "sha256": "a0d2942e8ef2378f3b50c9cd47e0c638642848de490d7945f454b9ebe9c371c5"
+      "sha256": "b3f56e7ffa407f5b990e077910030ea54aaa5722ab389b5c4be85ee666185c80"
     },
     {
       "id": "samsung_music",
@@ -199,9 +232,9 @@
       "path": "scripts/samsung_music.py",
       "raw_url": "https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/samsung_music.py",
       "page_url": "https://github.com/forsys02/jarvis-phone/blob/main/scripts/samsung_music.py",
-      "usage": "python3 samsung_music.py [--query '<검색어>']",
-      "safety": "검색·재생 제어까지만, 삭제 금지",
-      "sha256": "ab7aaa2f2e982081d9d6b829edb658c5514f28750f09a1372c086e236d4a18c2"
+      "usage": "python3 samsung_music.py [--query '<검색어>'] [--shuffle-all] [--control play-pause|next|prev]",
+      "safety": "검색·셔플·재생 제어까지만, 삭제 금지",
+      "sha256": "c1bc94a77f22e794cb5b94f6a11e47443fe75bcfb33b6210bb8fde6eede1c557"
     },
     {
       "id": "sbrowser",

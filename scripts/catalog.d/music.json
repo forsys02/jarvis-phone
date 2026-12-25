@@ -1,0 +1,8 @@
+{
+  "id": "music",
+  "name": "음악앱 통합 원큐",
+  "path": "scripts/music.py",
+  "usage": "python3 music.py --shuffle-all | --control play-pause|next|prev | --volume 80 | --player samsung|jetaudio|hiby",
+  "safety": "셔플·재생 제어·검색까지만, 삭제·결제 금지",
+  "author": "구름이"
+}
