@@ -9,6 +9,7 @@ import android.graphics.Rect;
 import android.os.Bundle;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
+import android.view.accessibility.AccessibilityWindowInfo;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -45,6 +46,7 @@ public class HandService extends AccessibilityService {
     private final Object eventLock = new Object();
     private volatile long lastEventAtMs = System.currentTimeMillis();
     private volatile String lastEventPackage = "";
+    private volatile long lastEventPackageAtMs = 0;
     private Map<String, String> lastSnapshotKeys = new HashMap<>();
     private AccessibilityNodeInfo cachedEditable;
     private String cachedEditableTarget = "";
@@ -347,7 +349,10 @@ public class HandService extends AccessibilityService {
             generation.incrementAndGet();
             lastEventAtMs = System.currentTimeMillis();
             CharSequence pkg = event.getPackageName();
-            if (pkg != null) lastEventPackage = pkg.toString();
+            if (pkg != null && pkg.length() > 0) {
+                lastEventPackage = pkg.toString();
+                lastEventPackageAtMs = System.currentTimeMillis();
+            }
             synchronized (eventLock) { eventLock.notifyAll(); }
         }
     }
@@ -363,12 +368,75 @@ public class HandService extends AccessibilityService {
         return super.onUnbind(intent);
     }
 
+    /**
+     * 시스템 권한 창 패키지인가. 권한 다이얼로그는 대상 앱이 아니라
+     * permissioncontroller가 띄우므로 창 가드(target_package)와
+     * 어긋나는 게 정상이다. OEM 변형까지 잡으려고 부분 문자열로 본다.
+     */
+    static boolean isPermissionPackage(String pkg) {
+        return pkg != null && pkg.contains("permissioncontroller");
+    }
+
+    /**
+     * 권한 창에서 누를 수 있는 허용 라벨. "허용 안함"은 여기 없다 —
+     * 거부 쪽은 원래대로 일반 탭으로 누를 수 있다.
+     */
+    private static final String[] PERMISSION_ALLOW_LABELS = {
+            "허용", "앱 사용 중에만 허용", "이번만 허용",
+            "allow", "while using the app", "only this time"
+    };
+
+    static boolean isPermissionAllowLabel(String s) {
+        if (s == null) return false;
+        String t = s.trim().toLowerCase(Locale.ROOT);
+        for (String a : PERMISSION_ALLOW_LABELS) {
+            if (t.equals(a)) return true;
+        }
+        return false;
+    }
+
     String currentPackage() {
         AccessibilityNodeInfo root = getRootInActiveWindow();
-        if (root == null) return null;
-        CharSequence p = root.getPackageName();
-        root.recycle();
-        return p == null ? null : p.toString();
+        if (root != null) {
+            CharSequence p = root.getPackageName();
+            root.recycle();
+            if (p != null && p.length() > 0) return p.toString();
+        }
+        // 권한 창 전이처럼 활성 창 루트가 잠깐 비는 순간(current=null)에
+        // 다음 탭까지 죽지 않게 창 목록에서 포커스/활성 창을 찾는다.
+        try {
+            List<AccessibilityWindowInfo> windows = getWindows();
+            if (windows != null) {
+                AccessibilityWindowInfo fallback = null;
+                for (AccessibilityWindowInfo w : windows) {
+                    if (w == null) continue;
+                    if (w.isFocused() || w.isActive()) {
+                        if (fallback != null) fallback.recycle();
+                        fallback = w;
+                        if (w.isFocused()) break;
+                    } else {
+                        w.recycle();
+                    }
+                }
+                if (fallback != null) {
+                    AccessibilityNodeInfo wroot = fallback.getRoot();
+                    fallback.recycle();
+                    if (wroot != null) {
+                        CharSequence p = wroot.getPackageName();
+                        wroot.recycle();
+                        if (p != null && p.length() > 0) return p.toString();
+                    }
+                }
+            }
+        } catch (Exception ignored) {}
+        // 그래도 비면 최근 이벤트 패키지(10초 안)까지만 폴백한다.
+        // 오래된 패키지로 창 가드를 속이는 일은 없게 짧게 잡는다.
+        String last = lastEventPackage;
+        if (last != null && !last.isEmpty()
+                && System.currentTimeMillis() - lastEventPackageAtMs <= 10_000) {
+            return last;
+        }
+        return null;
     }
 
     // ---------- snapshot ----------
@@ -646,10 +714,43 @@ public class HandService extends AccessibilityService {
 
     /** text/desc에 query가 든 노드를 찾아 누른다. exact면 전체 일치만. */
     JSONObject tapText(String query, boolean exact) throws Exception {
+        return tapText(query, exact, false);
+    }
+
+    /**
+     * userApprovedAllow: 사용자가 "허용 눌러"라고 명시 지시한 경우에만
+     * Muse가 실어 보내는 승인 표시. 시스템 권한 창의 허용 라벨은 이
+     * 표시가 없으면 기본 차단하고, 표시가 있어도 권한 창 안에서
+     * 허용 라벨 정확 일치일 때만 통과한다(앱 안 "허용" 버튼 우회 금지).
+     */
+    JSONObject tapText(String query, boolean exact, boolean userApprovedAllow)
+            throws Exception {
         if (query == null || query.isEmpty()) throw new IllegalArgumentException("text required");
         if (isDangerous(query)) throw new SecurityException("danger_guard: " + query);
+        if (userApprovedAllow && !isPermissionAllowLabel(query)) {
+            throw new SecurityException("user_approved_allow_bad_label: " + query);
+        }
         AccessibilityNodeInfo root = getRootInActiveWindow();
+        // 창 전이 순간 루트가 잠깐 비면(current=null) 바로 죽지 않고
+        // 이벤트를 기다려 짧게 재시도한다.
+        long rootDeadline = System.currentTimeMillis() + 1500;
+        while (root == null && System.currentTimeMillis() < rootDeadline) {
+            awaitGeneration(generation.get(), 250);
+            root = getRootInActiveWindow();
+        }
         if (root == null) throw new IllegalStateException("no_active_window");
+        String rootPkg = str(root.getPackageName());
+        if (isPermissionPackage(rootPkg) && isPermissionAllowLabel(query)
+                && !userApprovedAllow) {
+            root.recycle();
+            throw new SecurityException("permission_allow_needs_user_approval: "
+                    + "사용자가 허용을 명시 지시한 경우에만 user_approved_allow=true로 다시 보내세요");
+        }
+        if (userApprovedAllow && !isPermissionPackage(rootPkg)) {
+            root.recycle();
+            throw new SecurityException(
+                    "user_approved_allow_not_permission_dialog: " + rootPkg);
+        }
         if (isOwnPackage(root)) {
             // 냥손 자기 화면의 버튼(설치 도움 시작·부스터 허용·페어링
             // 동의 등)은 릴레이가 대신 누를 수 없다. 본인 직접 조작만.

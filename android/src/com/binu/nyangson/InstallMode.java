@@ -51,6 +51,9 @@ final class InstallMode {
                 // 카카오톡은 허용 목록에서 뺐다: 요약 snapshot이라도 대화
                 // 내용이 새는 경로라 설치 흐름과 무관하게 막는다.
                 "com.tailscale.ipn",                // page2 Tailscale 설치/로그인
+                "com.android.permissioncontroller", // 시스템 권한 창
+                "com.google.android.permissioncontroller",
+                "com.samsung.android.permissioncontroller",
         };
         for (String p : pkgs) ALLOWED_PACKAGES.add(p);
     }

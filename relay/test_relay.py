@@ -109,12 +109,12 @@ class RelayTest(unittest.TestCase):
             self.relay.admin_token = None
         self.assertEqual(status, 200)
         self.assertTrue(body["ok"])
-        self.assertEqual(body["version"], "0.10.45")
-        self.assertEqual(body["blueprint_version"], "0.10.57")
-        self.assertEqual(body["space_prompt_version"], "0.10.57")
+        self.assertEqual(body["version"], "0.10.46")
+        self.assertEqual(body["blueprint_version"], "0.10.58")
+        self.assertEqual(body["space_prompt_version"], "0.10.58")
         self.assertTrue(body["update_manifest_url"].endswith("/MANIFEST.json"))
         cap = body["capabilities"]
-        self.assertEqual(cap["catalog_version"], "0.10.57")
+        self.assertEqual(cap["catalog_version"], "0.10.58")
         for group in ("screen", "system", "routines"):
             self.assertIn(group, cap)
         self.assertIn("search", cap["screen"])
@@ -617,7 +617,24 @@ class RelayTest(unittest.TestCase):
             self.assertEqual(status, 201, body)
             self.assertNotIn("observe", task)
             self.assertNotIn("target_package", task)
+        # 사용자 명시 승인 표시(user_approved_allow)는 권한 창 허용
+        # 라벨 정확 일치 탭에만 붙을 수 있다.
+        for body in ({"action": "tap", "payload": {
+                        "label": "허용", "exact": True,
+                        "user_approved_allow": True}},
+                     {"action": "tap", "payload": {
+                        "label": "앱 사용 중에만 허용",
+                        "user_approved_allow": True}},
+                     {"action": "tap", "payload": {"label": "허용"}}):
+            status, task = call(self.base, "POST", "/tasks", body, token=muse)
+            self.assertEqual(status, 201, body)
         bad = [
+            ({"action": "tap", "payload": {"label": "확인",
+                                           "user_approved_allow": True}}, 403),
+            ({"action": "tap", "payload": {"label": "허용", "x": 10, "y": 10,
+                                           "user_approved_allow": True}}, 403),
+            ({"action": "tap", "payload": {"label": "허용 안함",
+                                           "user_approved_allow": True}}, 403),
             ({"action": "search", "payload": {"value": "x",
                                               "label": "비밀번호"}}, 403),
             ({"action": "tap_best", "payload": {"query": "구매하기"}}, 403),

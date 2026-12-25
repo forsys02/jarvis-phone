@@ -154,10 +154,26 @@ final class JobExecutor {
                 if (!label.isEmpty() && HandService.isDangerous(label)) {
                     throw new SecurityException("danger_guard: " + label);
                 }
+                boolean userApprovedAllow =
+                        payload.optBoolean("user_approved_allow", false);
+                if (userApprovedAllow) {
+                    // 사용자 명시 승인 표시는 시스템 권한 창 허용 라벨
+                    // 정확 일치 탭에만 붙을 수 있다. 좌표 탭·다른 라벨에
+                    // 붙이면 변환 단계에서 거부한다(가드 우회 스위치 금지).
+                    if (!HandService.isPermissionAllowLabel(label)
+                            || payload.has("x") || payload.has("y")) {
+                        throw new SecurityException(
+                                "user_approved_allow_bad_label: " + label);
+                    }
+                }
                 if (!label.isEmpty()) {
                     step.put("action", "tap_text");
                     step.put("text", label);
-                    step.put("exact", payload.optBoolean("exact", false));
+                    step.put("exact", userApprovedAllow
+                            || payload.optBoolean("exact", false));
+                    if (userApprovedAllow) {
+                        step.put("user_approved_allow", true);
+                    }
                 } else if (payload.has("x") && payload.has("y")) {
                     step.put("action", "tap_xy");
                     step.put("x", payload.getInt("x"));
@@ -792,7 +808,12 @@ final class JobExecutor {
                             "install_mode_action_blocked: " + action);
             }
             if ("tap_text".equals(action)
-                    && !InstallMode.tapLabelAllowed(step.optString("text", ""))) {
+                    && !InstallMode.tapLabelAllowed(step.optString("text", ""))
+                    && !(step.optBoolean("user_approved_allow", false)
+                            && HandService.isPermissionAllowLabel(
+                                    step.optString("text", "")))) {
+                // 설치 모드에서도 허용 라벨은 사용자 명시 승인 표시가
+                // 있을 때만 연다. 최종 승인은 기본 사용자 직접이다.
                 throw new SecurityException("install_mode_tap_not_allowed: "
                         + step.optString("text", ""));
             }
@@ -858,6 +879,46 @@ final class JobExecutor {
             return; // 아직 target이 전경이 아니어도 여는 단계는 허용
         }
         String cur = hand.currentPackage();
+        if (cur == null) {
+            // 창 전이 순간 current=null이면 바로 죽이지 않고 이벤트를
+            // 기다려 짧게 재확인한다. 그래도 비면 아래 판정으로 간다.
+            long deadline = System.currentTimeMillis() + 1500;
+            while (cur == null && System.currentTimeMillis() < deadline) {
+                hand.awaitGeneration(hand.generation(), 250);
+                cur = hand.currentPackage();
+            }
+        }
+        if (HandService.isPermissionPackage(cur)) {
+            // 시스템 권한 창은 대상 앱이 띄운 창이라 target과 어긋나는
+            // 게 정상이다. 보기(snapshot/wait_text)와 탈출(back)은
+            // 통과시키고, 허용 탭은 사용자 명시 승인 표시가 있을 때만
+            // 연다. 표시 없는 허용 탭은 이유를 분명히 해 거부한다 —
+            // Muse가 사용자에게 묻고, 사용자가 "허용 눌러"라고 하면
+            // user_approved_allow=true로 다시 보내 진행한다.
+            if ("snapshot".equals(action) || "wait_text".equals(action)
+                    || "back".equals(action)) {
+                return;
+            }
+            if ("tap_text".equals(action)
+                    && HandService.isPermissionAllowLabel(
+                            step.optString("text", ""))) {
+                if (step.optBoolean("user_approved_allow", false)) return;
+                throw new SecurityException(
+                        "permission_allow_needs_user_approval: "
+                        + "사용자가 허용을 명시 지시한 경우에만 "
+                        + "user_approved_allow=true로 다시 보내세요");
+            }
+            if ("tap_text".equals(action)) return;  // 허용 안함 등 거부 쪽
+        }
+        if (cur == null && "tap_text".equals(action)
+                && step.optBoolean("user_approved_allow", false)
+                && HandService.isPermissionAllowLabel(
+                        step.optString("text", ""))) {
+            // current를 끝내 못 읽어도 승인된 허용 탭은 tapText가
+            // 실제 루트 패키지를 다시 검사하므로 여기서 막지 않는다.
+            // 권한 창이 아니면 tapText가 거부한다.
+            return;
+        }
         if (!targetPkg.equals(cur)) {
             throw new SecurityException("guard_mismatch: current=" + cur + " target=" + targetPkg);
         }
@@ -911,11 +972,22 @@ final class JobExecutor {
                 }
                 return hand.snapshot(step.optString("mode", "full"),
                         step.optInt("max_nodes", 0));
-            case "tap_text":
+            case "tap_text": {
                 // 설치 모드에서는 허용 라벨과 정확히 일치하는 노드만 누른다
                 // (부분 일치로 "다음"이 긴 라벨의 일부를 누르는 우회 방지).
-                return hand.tapText(step.optString("text", ""),
-                        InstallMode.active(ctx) || step.optBoolean("exact", false));
+                boolean userApprovedAllow =
+                        step.optBoolean("user_approved_allow", false);
+                JSONObject tapped = hand.tapText(step.optString("text", ""),
+                        InstallMode.active(ctx) || step.optBoolean("exact", false),
+                        userApprovedAllow);
+                if (userApprovedAllow) {
+                    // 사용자 명시 승인으로 권한 창 허용을 눌렀다는 기록.
+                    Security.audit(ctx, "tap_permission_allow", "ok", null,
+                            "user_approved_allow");
+                    tapped.put("user_approved_allow", true);
+                }
+                return tapped;
+            }
             case "tap_xy": {
                 int x = step.getInt("x");
                 int y = step.getInt("y");
