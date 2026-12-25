@@ -19,6 +19,8 @@
 //   "아직 처리 중"으로 거부하면 버튼이 폰에 닿지 않는다(2026-12-25 실측).
 // - media_*는 토글이라 멱등이 아니다. 실패 재시도로 두 번 보내면
 //   재생→일시정지→재생으로 상쇄되므로 액션은 재시도하지 않는다.
+// - 빠른실행(media_*) 실패 표시는 10초 안에 끝나야 한다. 백엔드 fetch는
+//   9초에서 끊고, 릴레이 결과 대기는 최대 8초, UI는 9.5초에서 실패로 닫는다.
 
 export type NyangsonControlBackendDeps = {
   // 어댑터: 파일 내용을 읽는다. 없으면 null.
@@ -52,6 +54,7 @@ const CONTROL_ACTIONS = [
 ] as const;
 
 const STALE_AFTER_SECONDS = 120;
+const MEDIA_FETCH_TIMEOUT_MS = 9000;
 
 export function createNyangsonControlBackend(
   deps: NyangsonControlBackendDeps,
@@ -70,16 +73,38 @@ export function createNyangsonControlBackend(
     return token;
   }
 
-  async function relayFetch(path: string, init?: RequestInit) {
+  async function relayFetch(
+    path: string,
+    init?: RequestInit,
+    timeoutMs?: number,
+  ) {
     const token = await readTokenFresh();
-    const resp = await fetchFn("http://127.0.0.1:" + port + path, {
-      ...init,
-      headers: {
-        ...(init?.headers ?? {}),
-        Authorization: "Bearer " + token,
-        "Content-Type": "application/json",
-      },
-    });
+    const controller =
+      timeoutMs && typeof AbortController !== "undefined"
+        ? new AbortController()
+        : null;
+    const timer = controller
+      ? setTimeout(() => controller.abort(), timeoutMs)
+      : null;
+    let resp: Response;
+    try {
+      resp = await fetchFn("http://127.0.0.1:" + port + path, {
+        ...init,
+        signal: controller?.signal,
+        headers: {
+          ...(init?.headers ?? {}),
+          Authorization: "Bearer " + token,
+          "Content-Type": "application/json",
+        },
+      });
+    } catch (error) {
+      if (controller?.signal.aborted) {
+        throw new Error("media_timeout_10s");
+      }
+      throw error;
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
     if (!resp.ok) throw new Error("relay_http_" + resp.status);
     return resp;
   }
@@ -153,10 +178,14 @@ export function createNyangsonControlBackend(
         throw new Error("unknown_control_action");
       }
       const run = async () => {
-        const resp = await relayFetch("/control/action", {
-          method: "POST",
-          body: JSON.stringify({ action, payload: payload ?? {} }),
-        });
+        const resp = await relayFetch(
+          "/control/action",
+          {
+            method: "POST",
+            body: JSON.stringify({ action, payload: payload ?? {} }),
+          },
+          action.startsWith("media_") ? MEDIA_FETCH_TIMEOUT_MS : undefined,
+        );
         const result = await resp.json();
         return action === "state" ? assertFresh(result) : result;
       };

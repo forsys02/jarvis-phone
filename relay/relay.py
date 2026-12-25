@@ -121,8 +121,8 @@ class _NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
 
-VERSION = "0.10.48"
-BLUEPRINT_VERSION = "0.10.60"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
+VERSION = "0.10.49"
+BLUEPRINT_VERSION = "0.10.61"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
 SPACE_VERSION = BLUEPRINT_VERSION  # 같은 값의 별칭
 PROTOCOL_VERSION = "1.0"  # APK-릴레이 규약. 메이저가 다르면 호환 불가
 UPDATE_MANIFEST_URL = os.environ.get(
@@ -2734,8 +2734,9 @@ class Relay:
 
         임의 액션 제출은 열지 않는다. MEDIA_ACTIONS 고정 액션만
         기존 작업 큐·위험 가드(task_create)를 그대로 거친다.
-        큐 접수에서 끝내지 않고 폰 실행 결과까지 기다려(기본 4초, 공간 액션 타임아웃보다 짧게)
-        done/failed와 결과 요약을 돌려준다. 실패가 조용히 묻히지 않게.
+        큐 접수에서 끝내지 않고 폰 실행 결과까지 기다려(기본 4초, 최대 8초)
+        done/failed와 결과 요약을 돌려준다. 빠른실행 실패 표시는
+        버튼을 누른 뒤 10초 안에 끝나야 하므로 결과 대기를 8초로 묶는다.
         """
         with self.store.lock:
             devices = self._devices_locked()
@@ -2762,7 +2763,7 @@ class Relay:
             wait = 4.0 if wait_seconds is None else float(wait_seconds)
         except (TypeError, ValueError):
             wait = 4.0
-        wait = max(0.0, min(wait, 10.0))
+        wait = max(0.0, min(wait, 8.0))
         done, err = self.task_get(pair, task["id"], timeout=wait)
         if err:
             return None, err
@@ -3014,17 +3015,21 @@ box-shadow:0 8px 22px var(--accent-glow),inset 0 1px 0 rgba(255,255,255,.45)}
 <script>
 "use strict";
 var seq=0,pending={},pair=null,pairTimer=null,lastState=null;
-function bridge(action,payload){
+function bridge(action,payload,timeoutMs){
+  var limit=timeoutMs||20000;
+  var call;
   if(typeof window.__nyangsonControlBridge==="function"){
-    return Promise.resolve(window.__nyangsonControlBridge(action,payload||{}));
+    call=Promise.resolve(window.__nyangsonControlBridge(action,payload||{}));
+  }else{
+    call=new Promise(function(resolve,reject){
+      var id=++seq;pending[id]={resolve:resolve,reject:reject};
+      parent.postMessage({type:"nyangson-control",id:id,action:action,
+        payload:payload||{}},"*");
+    });
   }
-  return new Promise(function(resolve,reject){
-    var id=++seq;pending[id]={resolve:resolve,reject:reject};
-    parent.postMessage({type:"nyangson-control",id:id,action:action,
-      payload:payload||{}},"*");
-    setTimeout(function(){if(pending[id]){delete pending[id];
-      reject(new Error("bridge_timeout"));}},20000);
-  });
+  return Promise.race([call,new Promise(function(resolve,reject){
+    setTimeout(function(){reject(new Error("bridge_timeout"));},limit);
+  })]);
 }
 addEventListener("message",function(ev){
   if(ev.source!==parent)return;
@@ -3139,7 +3144,7 @@ function mediaButton(btn){
   var buttons=document.querySelectorAll("#mediaButtons button");
   buttons.forEach(function(b){b.disabled=true;});
   el.textContent=(MEDIA_LABELS[action]||action)+" 폰으로 보내는 중…";
-  bridge(action).then(function(r){
+  bridge(action,{},9500).then(function(r){
     var res=r.result||{},steps=res.steps||[],step=steps[0]||{};
     if(r.status==="done"){
       var extra="";
@@ -3156,7 +3161,8 @@ function mediaButton(btn){
     }
     refresh();
   }).catch(function(e){
-    el.textContent="실패: "+(e.message==="no_online_device"?"온라인 폰이 없어요":e.message);
+    el.textContent="실패: "+(e.message==="no_online_device"?"온라인 폰이 없어요":
+      e.message==="bridge_timeout"?"10초 안에 응답이 없어요":e.message);
   }).then(function(){buttons.forEach(function(b){b.disabled=false;});});
 }
 document.querySelectorAll("#mediaButtons button").forEach(function(btn){

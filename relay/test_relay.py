@@ -109,12 +109,12 @@ class RelayTest(unittest.TestCase):
             self.relay.admin_token = None
         self.assertEqual(status, 200)
         self.assertTrue(body["ok"])
-        self.assertEqual(body["version"], "0.10.48")
-        self.assertEqual(body["blueprint_version"], "0.10.60")
-        self.assertEqual(body["space_prompt_version"], "0.10.60")
+        self.assertEqual(body["version"], "0.10.49")
+        self.assertEqual(body["blueprint_version"], "0.10.61")
+        self.assertEqual(body["space_prompt_version"], "0.10.61")
         self.assertTrue(body["update_manifest_url"].endswith("/MANIFEST.json"))
         cap = body["capabilities"]
-        self.assertEqual(cap["catalog_version"], "0.10.60")
+        self.assertEqual(cap["catalog_version"], "0.10.61")
         for group in ("screen", "system", "routines"):
             self.assertIn(group, cap)
         self.assertIn("search", cap["screen"])
@@ -255,6 +255,9 @@ class RelayTest(unittest.TestCase):
             self.assertEqual(status, 200)
             self.assertIn("빠른 실행", ui["html"])
             self.assertIn("mediaPlayPause", ui["html"])
+            # 빠른실행 실패 표시는 10초 안에 끝난다 (UI 9.5초 상한).
+            self.assertIn("bridge(action,{},9500)", ui["html"])
+            self.assertIn("10초 안에 응답이 없어요", ui["html"])
             for action in relay_mod.MEDIA_ACTIONS:
                 self.assertIn('data-media="%s"' % action, ui["html"])
             # 쇼케이스 팔레트·볼륨 버튼 디자인 토큰 (2026-12-25)
