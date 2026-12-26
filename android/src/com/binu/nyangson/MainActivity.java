@@ -954,7 +954,8 @@ public class MainActivity extends Activity {
         try {
             JSONObject embedded = new JSONObject(payload);
             link = embedded.optString("link", "");
-            String boundFp = embedded.optString("device_fp", "").trim()
+            String boundFp = (embedded.isNull("device_fp") ? ""
+                    : embedded.optString("device_fp", "")).trim()
                     .toLowerCase(java.util.Locale.ROOT);
             if (!boundFp.isEmpty()
                     && !boundFp.equals(DeviceFingerprint.hash(this))) {
@@ -963,7 +964,8 @@ public class MainActivity extends Activity {
                         + " 로 공간에서 다시 받아주세요.");
                 return false;
             }
-            String boundModel = embedded.optString("model", "").trim();
+            String boundModel = (embedded.isNull("model") ? ""
+                    : embedded.optString("model", "")).trim();
             String myModel = Build.MODEL == null ? "" : Build.MODEL.trim();
             if (!boundModel.isEmpty() && !boundModel.equalsIgnoreCase(myModel)) {
                 showMessage("이 APK는 다른 모델(" + boundModel + ")용이에요. "
