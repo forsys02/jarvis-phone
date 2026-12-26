@@ -250,3 +250,13 @@ public_url=https://jarvis.byus.net/phone-relay (게이트웨이
 ssh ServerAlive(15초×3)+ExitOnForwardFailure로 프로세스가
 죽어 재시작 경로로 간다. 퀵터널 사망 직후 옛 주소 광고 창은
 감독자 같은 틱 재시작으로 짧아졌다(상태 기록 pending 전진).
+
+## 부스터판 0.11.21 배포 (2026-12-26, 동결 예외: 사용자 결정)
+
+기본판은 0.11.21까지 올라갔는데 부스터판이 0.11.0(code 38)에
+멈춰 있어 최신 폰 위에 덮어 설치가 안 됐다(척척이 테일스케일
+감시에서 booster_not_included 실측). 사용자 결정으로 부스터판
+0.11.21(code 59, 기본판과 같은 서명·공통 소스)을 빌드해
+docs 복사 + MANIFEST booster_apk_url/sha256 갱신 + 재서명했다.
+코드 변경 없음, 릴리스 산출물만 추가. 레드미12에 덮어쓰기
+설치 + 고급 부스터 허용 토글 ON + booster_status 검증.
