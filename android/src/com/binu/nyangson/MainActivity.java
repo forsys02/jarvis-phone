@@ -12,11 +12,14 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.graphics.Color;
+import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Looper;
 import android.os.PowerManager;
 import android.provider.Settings;
 import android.text.InputType;
+import android.view.Gravity;
+import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.EditText;
@@ -983,29 +986,124 @@ public class MainActivity extends Activity {
         PairingLink.Parsed parsed = PairingLink.parse(link);
         if (parsed == null || parsed.code == null) return false;
         // 비밀번호 입력 다이얼로그: 맞을 때만 claim으로 간다.
+        dismissPairingConfirm();
+        pairingConfirmDialog = showPasswordDialog(parsed);
+        return true;
+    }
+
+    /**
+     * 연결 비밀번호 다이얼로그. 기본 AlertDialog에 입력창만 넣으면
+     * 제목 여백과 입력창이 어긋나 비뚤어져 보여서, 앱 카드와 같은
+     * 둥근 모서리·여백으로 직접 그린다.
+     */
+    private AlertDialog showPasswordDialog(PairingLink.Parsed parsed) {
+        int ink = Color.rgb(38, 34, 29);
+        int sub = Color.rgb(110, 102, 92);
+        int line = Color.rgb(226, 217, 204);
+
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable cardBg = new GradientDrawable();
+        cardBg.setColor(Color.WHITE);
+        cardBg.setCornerRadius(dp(24));
+        cardBg.setStroke(dp(1), line);
+        box.setBackground(cardBg);
+        box.setPadding(dp(24), dp(24), dp(24), dp(20));
+
+        TextView title = new TextView(this);
+        title.setText("냥손 연결 비밀번호");
+        title.setTextSize(20);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        title.setTextColor(ink);
+        box.addView(title);
+
+        TextView msg = new TextView(this);
+        msg.setText("이 APK를 받을 때 정한 비밀번호를 넣어주세요.\n비밀번호를 모르면 인증되지 않아요.");
+        msg.setTextSize(15);
+        msg.setTextColor(sub);
+        msg.setLineSpacing(0, 1.35f);
+        msg.setPadding(0, dp(8), 0, dp(18));
+        box.addView(msg);
+
         EditText pwInput = new EditText(this);
         pwInput.setHint("발급할 때 정한 비밀번호");
+        pwInput.setHintTextColor(Color.rgb(168, 158, 145));
+        pwInput.setTextColor(ink);
+        pwInput.setTextSize(16);
         pwInput.setInputType(InputType.TYPE_CLASS_TEXT
                 | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         pwInput.setSingleLine(true);
-        dismissPairingConfirm();
-        pairingConfirmDialog = new AlertDialog.Builder(this)
-                .setTitle("냥손 연결 비밀번호")
-                .setMessage("이 APK를 받을 때 정한 비밀번호를 넣어주세요. "
-                        + "비밀번호를 모르면 인증되지 않아요.")
-                .setView(pwInput)
-                .setPositiveButton("연결", (dialog, which) -> {
-                    pairingConfirmDialog = null;
-                    pendingBindPassword = pwInput.getText().toString();
-                    connectParsed(parsed, true);
-                })
-                .setNegativeButton("취소", (dialog, which) -> {
-                    pairingConfirmDialog = null;
-                    showMessage("연결을 취소했어요.");
-                })
-                .setOnCancelListener(dialog -> pairingConfirmDialog = null)
-                .show();
-        return true;
+        GradientDrawable inputBg = new GradientDrawable();
+        inputBg.setColor(Color.rgb(250, 247, 241));
+        inputBg.setCornerRadius(dp(14));
+        inputBg.setStroke(dp(1), line);
+        pwInput.setBackground(inputBg);
+        pwInput.setPadding(dp(16), dp(14), dp(16), dp(14));
+        box.addView(pwInput, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        rowLp.topMargin = dp(20);
+        row.setLayoutParams(rowLp);
+
+        Button cancel = new Button(this);
+        cancel.setText("취소");
+        cancel.setTextSize(15);
+        cancel.setTextColor(sub);
+        cancel.setAllCaps(false);
+        cancel.setBackgroundColor(Color.TRANSPARENT);
+        cancel.setPadding(dp(18), dp(10), dp(18), dp(10));
+        row.addView(cancel);
+
+        Button connect = new Button(this);
+        connect.setText("연결");
+        connect.setTextSize(15);
+        connect.setTypeface(Typeface.DEFAULT_BOLD);
+        connect.setTextColor(Color.WHITE);
+        connect.setAllCaps(false);
+        GradientDrawable btnBg = new GradientDrawable();
+        btnBg.setColor(ink);
+        btnBg.setCornerRadius(dp(999));
+        connect.setBackground(btnBg);
+        connect.setPadding(dp(26), dp(10), dp(26), dp(10));
+        LinearLayout.LayoutParams btnLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        btnLp.leftMargin = dp(6);
+        connect.setLayoutParams(btnLp);
+        row.addView(connect);
+        box.addView(row);
+
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setView(box)
+                .setOnCancelListener(d -> pairingConfirmDialog = null)
+                .create();
+        cancel.setOnClickListener(v -> {
+            pairingConfirmDialog = null;
+            dialog.dismiss();
+            showMessage("연결을 취소했어요.");
+        });
+        connect.setOnClickListener(v -> {
+            pairingConfirmDialog = null;
+            pendingBindPassword = pwInput.getText().toString();
+            dialog.dismiss();
+            connectParsed(parsed, true);
+        });
+        dialog.show();
+        if (dialog.getWindow() != null) {
+            dialog.getWindow().setBackgroundDrawable(
+                    new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
+            int w = (int) (getResources().getDisplayMetrics().widthPixels * 0.88f);
+            dialog.getWindow().setLayout(w, ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
+        pwInput.requestFocus();
+        return dialog;
     }
 
     @Override
