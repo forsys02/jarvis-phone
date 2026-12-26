@@ -127,7 +127,7 @@ class _NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
 
-VERSION = "0.10.65"
+VERSION = "0.10.66"
 BLUEPRINT_VERSION = "0.10.74"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
 SPACE_VERSION = BLUEPRINT_VERSION  # 같은 값의 별칭
 PROTOCOL_VERSION = "1.0"  # APK-릴레이 규약. 메이저가 다르면 호환 불가
@@ -1889,11 +1889,14 @@ class Relay:
     def apk_personalized(self, relay_url=None, rendezvous_url=None,
                          fetch=None, manifest_url=None,
                          device_fp_hash=None, bind_password=None,
-                         bind_model=None):
+                         bind_model=None, include_muse_token=False):
         """공식 APK에 자기 페어링 링크를 심어 base64로 돌려준다.
 
         MANIFEST 서명 검증 + APK sha256 일치가 게이트다. 페어링 코드는
-        응답에 따로 싣지 않는다(APK 안에만 있다). muse_token도 없다.
+        응답에 따로 싣지 않는다(APK 안에만 있다). muse_token은 기본
+        제외 — 발급한 Muse가 폰을 명령하려면 필요하므로 로컬/관리자
+        호출에서 include_muse_token을 켰을 때만 돌려준다(공간 UI 경유
+        호출은 켜지 않아 웹뷰에 토큰이 가지 않는다).
         """
         fetch = fetch or _fetch_bytes
         manifest_url = manifest_url or UPDATE_MANIFEST_URL
@@ -1951,12 +1954,16 @@ class Relay:
             return {"ok": False, "error": "personalize_failed:"
                     + type(exc).__name__}
         version = str(payload.get("apk_version") or "latest")
-        return {"ok": True,
+        out = {"ok": True,
                 "filename": "nyangson-%s-personalized.apk" % version,
                 "apk_version": version,
                 "expires_at": result["expires_at"],
                 "expires_in": result["expires_in"],
                 "apk_base64": base64.b64encode(personalized).decode("ascii")}
+        if include_muse_token:
+            out["muse_token"] = result.get("muse_token")
+            out["pair_id"] = result.get("pair_id")
+        return out
 
     def _claim_rate_limited(self, client_ip):
         now = _now()
@@ -3301,7 +3308,10 @@ class Relay:
                 bind_password=(body.get("bind_password")
                                or payload.get("bind_password")),
                 bind_model=(body.get("bind_model")
-                            or payload.get("bind_model"))), None
+                            or payload.get("bind_model")),
+                include_muse_token=bool(
+                    body.get("include_muse_token")
+                    or payload.get("include_muse_token"))), None
         if action == "pairs_cleanup":
             return self.pairs_cleanup(), None
         if action == "autoupdate_check":
