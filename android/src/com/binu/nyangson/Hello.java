@@ -34,6 +34,7 @@ final class Hello {
         p.put("desired_on", Config.desiredOn(c));
         p.put("service_running", serviceRunning);
         p.put("device", deviceName());
+        p.put("device_fp_hash", DeviceFingerprint.hash(c));
         p.put("protocol_version", "1.0");
         p.put("e2e", !Config.rendezvousSecret(c).isEmpty());
         p.put("booster_included", BoosterBridge.INCLUDED);

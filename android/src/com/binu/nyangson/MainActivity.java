@@ -78,7 +78,11 @@ public class MainActivity extends Activity {
     private boolean pairingInProgress;
     private String pendingRendezvousUrl;
     private String pendingClaimSecret;
+    private String pendingBindPassword;
     private boolean skipNextConnectConfirm;
+    /** 내장 페어링 링크 확인은 이 화면 인스턴스에서 한 번만 한다.
+     *  onResume이 반복돼도 확인 다이얼로그가 중복으로 뜨지 않게 하는 가드. */
+    private boolean embeddedPairingChecked;
     private TextView auditList;
     private TextView blockedList;
     private EditText blockedInput;
@@ -241,6 +245,14 @@ public class MainActivity extends Activity {
         pairCard.addView(pairHelp);
 
         pairCard.addView(button("복사한 페어링 링크로 한 번에 연결", v -> connectFromClipboard()));
+        pairCard.addView(button("기기 코드 복사 (공간에서 키 심어진 APK 받을 때)", v -> {
+            ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm != null) {
+                cm.setPrimaryClip(ClipData.newPlainText(
+                        "nyangson-device", DeviceFingerprint.hash(this)));
+                showMessage("기기 코드를 복사했어요. 공간에 붙여넣으면 이 폰 전용 APK를 받아요.");
+            }
+        }));
 
         pairInput = new EditText(this);
         pairInput.setHint("페어링 링크를 여기에 통째로 붙여넣기");
@@ -827,6 +839,14 @@ public class MainActivity extends Activity {
      * 코드는 소모되지 않고 기존 연결도 그대로다.
      */
     private void connectParsed(PairingLink.Parsed parsed) {
+        connectParsed(parsed, false);
+    }
+
+    /**
+     * @param fromEmbedded APK 서명 블록에 심어진 링크에서 왔는가.
+     *        내장 링크 원문(코드·비밀)은 입력칸에 넣지 않고 바로 연결한다.
+     */
+    private void connectParsed(PairingLink.Parsed parsed, boolean fromEmbedded) {
         if (parsed.insecureRelay) {
             showMessage("http 릴레이 주소는 거부해요. https 페어링 링크를 다시 받아주세요.");
             return;
@@ -869,6 +889,9 @@ public class MainActivity extends Activity {
         if (parsed.claimSecret != null) {
             msg.append("\nE2E claim 링크예요: 토큰·비밀이 암호화 봉투로 와요.");
         }
+        if (fromEmbedded) {
+            msg.append("\n이 APK에 내장된 페어링 링크예요. 코드 복사·붙여넣기는 필요 없어요.");
+        }
         msg.append("\n\n본인이 Muse/공간에서 받은 링크가 맞을 때만 동의하세요. "
                 + "모르는 링크면 취소하세요.");
         dismissPairingConfirm();
@@ -880,9 +903,16 @@ public class MainActivity extends Activity {
                     pendingRendezvousUrl = parsed.rendezvousUrl;
                     pendingClaimSecret = parsed.claimSecret;
                     urlInput.setText(url);
-                    codeInput.setText(parsed.code);
                     skipNextConnectConfirm = true;
-                    connect();
+                    if (fromEmbedded) {
+                        // 내장 코드·비밀은 입력칸에 남기지 않는다.
+                        codeInput.setText("");
+                        pairInput.setText("");
+                        connect(url, parsed.code);
+                    } else {
+                        codeInput.setText(parsed.code);
+                        connect();
+                    }
                 })
                 .setNegativeButton("취소", (dialog, which) -> {
                     pairingConfirmDialog = null;
@@ -897,17 +927,98 @@ public class MainActivity extends Activity {
                 .show();
     }
 
+    /**
+     * 개인화 APK: 서명 블록에 심어진 페어링 링크가 있고 아직 페어링 전이면
+     * 확인 다이얼로그(동의 1탭)로 바로 진행한다. 이미 페어링됐으면 내장값을
+     * 무시한다(교체 금지). 이 화면 인스턴스에서 한 번만 확인하므로
+     * onResume 반복으로 다이얼로그가 중복으로 뜨지 않는다.
+     * 내장 링크 원문은 입력칸·로그에 노출하지 않는다.
+     *
+     * @return 내장 링크로 연결 확인을 시작했으면 true
+     */
+    private boolean maybeStartEmbeddedPairing() {
+        if (embeddedPairingChecked || pairingInProgress) return false;
+        if (pairingConfirmDialog != null && pairingConfirmDialog.isShowing()) {
+            return false;  // 링크 탭 등 다른 확인이 떠 있으면 그쪽이 먼저다
+        }
+        embeddedPairingChecked = true;
+        if (Config.configured(this)) return false;
+        String payload = EmbeddedPairing.read(this);
+        if (payload.isEmpty()) return false;
+        // 모델+비밀번호 바인딩(+기기 지문이 있으면 추가 바인딩):
+        // 내장값 {link, model, bind_salt, device_fp?}. 모델이 다르면
+        // 거부하고, 첫 실행에서 비밀번호를 입력해야만 인증한다.
+        // 유출된 APK를 딴 폰에 설치해도 비번 모르면 인증 불가.
+        // 비번 해시는 APK에 없고 릴레이가 솔트+해시로 검증한다.
+        final String link;
+        try {
+            JSONObject embedded = new JSONObject(payload);
+            link = embedded.optString("link", "");
+            String boundFp = embedded.optString("device_fp", "").trim()
+                    .toLowerCase(java.util.Locale.ROOT);
+            if (!boundFp.isEmpty()
+                    && !boundFp.equals(DeviceFingerprint.hash(this))) {
+                showMessage("이 APK는 다른 폰용으로 발급됐어요. 자동 인증하지 않아요. "
+                        + "이 폰 기기 코드 " + DeviceFingerprint.shortCode(this)
+                        + " 로 공간에서 다시 받아주세요.");
+                return false;
+            }
+            String boundModel = embedded.optString("model", "").trim();
+            String myModel = Build.MODEL == null ? "" : Build.MODEL.trim();
+            if (!boundModel.isEmpty() && !boundModel.equalsIgnoreCase(myModel)) {
+                showMessage("이 APK는 다른 모델(" + boundModel + ")용이에요. "
+                        + "자동 인증하지 않아요.");
+                return false;
+            }
+            if (embedded.optString("bind_salt", "").isEmpty()) {
+                showMessage("비밀번호 바인딩이 없는 APK예요. 공간에서 다시 받아주세요.");
+                return false;
+            }
+        } catch (Exception e) {
+            showMessage("내장 페어링 정보를 읽지 못했어요. 공간에서 다시 받아주세요.");
+            return false;
+        }
+        PairingLink.Parsed parsed = PairingLink.parse(link);
+        if (parsed == null || parsed.code == null) return false;
+        // 비밀번호 입력 다이얼로그: 맞을 때만 claim으로 간다.
+        EditText pwInput = new EditText(this);
+        pwInput.setHint("발급할 때 정한 비밀번호");
+        pwInput.setInputType(InputType.TYPE_CLASS_TEXT
+                | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        pwInput.setSingleLine(true);
+        dismissPairingConfirm();
+        pairingConfirmDialog = new AlertDialog.Builder(this)
+                .setTitle("냥손 연결 비밀번호")
+                .setMessage("이 APK를 받을 때 정한 비밀번호를 넣어주세요. "
+                        + "비밀번호를 모르면 인증되지 않아요.")
+                .setView(pwInput)
+                .setPositiveButton("연결", (dialog, which) -> {
+                    pairingConfirmDialog = null;
+                    pendingBindPassword = pwInput.getText().toString();
+                    connectParsed(parsed, true);
+                })
+                .setNegativeButton("취소", (dialog, which) -> {
+                    pairingConfirmDialog = null;
+                    showMessage("연결을 취소했어요.");
+                })
+                .setOnCancelListener(dialog -> pairingConfirmDialog = null)
+                .show();
+        return true;
+    }
+
     @Override
     protected void onResume() {
         super.onResume();
         handler.post(refresher);
         handlePairingIntent(getIntent());
+        boolean embeddedPairingStarted = maybeStartEmbeddedPairing();
         maybeRequestAudioPermission(getIntent());
         // 업데이트 후 실행/앱 열기 즉시 광고 패킷. 폴링이 시작되기 전에도
         // 관제가 새 버전·접근성 상태를 바로 읽는다.
         advertise(false);
         // 클립보드에 페어링 링크가 있으면 미리 채워둔다(연결은 버튼 한 번).
-        if (!Config.configured(this) && pairInput != null
+        // 내장 링크로 확인이 시작됐으면 클립보드 내용으로 덮지 않는다.
+        if (!embeddedPairingStarted && !Config.configured(this) && pairInput != null
                 && pairInput.getText().toString().trim().isEmpty()) {
             try {
                 ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
@@ -987,12 +1098,18 @@ public class MainActivity extends Activity {
     }
 
     private void connect() {
+        connect(urlInput.getText().toString().trim(),
+                codeInput.getText().toString().trim());
+    }
+
+    /** 코드가 입력칸에 없는 경로(내장 링크)도 같은 연결 절차를 탄다. */
+    private void connect(String urlRaw, String codeRaw) {
+        final String url = urlRaw == null ? "" : urlRaw.trim();
+        final String code = codeRaw == null ? "" : codeRaw.trim();
         if (pairingInProgress) {
             showMessage("페어링이 진행 중이에요. 잠시만 기다려주세요.");
             return;
         }
-        String url = urlInput.getText().toString().trim();
-        String code = codeInput.getText().toString().trim();
         if (url.isEmpty()) {
             showMessage("릴레이 URL을 넣어주세요.");
             return;
@@ -1034,7 +1151,7 @@ public class MainActivity extends Activity {
                     .setPositiveButton("동의하고 연결", (dialog, which) -> {
                         pairingConfirmDialog = null;
                         skipNextConnectConfirm = true;
-                        connect();
+                        connect(url, code);
                     })
                     .setNegativeButton("취소", (dialog, which) -> {
                         pairingConfirmDialog = null;
@@ -1054,10 +1171,13 @@ public class MainActivity extends Activity {
         String device = deviceName();
         String claimSecret = pendingClaimSecret;
         pendingClaimSecret = null;
+        String bindPassword = pendingBindPassword;
+        pendingBindPassword = null;
         new Thread(() -> {
             try {
                 RelayClient.ClaimResult claimed = RelayClient.claim(url, code, device,
-                        Config.appVersion(this), claimSecret);
+                        Config.appVersion(this), claimSecret,
+                        DeviceFingerprint.hash(this), bindPassword);
                 Config.savePairing(this, url, claimed.deviceToken, claimed.pairId,
                         claimed.rendezvousUrl != null
                                 ? claimed.rendezvousUrl : pendingRendezvousUrl,

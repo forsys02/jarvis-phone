@@ -55,9 +55,14 @@ API (JSON, Authorization: Bearer <token>):
   GET  /control/state              -> 관제 상태 카드용 lite 상태
                                       (관리자 토큰 필수)
   POST /control/action {action}    -> 관제 버튼 중계 허용목록만
-                                      (state/pair_new/pairs_cleanup/
-                                      autoupdate_check/rendezvous_publish).
-                                      pair_new 응답에서 muse_token은 제거
+                                      (state/pair_new/apk_personalized/
+                                      pairs_cleanup/autoupdate_check/
+                                      rendezvous_publish/media_*).
+                                      pair_new 응답에서 muse_token은 제거.
+                                      apk_personalized는 서명 MANIFEST의
+                                      공식 APK에 자기 페어링 링크를 서명
+                                      블록으로 심어 base64로 돌려준다
+                                      (각자 자기 릴레이에서만 발급)
   POST /pair/new {relay_url?, rendezvous_url?}
                                    -> {pair_id, code, muse_token, expires_at,
                                        pairing_link, pairing_text}  (one-tap pairing)
@@ -122,8 +127,8 @@ class _NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
 
-VERSION = "0.10.64"
-BLUEPRINT_VERSION = "0.10.73"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
+VERSION = "0.10.65"
+BLUEPRINT_VERSION = "0.10.74"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
 SPACE_VERSION = BLUEPRINT_VERSION  # 같은 값의 별칭
 PROTOCOL_VERSION = "1.0"  # APK-릴레이 규약. 메이저가 다르면 호환 불가
 UPDATE_MANIFEST_URL = os.environ.get(
@@ -255,6 +260,68 @@ def verify_manifest_signature(manifest, modulus=None, exponent=None,
     if not hmac.compare_digest(encoded, expected):
         return None
     return payload
+
+
+# ---- 개인화 APK (공간 배포 + 페어링 내장) ------------------------------
+# 관제 공간에서 "키 심어진 APK 받기"를 누르면 릴레이가 자기 페어링
+# 링크를 공식 APK 서명 블록 커스텀 쌍(ID "NYAN")에 심어 돌려준다.
+# 폰은 미연결 상태일 때만 내장 링크로 자동 연결 확인을 띄우므로
+# 최초 연동의 코드 복사·붙여넣기가 사라진다. 각자 자기 릴레이가
+# 자기 키를 심으므로 제작자 키가 공개 패키지에 들어가지 않는다.
+# 내장 코드는 1회용·1시간 만료다. 심어진 APK는 공유 금지.
+EMBEDDED_PAIRING_ID = 0x4E59414E  # "NYAN"
+EMBEDDED_PAIRING_TTL = 3600
+
+
+def personalize_apk_bytes(apk, pairing_link):
+    """서명 블록에 페어링 링크 쌍을 삽입한다. 재서명 불필요(v2/v3 유지)."""
+    import struct
+    value = pairing_link.encode("utf-8")
+    if not value or len(value) > 2048:
+        raise ValueError("pairing_link_too_long")
+    data = bytearray(apk)
+    eocd = data.rfind(b"PK\x05\x06")
+    if eocd < 0:
+        raise ValueError("apk_eocd_not_found")
+    cd_off = struct.unpack_from("<I", data, eocd + 16)[0]
+    if data[cd_off - 16:cd_off] != b"APK Sig Block 42":
+        raise ValueError("apk_sig_block_not_found")
+    size = struct.unpack_from("<Q", data, cd_off - 24)[0]
+    start = cd_off - 8 - size
+    if start < 0:
+        raise ValueError("apk_sig_block_bad")
+    pair = struct.pack("<QI", 4 + len(value), EMBEDDED_PAIRING_ID) + value
+    insert_at = cd_off - 24
+    new = data[:insert_at] + pair + data[insert_at:]
+    new_size = size + len(pair)
+    struct.pack_into("<Q", new, start, new_size)
+    struct.pack_into("<Q", new, cd_off + len(pair) - 24, new_size)
+    struct.pack_into("<I", new, eocd + len(pair) + 16, cd_off + len(pair))
+    return bytes(new)
+
+
+def read_embedded_pairing(apk):
+    """개인화 APK에서 내장 페어링 링크를 읽는다(테스트·진단용)."""
+    import struct
+    data = bytes(apk)
+    eocd = data.rfind(b"PK\x05\x06")
+    if eocd < 0:
+        return ""
+    cd_off = struct.unpack_from("<I", data, eocd + 16)[0]
+    if data[cd_off - 16:cd_off] != b"APK Sig Block 42":
+        return ""
+    size = struct.unpack_from("<Q", data, cd_off - 24)[0]
+    p = cd_off - 8 - size + 8
+    end = cd_off - 24
+    while p + 12 <= end:
+        pair_len = struct.unpack_from("<Q", data, p)[0]
+        pair_id = struct.unpack_from("<I", data, p + 8)[0]
+        if pair_len < 4 or p + 8 + pair_len > end:
+            return ""
+        if pair_id == EMBEDDED_PAIRING_ID:
+            return data[p + 12:p + 8 + pair_len].decode("utf-8", "replace")
+        p += 8 + pair_len
+    return ""
 
 
 # ---- ChaCha20-Poly1305 (RFC 8439, 순수 Python) -------------------------
@@ -860,7 +927,7 @@ CAPABILITIES = {
         "retention": "결과는 첫 조회에서 지우지 않고(관제+Muse 이중 조회) result_ttl(기본 3600초) 뒤 삭제. 완료 작업 기록 7일, 체크포인트 pending 24시간/decided 1시간 뒤 삭제, 만료 미claim 페어링 자동 삭제. snapshot 결과는 저장 전 카드번호·주민번호 패턴 마스킹",
     },
     "connection": {
-        "pairing": "pairing_link 한 번 탭/복사로 자동 연결, URL·코드 따로 입력 없음. 코드는 expires_at/expires_in 기준 10분·1회용: 관제판은 발급 즉시 유효기간 10분·남은 m:ss·만료 시각을 1초마다 갱신해 보여주고, 활성화(claim)되지 않은 채 만료되면 링크·코드·연결/복사 버튼·QR을 화면과 공간 상태에서 아예 제거해(공간 0, 복사·탭 불가) 다시 발급받게 한다. 새로고침·재방문 때도 만료 코드는 복원 금지. 활성화 완료된 페어링은 만료 표시 대상이 아니고 연결 상태 유지",
+        "pairing": "공간 배포+내장 페어링: 관제 공간에서 키 심어진 APK 받기(apk_personalized)를 누르면 릴레이가 서명 MANIFEST 공식 APK(sha256 검증)에 자기 페어링 링크를 서명 블록 NYAN 쌍으로 심어 준다. 설치 후 앱을 열면 미연결일 때만 자동 연결 확인(동의 1탭)이 떠 코드 복사·붙여넣기가 없다. 내장 코드는 1회용·1시간 만료, 심어진 APK 공유 금지, 이미 페어링된 폰은 내장값 무시. 기존 pairing_link 한 번 탭/복사로 자동 연결, URL·코드 따로 입력 없음. 코드는 expires_at/expires_in 기준 10분·1회용: 관제판은 발급 즉시 유효기간 10분·남은 m:ss·만료 시각을 1초마다 갱신해 보여주고, 활성화(claim)되지 않은 채 만료되면 링크·코드·연결/복사 버튼·QR을 화면과 공간 상태에서 아예 제거해(공간 0, 복사·탭 불가) 다시 발급받게 한다. 새로고침·재방문 때도 만료 코드는 복원 금지. 활성화 완료된 페어링은 만료 표시 대상이 아니고 연결 상태 유지",
         "rendezvous": "기본 운용은 퀵터널+랑데부 비콘: VM 리셋·터널 주소 변경 시 폰이 제작자 운영 랑데부 비콘 공개 저장소(Firebase RTDB nyangson-board)에서 자기 칸의 서명+AES-GCM 암호화 비콘을 읽어 검증 후 재페어링·탭 없이 주소만 교체한다. 비콘 저장소는 비콘만 중계하고 작업·결과 데이터는 폰↔릴레이 직접 가며, 비콘은 암호문이라 비콘 저장소 운영자도 릴레이 주소를 못 본다. 페어링마다 익명 계정으로 자기 칸에만 쓰고 가입·도메인은 필요 없다. health.board와 status devices[].rendezvous_url/board_published_at로 송출 상태를 확인하고, 미아 찾기 게시판 원칙: 감독자와 분리된 광고 루프가 10분마다 비콘을 확실히 재송출하고 게시판을 다시 읽어 확인하며, 감독자가 pending에 멈춰도 상태 파일의 새 주소가 닿으면 그 주소를 광고한다. 읽는 쪽(폰/관제)은 내부 기록보다 게시판 광고를 진실 원본으로 삼고, 관제는 기록 주소 실패 시 광고에서 서명 검증 후 새 주소를 찾아 조회한다. 주소가 바뀌면 POST /rendezvous/pointer(관리자)로 즉시 재송출, POST /rendezvous/publish(관리자)는 전체 재송출(keepalive용)다",
         "control_ui": "얇은 껍데기 방식: 관제 UI 본체는 릴레이 내장(GET /control/ui, UI 버전=릴레이 버전)이고 Space는 껍데기만 남긴다. iframe 금지(Space 웹뷰에서 blob iframe 본문이 빈 화면이 되는 실측): 껍데기는 소스 번들(docs/control-shell-reference.tsx+docs/control-shell-backend-reference.ts, MANIFEST control_shell_sha256/control_backend_sha256 해시 검증 후 그대로 복사, 백엔드 손구현·상태 미러·캐시 금지) 절차 그대로 백엔드가 토큰 없이 로컬 관제 포트(127.0.0.1:8788, 터널 미연결)에서 라이브로 UI를 받아 정적 카드를 같은 문서에 직접 넣고, window.__nyangsonControlBridge로 POST /control/action(state/pair_new/pairs_cleanup/autoupdate_check/rendezvous_publish/media_*/media_status 허용목록, pair_new 응답 muse_token 제거)을 중계하며, 스크립트는 blob URL script로 실행하고 준비 신호(__nyangsonControlReady)가 없으면 확인 실패 카드로 닫는다. 상태는 GET /control/state. 본 포트(터널)에서는 관리자 토큰 필수, 로컬 관제 포트에서는 토큰 없음. 관제 포트를 터널에 연결 금지. 릴레이 자동 업데이트 한 번이면 관제 UI도 같이 새것이 되므로 UI만 바뀌면 공간을 다시 만들지 않는다. 껍데기는 space_version이 바뀔 때만 갱신하고, 릴레이가 죽으면 껍데기는 확인 실패로만 끝내지 않고 'keepalive 크론(nyangson-keepalive, 1분) 설치했나요?'라고 묻고, 백엔드가 크론 정의 사본으로 확인한 설치 상태와 Muse에게 그대로 보낼 설치 복사 문구·복사 버튼(문구 자체도 바로 복사 가능하게 표시)을 함께 띄운다. 릴레이가 살아 있어도 크론이 없거나 꺼져 있으면 같은 설치 안내를 펼치고, 정상이면 keepalive 크론 ✓ 칩만 표시한다",
         "update_check": "구성요소별 대조: 앱 표시 버전 vs MANIFEST apk_version, health relay_version vs MANIFEST relay_version, 껍데기 안내 버전 vs MANIFEST space_version. 관제 UI 버전은 릴레이 버전과 같아 따로 대조하지 않는다. 숫자 동일 여부는 보지 않는다. 관제는 열 때와 보이는 동안 30초마다 /control/state+MANIFEST를 다시 읽어 저장 기록이 아니라 지금 값을 보여주고, 조회 실패 시 기록 시각을 붙여 흐리게 표시한다",
@@ -1734,19 +1801,24 @@ class Relay:
                 and len(url) <= 2048 and not any(c.isspace() for c in url)
                 and not _is_placeholder_url(url))
 
-    def pair_new(self, relay_url=None, rendezvous_url=None):
+    def pair_new(self, relay_url=None, rendezvous_url=None, ttl_seconds=None,
+                 device_fp_hash=None, bind_password=None, bind_model=None):
         rendezvous = (rendezvous_url
                       or os.environ.get("RELAY_RENDEZVOUS_URL") or "").strip().rstrip("/")
         if rendezvous and not self._valid_https_url(rendezvous):
             rendezvous = ""  # bad pointer URL: pairing still works, no auto-reconnect
         code = "%08d" % secrets.randbelow(100_000_000)
+        bind_salt = secrets.token_hex(16) if bind_password else None
+        bind_pw_hash = (_hash(bind_salt + "|" + str(bind_password))
+                        if bind_password else None)
         muse_token = secrets.token_urlsafe(32)
         # 일회성 pairing_secret: pairing_link의 &s= 로만 전달하고
         # 해시만 저장한다. claim 응답 E2E 암호화 키 재료다.
         pairing_secret = secrets.token_urlsafe(32)
         pair_id = uuid.uuid4().hex
         created_at = _now()
-        expires_at = created_at + self.pair_ttl
+        ttl = self.pair_ttl if ttl_seconds is None else max(60, min(int(ttl_seconds), 86400))
+        expires_at = created_at + ttl
         with self.store.lock:
             self.store.data["pairs"][pair_id] = {
                 "pair_id": pair_id,
@@ -1760,6 +1832,17 @@ class Relay:
                 "rendezvous_seq": 0,
                 "created_at": created_at,
                 "pairing_secret_hash": _hash(pairing_secret),
+                # 기기 바인딩: 대상 폰 지문 해시가 있으면 그 폰만 claim 가능.
+                "device_fp_hash": (device_fp_hash
+                                   if device_fp_hash and re.fullmatch(
+                                       r"[0-9a-f]{64}", device_fp_hash)
+                                   else None),
+                # 모델+비밀번호 바인딩: 비번 원문은 저장하지 않고
+                # 솔트+해시 검증자만 둔다. APK에는 솔트·모델만 심는다.
+                "bind_salt": bind_salt,
+                "bind_pw_hash": bind_pw_hash,
+                "bind_model": (str(bind_model)[:64].strip()
+                               if bind_model else None),
             }
             self.store.data["last_pair_created_at"] = created_at
             # v3 비콘 비밀은 페어링 생성 때 만들어 비밀 파일에만 둔다.
@@ -1802,6 +1885,79 @@ class Relay:
             result["pairing_link_error"] = "public_url_unknown_or_not_https"
         return result
 
+
+    def apk_personalized(self, relay_url=None, rendezvous_url=None,
+                         fetch=None, manifest_url=None,
+                         device_fp_hash=None, bind_password=None,
+                         bind_model=None):
+        """공식 APK에 자기 페어링 링크를 심어 base64로 돌려준다.
+
+        MANIFEST 서명 검증 + APK sha256 일치가 게이트다. 페어링 코드는
+        응답에 따로 싣지 않는다(APK 안에만 있다). muse_token도 없다.
+        """
+        fetch = fetch or _fetch_bytes
+        manifest_url = manifest_url or UPDATE_MANIFEST_URL
+        try:
+            manifest = json.loads(fetch(manifest_url, 64 * 1024)
+                                  .decode("utf-8"))
+        except Exception as exc:
+            return {"ok": False, "error": "manifest_fetch_failed:"
+                    + type(exc).__name__}
+        payload = verify_manifest_signature(manifest)
+        if payload is None:
+            return {"ok": False, "error": "manifest_signature_invalid"}
+        apk_url = urljoin(manifest_url, str(payload.get("apk_url") or ""))
+        want = str(payload.get("sha256") or "").lower()
+        if not SelfUpdater._url_allowed(apk_url, manifest_url) \
+                or not re.fullmatch(r"[0-9a-f]{64}", want):
+            return {"ok": False, "error": "manifest_apk_missing"}
+        try:
+            apk = fetch(apk_url, 16 * 1024 * 1024)
+        except Exception as exc:
+            return {"ok": False, "error": "apk_fetch_failed:"
+                    + type(exc).__name__}
+        if hashlib.sha256(apk).hexdigest() != want:
+            return {"ok": False, "error": "apk_hash_mismatch"}
+        fp = str(device_fp_hash or "").lower()
+        if fp and not re.fullmatch(r"[0-9a-f]{64}", fp):
+            fp = ""
+        # 모델+비밀번호 바인딩 필수: 유출돼도 비번 모르면 인증 불가.
+        # 기기 지문 해시는 있으면 추가 바인딩(더 강함).
+        if not bind_password or len(str(bind_password)) < 4:
+            return {"ok": False, "error": "bind_password_required"}
+        model = str(bind_model or "")[:64].strip()
+        result = self.pair_new(relay_url, rendezvous_url,
+                               ttl_seconds=EMBEDDED_PAIRING_TTL,
+                               device_fp_hash=fp or None,
+                               bind_password=str(bind_password),
+                               bind_model=model or None)
+        link = result.get("pairing_link")
+        if not link:
+            return {"ok": False,
+                    "error": result.get("pairing_link_error")
+                    or "pairing_link_missing"}
+        try:
+            # 비번 해시는 APK에 넣지 않는다(추출해 그대로 보내는 우회 방지).
+            # 솔트·모델만 심고, 비번은 첫 실행 입력값을 릴레이가 검증한다.
+            with self.store.lock:
+                salt = self.store.data["pairs"][result["pair_id"]].get(
+                    "bind_salt")
+            embedded = json.dumps(
+                {"v": 1, "link": link, "device_fp": fp or None,
+                 "model": model or None, "bind_salt": salt},
+                separators=(",", ":"))
+            personalized = personalize_apk_bytes(apk, embedded)
+        except Exception as exc:
+            return {"ok": False, "error": "personalize_failed:"
+                    + type(exc).__name__}
+        version = str(payload.get("apk_version") or "latest")
+        return {"ok": True,
+                "filename": "nyangson-%s-personalized.apk" % version,
+                "apk_version": version,
+                "expires_at": result["expires_at"],
+                "expires_in": result["expires_in"],
+                "apk_base64": base64.b64encode(personalized).decode("ascii")}
+
     def _claim_rate_limited(self, client_ip):
         now = _now()
         fails = [t for t in self._claim_failures.get(client_ip, [])
@@ -1813,7 +1969,7 @@ class Relay:
         self._claim_failures.setdefault(client_ip, []).append(_now())
 
     def pair_claim(self, code, device, client_ip="unknown", apk_version=None,
-                   e2e_claim=False):
+                   e2e_claim=False, device_fp_hash=None, bind_password=None):
         if not code or not device:
             return None, (400, "code_and_device_required")
         if self._claim_rate_limited(client_ip):
@@ -1829,6 +1985,18 @@ class Relay:
                 if _now() > pair["code_expires_at"]:
                     self._claim_failed(client_ip)
                     return None, (410, "code_expired")
+                if pair.get("bind_pw_hash"):
+                    proof = _hash(pair.get("bind_salt", "") + "|"
+                                  + str(bind_password or ""))
+                    if not hmac.compare_digest(pair["bind_pw_hash"], proof):
+                        self._claim_failed(client_ip)
+                        return None, (403, "bind_password_mismatch")
+                bound_fp = pair.get("device_fp_hash")
+                if bound_fp and not hmac.compare_digest(
+                        bound_fp, str(device_fp_hash or "").lower()):
+                    # 다른 폰에서 유출 APK로 인증 시도: 코드 소모 없이 거부.
+                    self._claim_failed(client_ip)
+                    return None, (403, "device_mismatch")
                 pairing_secret_hash = pair.get("pairing_secret_hash")
                 if e2e_claim and not pairing_secret_hash:
                     # 평문 폴백 금지: 옛 페어링은 새 코드로 다시 발급한다.
@@ -2685,6 +2853,9 @@ class Relay:
             device = str(body.get("device") or "")[:80].strip()
             if device:
                 pair["device"] = device
+            fp = str(body.get("device_fp_hash") or "").lower()
+            if re.fullmatch(r"[0-9a-f]{64}", fp):
+                pair["device_fp_hash"] = fp
             protocol = str(body.get("protocol_version") or "")[:16].strip()
             if protocol:
                 pair["protocol_version"] = protocol
@@ -2708,6 +2879,7 @@ class Relay:
                 "service_running": pair.get("service_running"),
                 "last_seen_at": pair.get("last_seen_at"),
                 "hello_at": pair.get("hello_at"),
+                "device_fp_hash": pair.get("device_fp_hash"),
                 "rendezvous_url": pair.get("rendezvous_url"),
                 "board_published_at": pair.get("board_published_at"),
             }
@@ -2822,6 +2994,11 @@ class Relay:
             "busy": bool(latest.get("busy")),
             "busy_since": latest.get("busy_since"),
             "hello_at": latest.get("hello_at"),
+            # 관제에서 키 심어진 APK 대상 폰 선택용(관리자 상태에만).
+            "devices": [{"device": d.get("device"),
+                         "online": d.get("online"),
+                         "device_fp_hash": d.get("device_fp_hash")}
+                        for d in devices if d.get("device_fp_hash")],
         }
 
     # ---- pairing revoke / rotate / list / cleanup ---------------------
@@ -3115,6 +3292,16 @@ class Relay:
             result = {k: v for k, v in result.items()
                       if k not in ("muse_token", "pair_id")}
             return result, None
+        if action == "apk_personalized":
+            payload = body.get("payload") or {}
+            return self.apk_personalized(
+                body.get("relay_url"), body.get("rendezvous_url"),
+                device_fp_hash=(body.get("device_fp_hash")
+                                or payload.get("device_fp_hash")),
+                bind_password=(body.get("bind_password")
+                               or payload.get("bind_password")),
+                bind_model=(body.get("bind_model")
+                            or payload.get("bind_model"))), None
         if action == "pairs_cleanup":
             return self.pairs_cleanup(), None
         if action == "autoupdate_check":
@@ -3350,7 +3537,7 @@ class Relay:
 # 포트에서는 관리자 토큰 Bearer 필수(터널 너머 요청도 루프백으로 보임),
 # 공간 전용 로컬 포트(127.0.0.1:8788, 터널 미연결)에서는 토큰 없이
 # 열린다(공간 샌드박스가 토큰 파일을 못 읽음, 2026-12-25).
-CONTROL_ACTIONS = ("state", "pair_new", "pairs_cleanup",
+CONTROL_ACTIONS = ("state", "pair_new", "apk_personalized", "pairs_cleanup",
                    "autoupdate_check", "rendezvous_publish",
                    "media_status", *MEDIA_ACTIONS)
 CONTROL_UI_HTML = """<!doctype html>
@@ -3463,8 +3650,8 @@ box-shadow:0 8px 22px var(--accent-glow),inset 0 1px 0 rgba(255,255,255,.45)}
 </div>
 <div class="muted" id="quickMsg" style="margin-top:8px"></div></section>
 <section class="card t-blue"><h2><span class="ic blue">🔗</span>한 번에 연결</h2>
-<div id="pairArea"><button class="primary" id="pairNew" type="button">페어링 코드 발급</button></div>
-<div class="muted" style="margin-top:8px">폰에서 링크를 열면 냥손이 자동 연결돼요. 코드는 10분·1회용이에요.</div>
+<div id="pairArea"><div class="row"><select id="apkDevice" style="max-width:100%;padding:10px;border-radius:12px"></select><button class="primary" id="apkPersonalized" type="button">키 심어진 APK 받기</button><button id="pairNew" type="button">페어링 코드 발급</button></div><input id="apkDeviceFp" placeholder="새 폰이면 냥손 앱 [기기 코드 복사]로 복사한 코드를 붙여넣기 (선택, 더 강함)" style="width:100%;margin-top:8px;padding:10px;border-radius:12px;box-sizing:border-box"><input id="apkBindPassword" type="password" placeholder="연결 비밀번호 정하기 (설치 후 첫 실행에서 입력)" style="width:100%;margin-top:8px;padding:10px;border-radius:12px;box-sizing:border-box"><div class="muted" id="apkMsg" style="margin-top:8px"></div></div>
+<div class="muted" style="margin-top:8px">키 심어진 APK를 설치하고 앱을 열면 코드 입력 없이 자동 연결돼요(1시간·1회용, 공유 금지). 코드 발급은 폴백이에요.</div>
 </section>
 <section class="card t-purple"><h2><span class="ic purple">🛠</span>관리</h2><div class="row">
 <button id="upd" type="button">업데이트 확인</button>
@@ -3531,8 +3718,18 @@ document.getElementById("theme").onclick=function(){
 window.__nyangsonSetTheme=setTheme;
 function esc(s){return String(s==null?"":s).replace(/[&<>"]/g,function(c){
   return{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c];});}
+function renderDeviceOptions(st){
+  var sel=document.getElementById("apkDevice");if(!sel||!st)return;
+  var devices=(st.device_summary||{}).devices||[];
+  var current=sel.value;
+  sel.innerHTML=devices.length?devices.map(function(d){
+    return '<option value="'+esc(d.device_fp_hash)+'">'+
+      esc(d.device||"폰")+(d.online?" (온라인)":"")+'</option>';}).join("")
+    :'<option value="">등록된 폰 없음 — 새 폰 기기 코드 입력</option>';
+  if(current)sel.value=current;
+}
 function render(st){
-  lastState=st;
+  lastState=st;renderDeviceOptions(st);
   var online=st.online_devices||0,ds=st.device_summary||{};
   document.getElementById("dot").className="dot"+(online?" on":"");
   document.getElementById("title").textContent=online?
@@ -3602,8 +3799,10 @@ function clearPair(msg){
   pair=null;if(pairTimer)clearInterval(pairTimer);pairTimer=null;
   document.getElementById("pairArea").innerHTML=
     (msg?'<div style="margin-bottom:8px">'+esc(msg)+"</div>":"")+
-    '<button class="primary" id="pairNew" type="button">페어링 코드 발급</button>';
+    '<div class="row"><select id="apkDevice" style="max-width:100%;padding:10px;border-radius:12px"></select><button class="primary" id="apkPersonalized" type="button">키 심어진 APK 받기</button><button id="pairNew" type="button">페어링 코드 발급</button></div><input id="apkDeviceFp" placeholder="새 폰이면 냥손 앱 [기기 코드 복사]로 복사한 코드를 붙여넣기 (선택, 더 강함)" style="width:100%;margin-top:8px;padding:10px;border-radius:12px;box-sizing:border-box"><input id="apkBindPassword" type="password" placeholder="연결 비밀번호 정하기 (설치 후 첫 실행에서 입력)" style="width:100%;margin-top:8px;padding:10px;border-radius:12px;box-sizing:border-box"><div class="muted" id="apkMsg" style="margin-top:8px"></div>';
+  renderDeviceOptions(lastState);
   document.getElementById("pairNew").onclick=issuePair;
+  document.getElementById("apkPersonalized").onclick=downloadPersonalizedApk;
 }
 var MEDIA_LABELS={media_play_pause:"재생/일시정지",media_play:"재생",
   media_pause:"일시정지",media_next:"다음곡",media_previous:"이전곡",
@@ -3734,6 +3933,42 @@ function issuePair(){
   });
 }
 document.getElementById("pairNew").onclick=issuePair;
+function downloadPersonalizedApk(){
+  var btn=document.getElementById("apkPersonalized");btn.disabled=true;
+  var msg=document.getElementById("apkMsg");if(msg)msg.textContent="APK 만드는 중…";
+  var sel=document.getElementById("apkDevice");
+  var manual=(document.getElementById("apkDeviceFp")||{}).value||"";
+  var fp=(manual.trim()||(sel?sel.value:"")).toLowerCase();
+  if(fp&&!/^[0-9a-f]{64}$/.test(fp)){
+    if(msg)msg.textContent="기기 코드 형식이 달라요. 냥손 앱에서 복사한 코드를 그대로 붙여넣어 주세요.";
+    btn.disabled=false;return;}
+  var pw=(document.getElementById("apkBindPassword")||{}).value||"";
+  if(pw.length<4){
+    if(msg)msg.textContent="연결 비밀번호를 4자 이상 정해주세요. 딴 폰에 설치돼도 비번 모르면 인증 안 돼요.";
+    btn.disabled=false;return;}
+  // 웹뷰 UA에서 모델만 뽑는다(기기 고유값은 웹뷰에서 못 가져온다).
+  var ua=navigator.userAgent||"",model="";
+  var mm=ua.match(/Android [^;]+;\\s*([^;)]+?)(?:\\s+Build\\/|;|\\))/);
+  if(mm)model=mm[1].trim();
+  bridge("apk_personalized",{device_fp_hash:fp||null,
+    bind_password:pw,bind_model:model||null}).then(function(r){
+    if(!r.ok||!r.apk_base64)throw new Error(r.error||"apk_failed");
+    var bin=atob(r.apk_base64),bytes=new Uint8Array(bin.length);
+    for(var i=0;i<bin.length;i++)bytes[i]=bin.charCodeAt(i);
+    var url=URL.createObjectURL(new Blob([bytes],
+      {type:"application/vnd.android.package-archive"}));
+    var a=document.createElement("a");a.href=url;
+    a.download=r.filename||"nyangson-personalized.apk";
+    document.body.appendChild(a);a.click();a.remove();
+    setTimeout(function(){URL.revokeObjectURL(url);},60000);
+    if(msg)msg.textContent="받았어요 — 1시간 안에 설치하고 앱을 열어주세요. 이 파일은 공유하지 마세요.";
+    btn.disabled=false;refresh();
+  }).catch(function(e){
+    if(msg)msg.textContent="받기 실패: "+e.message;
+    btn.disabled=false;
+  });
+}
+document.getElementById("apkPersonalized").onclick=downloadPersonalizedApk;
 function copyText(text,btn){
   function done(){var o=btn.textContent;btn.textContent="✓ 복사됐어요";
     setTimeout(function(){btn.textContent=o;},1500);}
@@ -4283,7 +4518,9 @@ def make_handler(relay: Relay, local_control=False):
                     body.get("code"), body.get("device"),
                     self.client_address[0],
                     self.headers.get("X-Nyangson-Version"),
-                    e2e_claim=body.get("e2e_claim") in (1, True, "1"))
+                    e2e_claim=body.get("e2e_claim") in (1, True, "1"),
+                    device_fp_hash=body.get("device_fp_hash"),
+                    bind_password=body.get("bind_password"))
                 return self._send(err[0], {"error": err[1]}) if err else self._send(200, result)
             if path == "/hello":
                 pair = relay.pair_for_device(self._token())

@@ -72,6 +72,74 @@ class RelayTest(unittest.TestCase):
             r"%2Fphone-relay&code=" + created["code"] + r"&s=[A-Za-z0-9_-]+$")
         self.assertIn(created["pairing_link"], created["pairing_text"])
 
+    def test_personalize_apk_round_trip(self):
+        apk_path = os.path.join(os.path.dirname(__file__), "..", "docs",
+                                "nyangson-0.11.21.apk")
+        if not os.path.exists(apk_path):
+            self.skipTest("base apk missing")
+        apk = open(apk_path, "rb").read()
+        link = "nyangson://pair?relay=https%3A%2F%2Fr.example.org&code=12345678&s=abc"
+        out = relay_mod.personalize_apk_bytes(apk, link)
+        self.assertEqual(relay_mod.read_embedded_pairing(out), link)
+        self.assertEqual(relay_mod.read_embedded_pairing(apk), "")
+
+    def test_apk_personalized_embeds_own_pairing(self):
+        apk_path = os.path.join(os.path.dirname(__file__), "..", "docs",
+                                "nyangson-0.11.21.apk")
+        if not os.path.exists(apk_path):
+            self.skipTest("base apk missing")
+        apk = open(apk_path, "rb").read()
+        manifest = {"apk_url": "nyangson-0.11.21.apk",
+                    "apk_version": "0.11.21",
+                    "sha256": hashlib.sha256(apk).hexdigest()}
+        def fake_fetch(url, max_bytes, timeout=15):
+            return json.dumps(manifest).encode() if url.endswith("MANIFEST.json") else apk
+        with unittest.mock.patch.object(
+                relay_mod, "verify_manifest_signature",
+                return_value=manifest):
+            result = self.relay.apk_personalized(
+                "https://relay.lhr.life/phone-relay", fetch=fake_fetch,
+                device_fp_hash="a" * 64,
+                bind_password="test-pass-1234", bind_model="SM-TEST",
+                manifest_url="https://example.github.io/jarvis-phone/MANIFEST.json")
+        self.assertTrue(result["ok"], result)
+        self.assertNotIn("code", result)
+        self.assertNotIn("muse_token", result)
+        self.assertNotIn("pairing_link", result)
+        embedded = json.loads(relay_mod.read_embedded_pairing(
+            base64.b64decode(result["apk_base64"])))
+        self.assertIn("nyangson://pair?relay=", embedded["link"])
+        self.assertEqual(embedded["device_fp"], "a" * 64)
+        self.assertEqual(embedded["model"], "SM-TEST")
+        self.assertTrue(embedded["bind_salt"])
+        self.assertNotIn("test-pass-1234", json.dumps(embedded))
+        # 기기 바인딩 없이는 발급 거부
+        with unittest.mock.patch.object(
+                relay_mod, "verify_manifest_signature",
+                return_value=manifest):
+            denied = self.relay.apk_personalized(
+                "https://relay.lhr.life/phone-relay", fetch=fake_fetch,
+                manifest_url="https://example.github.io/jarvis-phone/MANIFEST.json")
+        self.assertEqual(denied["error"], "bind_password_required")
+        self.assertGreater(result["expires_in"], 3000)
+        # 다른 폰 지문으로는 claim 거부, 맞는 폰만 통과
+        code = embedded["link"].split("code=")[1].split("&")[0]
+        claimed, err = self.relay.pair_claim(
+            code, "other-phone", device_fp_hash="b" * 64,
+            bind_password="test-pass-1234")
+        self.assertIsNone(claimed)
+        self.assertEqual(err[1], "device_mismatch")
+        claimed, err = self.relay.pair_claim(
+            code, "target-phone", device_fp_hash="a" * 64,
+            bind_password="wrong-pass")
+        self.assertIsNone(claimed)
+        self.assertEqual(err[1], "bind_password_mismatch")
+        claimed, err = self.relay.pair_claim(
+            code, "target-phone", device_fp_hash="a" * 64,
+            bind_password="test-pass-1234")
+        self.assertIsNone(err)
+        self.assertIn("device_token", claimed)
+
     def test_pair_new_fills_current_public_url(self):
         # 관제판이 relay_url 없이 발급해도 현재 공개 주소로 링크가 나와야 한다.
         self.relay.store.data["public_url"] = "https://cur.lhr.life/phone-relay"
@@ -109,12 +177,12 @@ class RelayTest(unittest.TestCase):
             self.relay.admin_token = None
         self.assertEqual(status, 200)
         self.assertTrue(body["ok"])
-        self.assertEqual(body["version"], "0.10.64")
-        self.assertEqual(body["blueprint_version"], "0.10.73")
-        self.assertEqual(body["space_prompt_version"], "0.10.73")
+        self.assertEqual(body["version"], "0.10.65")
+        self.assertEqual(body["blueprint_version"], "0.10.74")
+        self.assertEqual(body["space_prompt_version"], "0.10.74")
         self.assertTrue(body["update_manifest_url"].endswith("/MANIFEST.json"))
         cap = body["capabilities"]
-        self.assertEqual(cap["catalog_version"], "0.10.73")
+        self.assertEqual(cap["catalog_version"], "0.10.74")
         for group in ("screen", "system", "routines"):
             self.assertIn(group, cap)
         self.assertIn("search", cap["screen"])

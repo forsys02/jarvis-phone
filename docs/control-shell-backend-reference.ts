@@ -44,6 +44,7 @@ export type NyangsonControlBackendDeps = {
 const CONTROL_ACTIONS = [
   "state",
   "pair_new",
+  "apk_personalized",
   "pairs_cleanup",
   "autoupdate_check",
   "rendezvous_publish",

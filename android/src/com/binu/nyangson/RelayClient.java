@@ -148,6 +148,13 @@ final class RelayClient {
     static ClaimResult claim(String relayUrl, String code, String device,
                              String appVersion, String claimSecret)
             throws Exception {
+        return claim(relayUrl, code, device, appVersion, claimSecret, null, null);
+    }
+
+    static ClaimResult claim(String relayUrl, String code, String device,
+                             String appVersion, String claimSecret,
+                             String deviceFpHash, String bindPassword)
+            throws Exception {
         // 페어링 코드는 https 릴레이에만 보낸다. http면 코드가 평문으로 샌다.
         if (!PairingLink.isHttpsUrl(relayUrl)) {
             throw new IllegalArgumentException("relay_url_must_be_https");
@@ -157,6 +164,13 @@ final class RelayClient {
         payload.put("code", code.trim());
         payload.put("device", device);
         if (e2eClaim) payload.put("e2e_claim", 1);
+        if (deviceFpHash != null && !deviceFpHash.isEmpty()) {
+            payload.put("device_fp_hash", deviceFpHash);
+        }
+        if (bindPassword != null && !bindPassword.isEmpty()) {
+            // https 릴레이로만 보낸다(위 https 검증). 릴레이는 해시만 대조.
+            payload.put("bind_password", bindPassword);
+        }
         HttpURLConnection conn = openRaw(normalize(relayUrl) + "/pair/claim",
                 "POST", null, appVersion);
         writeJson(conn, payload);
