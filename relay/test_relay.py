@@ -211,7 +211,7 @@ class RelayTest(unittest.TestCase):
             self.relay.admin_token = None
         self.assertEqual(status, 200)
         self.assertTrue(body["ok"])
-        self.assertEqual(body["version"], "0.10.67")
+        self.assertEqual(body["version"], "0.10.68")
         self.assertEqual(body["blueprint_version"], "0.10.74")
         self.assertEqual(body["space_prompt_version"], "0.10.74")
         self.assertTrue(body["update_manifest_url"].endswith("/MANIFEST.json"))
@@ -389,7 +389,11 @@ class RelayTest(unittest.TestCase):
             self.assertIn("mediaPlayPause", ui["html"])
             # 빠른실행 실패 표시는 10초 안에 끝난다. 중첩 타임아웃은
             # 안쪽일수록 짧게: 릴레이 5초 < 껍데기 6.5초 < UI 8.5초.
-            self.assertIn("bridge(action,{},8500)", ui["html"])
+            self.assertIn("8500).then", ui["html"])
+            self.assertIn("quickScreenOff", ui["html"])
+            self.assertIn("quickAudioTts", ui["html"])
+            self.assertIn("비콘 재송출 안 됐어요", ui["html"])
+            self.assertNotIn('bridge(action).then(function(){el.textContent=msg', ui["html"])
             self.assertIn("media_status", ui["html"])
             self.assertIn("10초 안에 응답이 없어요", ui["html"])
             for action in relay_mod.MEDIA_ACTIONS:
@@ -423,6 +427,10 @@ class RelayTest(unittest.TestCase):
                 # bad_observe: null로 죽던 실측 버그 회귀 방지.
                 self.assertEqual(nxt["observe"], "none")
                 self.assertNotIn("target_package", nxt)
+                call(self.base, "POST", "/tasks/%s/result" % nxt["id"],
+                     {"ok": True, "result": {"ok": True, "steps": [
+                         {"action": action, "ok": True}]}},
+                     token=device)
             # 모르는 미디어 액션은 거부한다.
             status, err = call(self.base, "POST", "/control/action",
                                {"action": "media_eject"},
@@ -474,6 +482,13 @@ class RelayTest(unittest.TestCase):
             self.assertEqual(status, 200)
             self.assertEqual(mstat["status"], "done")
             self.assertEqual(mstat["action"], "media_next")
+            # 직접 호출 {task_id}도 허용
+            status, mstat2 = call(
+                self.base, "POST", "/control/action",
+                {"action": "media_status", "task_id": result["task_id"],
+                 "wait_seconds": 0}, token="admin-test")
+            self.assertEqual(status, 200)
+            self.assertEqual(mstat2["status"], "done")
             self.assertTrue(mstat["result"]["steps"][0]["verified"])
             # 미디어 batch가 아닌 작업은 관제 포트로 읽지 못한다.
             status, err = call(

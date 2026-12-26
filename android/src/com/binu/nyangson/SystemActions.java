@@ -205,6 +205,16 @@ final class SystemActions {
             return out.put("verified", true)
                     .put("music_active_after", false);
         }
+        // 다음/이전/감기는 활성 세션 없으면 의미가 없어 재생앱 폴백으로
+        // 5초씩 끌지 않고 빠르게 정직하게 실패한다(큐 쌓임 방지).
+        if (!before && ("media_next".equals(action)
+                || "media_previous".equals(action)
+                || "media_fast_forward".equals(action)
+                || "media_rewind".equals(action))) {
+            return out.put("verified", false)
+                    .put("error", "no_active_media_session")
+                    .put("music_active_after", false);
+        }
         try {
             return mediaViaPlayer(ctx, action, before);
         } catch (Exception e) {
@@ -268,7 +278,7 @@ final class SystemActions {
             }
             try {
                 hand.openApp(player[0]);
-                if (!tapWait(hand, labels, 3000)) {
+                if (!tapWait(hand, labels, 1800)) {
                     throw new IllegalStateException(
                             "media_button_not_found");
                 }

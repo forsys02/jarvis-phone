@@ -131,7 +131,7 @@ class _NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
 
-VERSION = "0.10.67"
+VERSION = "0.10.68"
 BLUEPRINT_VERSION = "0.10.74"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
 SPACE_VERSION = BLUEPRINT_VERSION  # 같은 값의 별칭
 PROTOCOL_VERSION = "1.0"  # APK-릴레이 규약. 메이저가 다르면 호환 불가
@@ -2959,6 +2959,7 @@ class Relay:
                 "desired_on": pair.get("desired_on"),
                 "service_running": pair.get("service_running"),
                 "hello_at": pair.get("hello_at"),
+                "device_fp_hash": pair.get("device_fp_hash"),
                 "rendezvous_url": pair.get("rendezvous_url"),
                 "board_published_at": pair.get("board_published_at"),
             })
@@ -3347,13 +3348,18 @@ class Relay:
             payload = body.get("payload") or {}
             if not isinstance(payload, dict):
                 payload = {}
+            # 직접 호출 {task_id:...}도 허용(중첩 payload만 받으면 거부됨).
             return self._control_media_status(
-                payload.get("task_id"), payload.get("wait_seconds"))
-        if action in MEDIA_ACTIONS:
+                payload.get("task_id") or body.get("task_id"),
+                payload.get("wait_seconds", body.get("wait_seconds")))
+        if action in MEDIA_ACTIONS or action in (
+                "quick_screen_off", "quick_audio_tts"):
             payload = body.get("payload") or {}
             if not isinstance(payload, dict):
                 payload = {}
-            return self._control_media(action, payload.get("wait_seconds"))
+            merged = dict(body); merged.update(payload)
+            return self._control_media(action, merged.get("wait_seconds"),
+                                       merged)
         if action == "rendezvous_publish":
             public = (body.get("relay_url")
                       or os.environ.get("RELAY_PUBLIC_URL") or "")
@@ -3361,7 +3367,7 @@ class Relay:
                 public, force=bool(body.get("force"))), None
         return None, (400, "unknown_control_action")
 
-    def _control_media(self, action, wait_seconds=None):
+    def _control_media(self, action, wait_seconds=None, payload_in=None):
         """관제 빠른 실행: 온라인 폰 중 최근 활동 폰에 미디어 버튼 작업 접수.
 
         임의 액션 제출은 열지 않는다. MEDIA_ACTIONS 고정 액션만
@@ -3399,11 +3405,44 @@ class Relay:
                     break
             if pair is None:
                 return None, (409, "no_online_device")
+            # 큐 쌓임 방지(2026-12-26 척척이 실측): 아직 전달 안 된
+            # 옛 빠른실행 작업은 만료시키고, 실행 중인 빠른실행이
+            # 있으면 새로 쌓지 않고 그 작업 id로 빠른 실패한다.
+            for old in self.store.data["tasks"].values():
+                if old.get("pair_id") != pair.get("pair_id"):
+                    continue
+                steps = ((old.get("payload") or {}).get("steps") or [])
+                if not (old.get("action") == "batch" and len(steps) == 1
+                        and steps[0].get("action") in
+                        (*MEDIA_ACTIONS, "screen_off", "audio_play")):
+                    continue
+                if old.get("status") == "queued":
+                    old["status"] = "expired"
+                    old["result"] = {"ok": False,
+                                     "error": "superseded_by_newer_quick"}
+                elif old.get("status") == "delivered" and \
+                        _now() <= old.get("expires_at", 0):
+                    return {"ok": False, "queued": True, "busy": True,
+                            "task_id": old["id"],
+                            "action": steps[0].get("action"),
+                            "status": "delivered",
+                            "device": latest.get("device"),
+                            "result": {"error": "quick_busy"}}, None
+            self.store.save_locked()
+        if action == "quick_screen_off":
+            step = {"action": "screen_off"}
+        elif action == "quick_audio_tts":
+            text = str((payload_in or {}).get("text") or "").strip()[:1000]
+            if not text:
+                return None, (400, "audio_text_required")
+            step = {"action": "audio_play",
+                    "payload": {"text": text, "wait": False}}
+        else:
+            step = {"action": action}
         task, err = self.task_create(pair, {
             "action": "batch",
-            "payload": {"steps": [{"action": action}],
-                        "observe": "none"},
-            "ttl_seconds": 60})
+            "payload": {"steps": [step], "observe": "none"},
+            "ttl_seconds": 30})
         if err:
             return None, err
         try:
@@ -3436,7 +3475,7 @@ class Relay:
             steps = ((task or {}).get("payload") or {}).get("steps") or []
             if (task is None or task.get("action") != "batch"
                     or len(steps) != 1
-                    or steps[0].get("action") not in MEDIA_ACTIONS):
+                    or steps[0].get("action") not in (*MEDIA_ACTIONS, "screen_off", "audio_play")):
                 return None, (404, "media_task_not_found")
             action = steps[0]["action"]
             pair = self.store.data["pairs"].get(task["pair_id"])
@@ -3569,7 +3608,8 @@ class Relay:
 # 열린다(공간 샌드박스가 토큰 파일을 못 읽음, 2026-12-25).
 CONTROL_ACTIONS = ("state", "pair_new", "apk_personalized", "pairs_cleanup",
                    "autoupdate_check", "rendezvous_publish",
-                   "media_status", *MEDIA_ACTIONS)
+                   "media_status", "quick_screen_off", "quick_audio_tts",
+                   *MEDIA_ACTIONS)
 CONTROL_UI_HTML = """<!doctype html>
 <html lang="ko"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -3677,6 +3717,8 @@ box-shadow:0 8px 22px var(--accent-glow),inset 0 1px 0 rgba(255,255,255,.45)}
 <button class="quick" type="button" data-media="media_volume_mute">🔇 음소거</button>
 <button class="quick" type="button" data-media="media_volume_up">🔊 볼륨+</button>
 <button class="quick" type="button" data-media="media_shuffle_all">🔀 음악셔플</button>
+<button class="quick" type="button" id="quickScreenOff">🌙 화면 끄기</button>
+<button class="quick" type="button" id="quickAudioTts">🔊 음성 재생</button>
 </div>
 <div class="muted" id="quickMsg" style="margin-top:8px"></div></section>
 <section class="card t-blue"><h2><span class="ic blue">🔗</span>한 번에 연결</h2>
@@ -3788,6 +3830,15 @@ function render(st){
     (st.pending_pairs?(" · 대기 "+st.pending_pairs):"");
   if(pair&&st.last_pair_claimed_at&&
      st.last_pair_claimed_at>=pair.issued_at)clearPair("연결됐어요 ✅");
+  // 연결됐으면 연결 카드 접기(펼친 폼이 계속 차지하지 않게).
+  if(online&&!pair&&!window.__pairExpanded&&
+     document.getElementById("apkPersonalized")){
+    document.getElementById("pairArea").innerHTML=
+      '<div class="row"><span>연결돼 있어요 ✅</span><div class="spacer"></div>'+
+      '<button id="pairExpand" type="button">새 폰 연결</button></div>';
+    document.getElementById("pairExpand").onclick=function(){
+      window.__pairExpanded=true;clearPair("");};
+  }
 }
 var KEEPALIVE_INSTALL_TEXT="냥손 릴레이가 죽어 있어. 먼저 keepalive 크론 "+
   "nyangson-keepalive(Muse 런타임 예약 작업, 1분마다)가 설치돼 있는지 "+
@@ -3838,7 +3889,7 @@ var MEDIA_LABELS={media_play_pause:"재생/일시정지",media_play:"재생",
   media_pause:"일시정지",media_next:"다음곡",media_previous:"이전곡",
   media_stop:"정지",media_fast_forward:"빨리감기",media_rewind:"되감기",
   media_volume_up:"볼륨+",media_volume_down:"볼륨−",
-  media_volume_mute:"음소거",media_shuffle_all:"음악셔플"};
+  media_volume_mute:"음소거",media_shuffle_all:"음악셔플",quick_screen_off:"화면 끄기",quick_audio_tts:"음성 재생"};
 var mediaSeq=0;
 function mediaButton(btn){
   var action=btn.getAttribute("data-media");
@@ -3892,7 +3943,7 @@ function mediaButton(btn){
   buttons.forEach(function(b){b.disabled=true;});
   el.textContent=(MEDIA_LABELS[action]||action)+" 폰으로 보내는 중…";
   // 중첩 타임아웃 여유: UI 8.5초 > 껍데기 fetch 6.5초 > 릴레이 대기 5초.
-  bridge(action,{},8500).then(function(r){
+  bridge(action,action==="quick_audio_tts"?{text:(document.getElementById("quickTtsText")||{}).value||""}:{},8500).then(function(r){
     if(seq!==mediaSeq)return;
     show(r);
     if((r.status==="queued"||r.status==="delivered")&&r.task_id){
@@ -3905,33 +3956,18 @@ function mediaButton(btn){
     release();
   });
 }
-document.querySelectorAll("#mediaButtons button");
-  buttons.forEach(function(b){b.disabled=true;});
-  el.textContent=(MEDIA_LABELS[action]||action)+" 폰으로 보내는 중…";
-  bridge(action,{},9500).then(function(r){
-    var res=r.result||{},steps=res.steps||[],step=steps[0]||{};
-    if(r.status==="done"){
-      var extra="";
-      if(step.volume_percent!=null)extra=" · 볼륨 "+step.volume_percent+"%";
-      else if(step.music_active_after!=null)
-        extra=step.music_active_after?" · 재생 중":" · 재생 안 함";
-      if(step.verified===false&&step.dispatched)
-        extra+=" (활성 재생 앱이 없어 안 먹었을 수 있어요)";
-      el.textContent="실행됐어요 ✅ "+(MEDIA_LABELS[action]||action)+extra;
-    }else if(r.status==="failed"||r.status==="expired"){
-      el.textContent="실패: "+(res.error||r.status);
-    }else{
-      el.textContent="전달했어요 ⏯ "+(r.device||"폰")+" · "+(r.status||"queued");
-    }
-    refresh();
-  }).catch(function(e){
-    el.textContent="실패: "+(e.message==="no_online_device"?"온라인 폰이 없어요":
-      e.message==="bridge_timeout"?"10초 안에 응답이 없어요":e.message);
-  }).then(function(){buttons.forEach(function(b){b.disabled=false;});});
-}
-document.querySelectorAll("#mediaButtons button").forEach(function(btn){
+document.querySelectorAll("#mediaButtons button[data-media]").forEach(function(btn){
   btn.onclick=function(){mediaButton(btn);};
 });
+document.getElementById("quickScreenOff").onclick=function(){
+  this.setAttribute("data-media","quick_screen_off");mediaButton(this);};
+document.getElementById("quickAudioTts").onclick=function(){
+  var el=document.getElementById("quickMsg");
+  if(!document.getElementById("quickTtsText")){
+    var i=document.createElement("input");i.id="quickTtsText";
+    i.placeholder="읽어줄 문장";i.style.cssText="width:100%;margin-top:8px;padding:10px;border-radius:12px;box-sizing:border-box";
+    el.parentNode.insertBefore(i,el);i.focus();return;}
+  this.setAttribute("data-media","quick_audio_tts");mediaButton(this);};
 function tickPair(){
   if(!pair)return;
   var left=Math.round(pair.expires_at-Date.now()/1000);
@@ -4015,7 +4051,20 @@ document.getElementById("copyInvite").onclick=function(){
   copyText("TGT4YH",this);};
 function manage(action,msg){
   var el=document.getElementById("manageMsg");el.textContent="처리 중…";
-  bridge(action).then(function(){el.textContent=msg;refresh();})
+  bridge(action).then(function(r){
+    // 실제 결과 기준으로만 성공 표시(거짓 성공 금지).
+    if(action==="rendezvous_publish"){
+      if(r&&r.published>0)el.textContent="비콘 재송출 완료 ✅ "+r.published+"건"+
+        (r.failed?" · 실패 "+r.failed+"건":"");
+      else el.textContent="비콘 재송출 안 됐어요: "+
+        ((r&&(r.error||("published 0"+(r.failed?" · 실패 "+r.failed+"건":""))))||"결과 없음");
+    }else if(action==="pairs_cleanup"){
+      el.textContent=(r&&r.ok)?("옛 페어링 정리 완료 ✅ "+(r.deleted||0)+"건 삭제")
+        :"정리 실패: "+((r&&r.error)||"결과 없음");
+    }else if(action==="autoupdate_check"){
+      el.textContent=(r&&r.ok)?msg:"업데이트 확인 실패: "+((r&&r.error)||"결과 없음");
+    }else el.textContent=(r&&r.ok===false)?"실패: "+(r.error||""):msg;
+    refresh();})
     .catch(function(e){el.textContent="실패: "+e.message;});
 }
 document.getElementById("upd").onclick=function(){

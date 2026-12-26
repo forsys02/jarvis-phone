@@ -2105,9 +2105,17 @@ public class HandService extends AccessibilityService {
         out.put("opened", pkg);
         out.put("foreground", cur == null ? JSONObject.NULL : cur);
         out.put("ok", pkg.equals(cur));
+        boolean overlay = android.provider.Settings.canDrawOverlays(this);
+        out.put("overlay_granted", overlay);
         if (!pkg.equals(cur)) {
+            // 오버레이(다른 앱 위에 표시) 권한이 없으면 백그라운드에서
+            // 전경 전환이 막히는 기기가 있다(샤오미 실측). 원인+복구
+            // 경로를 에러에 실어 거짓 성공/원인 불명으로 끝내지 않는다.
             throw new IllegalStateException(
-                    "open_app_foreground_timeout: target=" + pkg + " current=" + cur);
+                    "open_app_foreground_timeout: target=" + pkg
+                    + " current=" + cur + " overlay_granted=" + overlay
+                    + (overlay ? ""
+                       : " — 냥손 앱 설정에서 [다른 앱 위에 표시] 권한을 허용해주세요"));
         }
         return out;
     }
