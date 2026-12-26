@@ -82,6 +82,8 @@ public class MainActivity extends Activity {
     private String pendingRendezvousUrl;
     private String pendingClaimSecret;
     private String pendingBindPassword;
+    /** claim 성공 시 저장할 내장 payload 해시(같은 APK 재실행 무시용). */
+    private String pendingEmbeddedHash;
     private boolean skipNextConnectConfirm;
     /** 내장 페어링 링크 확인은 이 화면 인스턴스에서 한 번만 한다.
      *  onResume이 반복돼도 확인 다이얼로그가 중복으로 뜨지 않게 하는 가드. */
@@ -930,11 +932,32 @@ public class MainActivity extends Activity {
                 .show();
     }
 
+    /** 키가 틀어졌을 때 공통 안내: 공간에서 다시 받아 덮어쓰기 설치. */
+    private static String keyMismatchGuide(String reason) {
+        return reason + "\n키가 틀어진 것 같아요. 공간(관제)에서 앱을 다시 "
+                + "다운받아 덮어쓰기(업데이트) 설치해주세요. 삭제하지 않으면 "
+                + "설정은 그대로 남아요.";
+    }
+
+    private static String sha256Hex(String s) {
+        try {
+            byte[] digest = java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(s.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            StringBuilder sb = new StringBuilder();
+            for (byte b : digest) sb.append(String.format("%02x", b));
+            return sb.toString();
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
     /**
-     * 개인화 APK: 서명 블록에 심어진 페어링 링크가 있고 아직 페어링 전이면
-     * 확인 다이얼로그(동의 1탭)로 바로 진행한다. 이미 페어링됐으면 내장값을
-     * 무시한다(교체 금지). 이 화면 인스턴스에서 한 번만 확인하므로
-     * onResume 반복으로 다이얼로그가 중복으로 뜨지 않는다.
+     * 개인화 APK: 서명 블록에 심어진 페어링 링크로 확인 다이얼로그
+     * (비밀번호+동의)로 바로 진행한다. 이미 페어링됐어도 내장 payload
+     * 해시가 마지막 성공분과 다르면(공간에서 새 키 APK를 덮어쓰기
+     * 설치한 경우) 재페어링을 제안한다 — 연결만 교체되고 설정은
+     * 그대로다. 같은 해시면 무시한다. 이 화면 인스턴스에서 한 번만
+     * 확인하므로 onResume 반복으로 다이얼로그가 중복으로 뜨지 않는다.
      * 내장 링크 원문은 입력칸·로그에 노출하지 않는다.
      *
      * @return 내장 링크로 연결 확인을 시작했으면 true
@@ -945,9 +968,13 @@ public class MainActivity extends Activity {
             return false;  // 링크 탭 등 다른 확인이 떠 있으면 그쪽이 먼저다
         }
         embeddedPairingChecked = true;
-        if (Config.configured(this)) return false;
         String payload = EmbeddedPairing.read(this);
         if (payload.isEmpty()) return false;
+        String hash = sha256Hex(payload);
+        if (Config.configured(this) && hash.equals(Config.embeddedHash(this))) {
+            return false;  // 이미 이 APK로 연결됨
+        }
+        pendingEmbeddedHash = hash;
         // 모델+비밀번호 바인딩(+기기 지문이 있으면 추가 바인딩):
         // 내장값 {link, model, bind_salt, device_fp?}. 모델이 다르면
         // 거부하고, 첫 실행에서 비밀번호를 입력해야만 인증한다.
@@ -962,25 +989,27 @@ public class MainActivity extends Activity {
                     .toLowerCase(java.util.Locale.ROOT);
             if (!boundFp.isEmpty()
                     && !boundFp.equals(DeviceFingerprint.hash(this))) {
-                showMessage("이 APK는 다른 폰용으로 발급됐어요. 자동 인증하지 않아요. "
+                showMessage(keyMismatchGuide(
+                        "이 APK는 다른 폰용으로 발급됐어요. 자동 인증하지 않아요. "
                         + "이 폰 기기 코드 " + DeviceFingerprint.shortCode(this)
-                        + " 로 공간에서 다시 받아주세요.");
+                        + " 로 발급받아야 해요."));
                 return false;
             }
             String boundModel = (embedded.isNull("model") ? ""
                     : embedded.optString("model", "")).trim();
             String myModel = Build.MODEL == null ? "" : Build.MODEL.trim();
             if (!boundModel.isEmpty() && !boundModel.equalsIgnoreCase(myModel)) {
-                showMessage("이 APK는 다른 모델(" + boundModel + ")용이에요. "
-                        + "자동 인증하지 않아요.");
+                showMessage(keyMismatchGuide(
+                        "이 APK는 다른 모델(" + boundModel + ")용이에요. "
+                        + "자동 인증하지 않아요."));
                 return false;
             }
             if (embedded.optString("bind_salt", "").isEmpty()) {
-                showMessage("비밀번호 바인딩이 없는 APK예요. 공간에서 다시 받아주세요.");
+                showMessage(keyMismatchGuide("비밀번호 바인딩이 없는 APK예요."));
                 return false;
             }
         } catch (Exception e) {
-            showMessage("내장 페어링 정보를 읽지 못했어요. 공간에서 다시 받아주세요.");
+            showMessage(keyMismatchGuide("내장 페어링 정보를 읽지 못했어요."));
             return false;
         }
         PairingLink.Parsed parsed = PairingLink.parse(link);
@@ -1018,7 +1047,11 @@ public class MainActivity extends Activity {
         box.addView(title);
 
         TextView msg = new TextView(this);
-        msg.setText("이 APK를 받을 때 정한 비밀번호를 넣어주세요.\n비밀번호를 모르면 인증되지 않아요.");
+        msg.setText("이 APK를 받을 때 정한 비밀번호를 넣어주세요.\n"
+                + "비밀번호를 모르면 인증되지 않아요."
+                + (Config.configured(this)
+                        ? "\n새 키로 연결만 교체되고 설정은 그대로 남아요."
+                        : ""));
         msg.setTextSize(15);
         msg.setTextColor(sub);
         msg.setLineSpacing(0, 1.35f);
@@ -1273,6 +1306,8 @@ public class MainActivity extends Activity {
         pendingClaimSecret = null;
         String bindPassword = pendingBindPassword;
         pendingBindPassword = null;
+        String embeddedHash = pendingEmbeddedHash;
+        pendingEmbeddedHash = null;
         new Thread(() -> {
             try {
                 RelayClient.ClaimResult claimed = RelayClient.claim(url, code, device,
@@ -1282,6 +1317,9 @@ public class MainActivity extends Activity {
                         claimed.rendezvousUrl != null
                                 ? claimed.rendezvousUrl : pendingRendezvousUrl,
                         claimed.rendezvousSecret);
+                if (embeddedHash != null) {
+                    Config.saveEmbeddedHash(this, embeddedHash);
+                }
                 runOnUiThread(() -> {
                     pairingInProgress = false;
                     codeInput.setText("");
@@ -1291,10 +1329,22 @@ public class MainActivity extends Activity {
                     refresh();
                 });
             } catch (Exception e) {
+                String detail = String.valueOf(e.getMessage());
+                boolean keyMismatch = detail.contains("bind_password_mismatch")
+                        || detail.contains("bind_model_mismatch")
+                        || detail.contains("device_mismatch")
+                        || detail.contains("code_expired")
+                        || detail.contains("code_already_used")
+                        || detail.contains("code_not_found");
                 runOnUiThread(() -> {
                     pairingInProgress = false;
-                    showMessage("페어링 실패: " + e.getMessage()
-                            + " (코드는 10분·1회용이에요)");
+                    if (keyMismatch) {
+                        showMessage(keyMismatchGuide(
+                                "페어링 실패: " + detail));
+                    } else {
+                        showMessage("페어링 실패: " + detail
+                                + " (코드는 10분·1회용이에요)");
+                    }
                 });
             }
         }, "nyangson-pair").start();
@@ -1866,7 +1916,7 @@ public class MainActivity extends Activity {
                             | Intent.FLAG_ACTIVITY_NEW_TASK);
                     try {
                         startActivity(intent);
-                        showMessage("설치 확인 화면을 열었어요. 설치 후 접근성이 꺼지면 다시 켜주세요.");
+                        showMessage("설치 확인 화면을 열었어요. 덮어쓰기 업데이트라 설정은 그대로 남아요. 설치 후 접근성이 꺼지면 다시 켜주세요.");
                     } catch (Exception e) {
                         showMessage("설치 화면을 못 열었어요: " + e.getMessage());
                     }

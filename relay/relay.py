@@ -58,7 +58,9 @@ API (JSON, Authorization: Bearer <token>):
                                       (state/pair_new/apk_personalized/
                                       pairs_cleanup/autoupdate_check/
                                       rendezvous_publish/media_*).
-                                      pair_new 응답에서 muse_token은 제거.
+                                      pair_new·apk_personalized 응답에서
+                                      muse_token·pair_id는 제거한다
+                                      (include_muse_token을 넣어도 무시).
                                       apk_personalized는 서명 MANIFEST의
                                       공식 APK에 자기 페어링 링크를 서명
                                       블록으로 심어 base64로 돌려준다
@@ -66,9 +68,11 @@ API (JSON, Authorization: Bearer <token>):
   POST /pair/new {relay_url?, rendezvous_url?}
                                    -> {pair_id, code, muse_token, expires_at,
                                        pairing_link, pairing_text}  (one-tap pairing)
-  POST /pair/claim {code, device, e2e_claim?}
+  POST /pair/claim {code, device, device_model?, e2e_claim?}
                                    -> {pair_id, device_token, device,
-                                       rendezvous_url}. e2e_claim=1이면
+                                       rendezvous_url}. 모델 바인딩이
+                                       있으면 device_model이 맞아야 한다.
+                                       e2e_claim=1이면
                                        pairing_link의 일회성 s 비밀로
                                        암호화한 봉투로 응답(README 규격)
   POST /pair/revoke                -> 기기 토큰: 자기 페어링 폐기.
@@ -127,7 +131,7 @@ class _NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
 
-VERSION = "0.10.66"
+VERSION = "0.10.67"
 BLUEPRINT_VERSION = "0.10.74"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
 SPACE_VERSION = BLUEPRINT_VERSION  # 같은 값의 별칭
 PROTOCOL_VERSION = "1.0"  # APK-릴레이 규약. 메이저가 다르면 호환 불가
@@ -1976,7 +1980,8 @@ class Relay:
         self._claim_failures.setdefault(client_ip, []).append(_now())
 
     def pair_claim(self, code, device, client_ip="unknown", apk_version=None,
-                   e2e_claim=False, device_fp_hash=None, bind_password=None):
+                   e2e_claim=False, device_fp_hash=None, bind_password=None,
+                   device_model=None):
         if not code or not device:
             return None, (400, "code_and_device_required")
         if self._claim_rate_limited(client_ip):
@@ -1998,6 +2003,13 @@ class Relay:
                     if not hmac.compare_digest(pair["bind_pw_hash"], proof):
                         self._claim_failed(client_ip)
                         return None, (403, "bind_password_mismatch")
+                bound_model = str(pair.get("bind_model") or "").strip()
+                if bound_model and bound_model.lower() != str(
+                        device_model or "").strip().lower():
+                    # 모델 바인딩: 앱 로컬 검사만으로는 직접 claim 호출을
+                    # 막지 못하므로 릴레이가 최종 검사한다. 코드 소모 없음.
+                    self._claim_failed(client_ip)
+                    return None, (403, "bind_model_mismatch")
                 bound_fp = pair.get("device_fp_hash")
                 if bound_fp and not hmac.compare_digest(
                         bound_fp, str(device_fp_hash or "").lower()):
@@ -3288,7 +3300,10 @@ class Relay:
     def control_action(self, action, body=None):
         """관제 버튼 중계 허용목록. (result, error) 튜플 반환.
 
-        pair_new 응답의 muse_token은 관제 UI로 내보내지 않는다.
+        muse_token·pair_id는 관제 UI로 내보내지 않는다. 특히
+        apk_personalized의 include_muse_token은 body/payload에
+        넣어도 무시한다 — muse_token은 로컬/관리자 직접 호출
+        (apk_personalized 함수 인자)에서만 반환된다.
         """
         body = body or {}
         if action == "state":
@@ -3301,7 +3316,9 @@ class Relay:
             return result, None
         if action == "apk_personalized":
             payload = body.get("payload") or {}
-            return self.apk_personalized(
+            if not isinstance(payload, dict):
+                payload = {}
+            result = self.apk_personalized(
                 body.get("relay_url"), body.get("rendezvous_url"),
                 device_fp_hash=(body.get("device_fp_hash")
                                 or payload.get("device_fp_hash")),
@@ -3309,9 +3326,12 @@ class Relay:
                                or payload.get("bind_password")),
                 bind_model=(body.get("bind_model")
                             or payload.get("bind_model")),
-                include_muse_token=bool(
-                    body.get("include_muse_token")
-                    or payload.get("include_muse_token"))), None
+                # 강제 strip: 관제 경유로는 토큰을 절대 내보내지 않는다.
+                include_muse_token=False)
+            if isinstance(result, dict):
+                result = {k: v for k, v in result.items()
+                          if k not in ("muse_token", "pair_id")}
+            return result, None
         if action == "pairs_cleanup":
             return self.pairs_cleanup(), None
         if action == "autoupdate_check":
@@ -4530,7 +4550,9 @@ def make_handler(relay: Relay, local_control=False):
                     self.headers.get("X-Nyangson-Version"),
                     e2e_claim=body.get("e2e_claim") in (1, True, "1"),
                     device_fp_hash=body.get("device_fp_hash"),
-                    bind_password=body.get("bind_password"))
+                    bind_password=body.get("bind_password"),
+                    device_model=(body.get("device_model")
+                                  or body.get("bind_model")))
                 return self._send(err[0], {"error": err[1]}) if err else self._send(200, result)
             if path == "/hello":
                 pair = relay.pair_for_device(self._token())

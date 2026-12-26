@@ -279,3 +279,23 @@ docs 복사 + MANIFEST booster_apk_url/sha256 갱신 + 재서명했다.
 예외·파일 폴더 복원 후 스모크 10/10·덤프 0. 발급 Muse용
 muse_token은 include_muse_token 켠 로컬/관리자 호출에서만 반환
 (공간 UI 경유는 토큰 미전달).
+
+## 척척이 보안 지적 2건 수정 (2026-12-26)
+
+1) control_action 경유 apk_personalized에 include_muse_token=true를
+넣으면 muse_token+pair_id가 응답될 수 있던 구멍을 막았다.
+control_action에서는 include_muse_token을 무시하고 강제 False로
+호출하며, 응답에서도 muse_token·pair_id를 strip한다.
+muse_token은 로컬/관리자 직접 호출에서만 반환된다.
+2) bind_model 모델 검사가 앱 로컬에만 있고 릴레이 claim에는 없던
+구멍을 막았다. 앱이 claim에 device_model(Build.MODEL)을 보내고,
+릴레이가 bind_model과 대조해 다르면 bind_model_mismatch로
+거부한다(코드 소모 없음).
+버전: APK 0.11.24(code 62)·릴레이 0.10.67·관제 안내 0.10.74.
+키 불일치 안내: bind_password/model/device 불일치·코드 만료/사용됨/
+없음이면 앱이 "키가 틀어진 것 같아요. 공간(관제)에서 앱을 다시
+다운받아 덮어쓰기(업데이트) 설치해주세요. 삭제하지 않으면 설정은
+그대로 남아요"를 안내한다. 덮어쓰기 설치(같은 패키지·같은 서명,
+앱 업데이트 경로 포함)는 데이터·설정을 보존하고, 내장 payload
+해시가 달라지면 이미 페어링돼 있어도 재페어링을 제안해 연결만
+교체한다(같은 해시면 무시).

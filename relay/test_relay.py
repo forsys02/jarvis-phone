@@ -126,19 +126,53 @@ class RelayTest(unittest.TestCase):
         code = embedded["link"].split("code=")[1].split("&")[0]
         claimed, err = self.relay.pair_claim(
             code, "other-phone", device_fp_hash="b" * 64,
-            bind_password="test-pass-1234")
+            bind_password="test-pass-1234", device_model="SM-TEST")
         self.assertIsNone(claimed)
         self.assertEqual(err[1], "device_mismatch")
         claimed, err = self.relay.pair_claim(
             code, "target-phone", device_fp_hash="a" * 64,
-            bind_password="wrong-pass")
+            bind_password="wrong-pass", device_model="SM-TEST")
         self.assertIsNone(claimed)
         self.assertEqual(err[1], "bind_password_mismatch")
+        # 모델 바인딩은 릴레이가 최종 검사한다: 다른 모델·모델 누락 거부,
+        # 코드는 소모되지 않는다.
+        for bad_model in ("SM-OTHER", None, ""):
+            claimed, err = self.relay.pair_claim(
+                code, "target-phone", device_fp_hash="a" * 64,
+                bind_password="test-pass-1234", device_model=bad_model)
+            self.assertIsNone(claimed)
+            self.assertEqual(err[1], "bind_model_mismatch")
         claimed, err = self.relay.pair_claim(
             code, "target-phone", device_fp_hash="a" * 64,
-            bind_password="test-pass-1234")
+            bind_password="test-pass-1234", device_model="sm-test")
         self.assertIsNone(err)
         self.assertIn("device_token", claimed)
+
+    def test_control_action_strips_muse_token(self):
+        # control_action 경유 include_muse_token=true는 무시/strip.
+        # muse_token은 로컬/관리자 직접 호출에서만 반환된다.
+        seen = {}
+
+        def fake_personalized(*args, **kwargs):
+            seen.update(kwargs)
+            return {"ok": True, "muse_token": "secret-token",
+                    "pair_id": "pair-x", "apk_base64": "AA=="}
+
+        with unittest.mock.patch.object(
+                self.relay, "apk_personalized", fake_personalized):
+            for body in (
+                    {"action": "apk_personalized",
+                     "include_muse_token": True,
+                     "bind_password": "test-pass-1234"},
+                    {"action": "apk_personalized",
+                     "payload": {"include_muse_token": True,
+                                 "bind_password": "test-pass-1234"}}):
+                result, err = self.relay.control_action(
+                    "apk_personalized", body)
+                self.assertIsNone(err)
+                self.assertNotIn("muse_token", result)
+                self.assertNotIn("pair_id", result)
+                self.assertFalse(seen["include_muse_token"])
 
     def test_pair_new_fills_current_public_url(self):
         # 관제판이 relay_url 없이 발급해도 현재 공개 주소로 링크가 나와야 한다.
@@ -177,7 +211,7 @@ class RelayTest(unittest.TestCase):
             self.relay.admin_token = None
         self.assertEqual(status, 200)
         self.assertTrue(body["ok"])
-        self.assertEqual(body["version"], "0.10.66")
+        self.assertEqual(body["version"], "0.10.67")
         self.assertEqual(body["blueprint_version"], "0.10.74")
         self.assertEqual(body["space_prompt_version"], "0.10.74")
         self.assertTrue(body["update_manifest_url"].endswith("/MANIFEST.json"))

@@ -1,5 +1,7 @@
 package com.binu.nyangson;
 
+import android.os.Build;
+
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -163,6 +165,9 @@ final class RelayClient {
         JSONObject payload = new JSONObject();
         payload.put("code", code.trim());
         payload.put("device", device);
+        // 모델 바인딩 최종 검사는 릴레이가 한다(앱 로컬 검사 우회 방지).
+        String model = Build.MODEL == null ? "" : Build.MODEL.trim();
+        if (!model.isEmpty()) payload.put("device_model", model);
         if (e2eClaim) payload.put("e2e_claim", 1);
         if (deviceFpHash != null && !deviceFpHash.isEmpty()) {
             payload.put("device_fp_hash", deviceFpHash);

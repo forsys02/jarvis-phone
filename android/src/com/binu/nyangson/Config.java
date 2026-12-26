@@ -28,6 +28,10 @@ final class Config {
     /** 마지막 토큰 회전(또는 페어링) 시각 epoch ms. 30일 지나면 hello 때 자동 회전. */
     static final String KEY_LAST_ROTATE_AT = "last_rotate_at";
     static final String KEY_LAST_ROTATE_ATTEMPT = "last_rotate_attempt";
+    /** 마지막으로 claim 성공한 내장 페어링 payload의 SHA-256 해시.
+     *  공간에서 새 키 APK를 덮어쓰기 설치하면 해시가 달라져 재페어링을
+     *  제안하고, 같은 APK 재실행 때는 무시한다. 원문은 저장하지 않는다. */
+    static final String KEY_EMBEDDED_HASH = "embedded_pairing_hash";
 
     private Config() {}
 
@@ -256,8 +260,18 @@ final class Config {
                 .remove(KEY_RENDEZVOUS_SECRET)
                 .remove(KEY_LAST_ROTATE_AT)
                 .remove(KEY_LAST_ROTATE_ATTEMPT)
+                .remove(KEY_EMBEDDED_HASH)
                 .putBoolean(KEY_DESIRED_ON, false)
                 .apply();
+    }
+
+    static String embeddedHash(Context c) {
+        return prefs(c).getString(KEY_EMBEDDED_HASH, "").trim();
+    }
+
+    static void saveEmbeddedHash(Context c, String hash) {
+        if (hash == null || hash.trim().isEmpty()) return;
+        prefs(c).edit().putString(KEY_EMBEDDED_HASH, hash.trim()).apply();
     }
 
     static String lastStatus(Context c) {
