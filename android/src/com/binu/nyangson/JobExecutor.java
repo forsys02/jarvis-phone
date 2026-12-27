@@ -95,8 +95,18 @@ final class JobExecutor {
                 if ("audio_listen".equals(stepAction)) listens++;
                 if ("camera_capture".equals(stepAction)) cameras++;
                 JSONObject stepPayload = item.optJSONObject("payload");
-                steps.put(stepFor(stepAction,
-                        stepPayload == null ? new JSONObject() : stepPayload));
+                if (stepPayload == null) {
+                    stepPayload = new JSONObject();
+                } else {
+                    stepPayload = new JSONObject(stepPayload.toString());
+                }
+                if (!stepPayload.has("on_error")) {
+                    String stepOnError = item.optString("on_error", "").trim();
+                    if (!stepOnError.isEmpty()) {
+                        stepPayload.put("on_error", stepOnError);
+                    }
+                }
+                steps.put(stepFor(stepAction, stepPayload));
             }
             if (snapshots > 2) throw new IllegalArgumentException("batch_too_many_snapshots");
             if (screenshots > 1) throw new IllegalArgumentException("batch_too_many_screenshots");
@@ -743,6 +753,17 @@ final class JobExecutor {
             }
             step.put("on_error", onError);
         }
+        // 자동 checkpoint 모드: 일반 단계 payload의 checkpoint_mode도
+        // 보존해야 실패 시 cpStep 복사가 실제로 동작한다.
+        String cpMode = payload.optString("checkpoint_mode", "").trim()
+                .toLowerCase(java.util.Locale.ROOT);
+        if (!cpMode.isEmpty()) {
+            if (!cpMode.equals("diff") && !cpMode.equals("menu")
+                    && !cpMode.equals("compact") && !cpMode.equals("full")) {
+                throw new IllegalArgumentException("bad_checkpoint_mode");
+            }
+            step.put("checkpoint_mode", cpMode);
+        }
         return step;
     }
 
@@ -983,6 +1004,11 @@ final class JobExecutor {
                                 + " — 화면을 보고 continue(다음 단계)/branch(대체 단계)/stop 중 판단");
                         cpStep.put("timeout_seconds", 120);
                         cpStep.put("on_timeout", "stop_and_report");
+                        String cpMode = step.optString("checkpoint_mode", "").trim();
+                        if ("diff".equals(cpMode) || "menu".equals(cpMode)
+                                || "compact".equals(cpMode) || "full".equals(cpMode)) {
+                            cpStep.put("checkpoint_mode", cpMode);
+                        }
                         JSONObject cp = checkpoint(ctx, hand, cpStep, stop,
                                 job.optString("routine_id", ""));
                         r.put("checkpoint", cp);

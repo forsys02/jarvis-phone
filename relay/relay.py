@@ -1000,7 +1000,7 @@ def _xml_scalar(value):
     return value
 
 
-def compile_program(raw, max_steps=PROGRAM_MAX_STEPS):
+def compile_program(raw, max_steps=PROGRAM_MAX_STEPS, _depth=0):
     """JSON 객체/XML 문자열 -> (정규화 program dict, 오류 문자열)."""
     program = None
     if isinstance(raw, str):
@@ -1093,6 +1093,8 @@ def compile_program(raw, max_steps=PROGRAM_MAX_STEPS):
         # Unix expect 분기: 패턴 중 먼저 감지된 것의 steps 실행.
         branches = payload.get("expect_branches")
         if branches is not None:
+            if _depth >= 1:
+                return None, "expect_branches_nested_forbidden"
             if not isinstance(branches, list) or not 1 <= len(branches) <= 4:
                 return None, "bad_expect_branches"
             clean_branches = []
@@ -1109,7 +1111,7 @@ def compile_program(raw, max_steps=PROGRAM_MAX_STEPS):
                 sub, err = compile_program(
                     {"format": PROGRAM_FORMAT, "id": pid,
                      "on_error": on_error, "steps": b_steps},
-                    max_steps=5)
+                    max_steps=5, _depth=_depth + 1)
                 if err:
                     return None, err
                 clean_branches.append({"text": b_text,

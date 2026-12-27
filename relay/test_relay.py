@@ -2280,6 +2280,18 @@ class UnknownActionForwardingTest(unittest.TestCase):
             "expect_branches": [{"text": "결제", "steps": [
                 {"action": "tap", "payload": {"label": "결제하기"}}]}]}))
 
+    def test_expect_branches_nested_forbidden(self):
+        _c, err = relay_mod.compile_program({"steps": [
+            {"action": "tap", "payload": {
+                "label": "x", "expect_branches": [
+                    {"text": "y", "steps": [
+                        {"action": "tap", "payload": {
+                            "label": "z", "expect_branches": [
+                                {"text": "w", "steps": [
+                                    {"action": "tap", "payload": {
+                                        "label": "w"}}]}]}}]}]}}]})
+        self.assertEqual(err, "expect_branches_nested_forbidden")
+
     def test_routine_storage_stays_known_only(self):
         routine = {"id": "r1", "name": "x",
                    "trigger": {"type": "time", "time": "07:00"},
