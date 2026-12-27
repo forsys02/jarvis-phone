@@ -105,6 +105,7 @@ steps pause for Muse decision via /checkpoints); dangerous tap/type targets
 rejected at enqueue time and cannot be unlocked by any flag.
 """
 import base64
+import gzip
 import hashlib
 import hmac
 import json
@@ -131,8 +132,8 @@ class _NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
 
-VERSION = "0.10.68"
-BLUEPRINT_VERSION = "0.10.74"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
+VERSION = "0.10.69"
+BLUEPRINT_VERSION = "0.10.75"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
 SPACE_VERSION = BLUEPRINT_VERSION  # 같은 값의 별칭
 PROTOCOL_VERSION = "1.0"  # APK-릴레이 규약. 메이저가 다르면 호환 불가
 UPDATE_MANIFEST_URL = os.environ.get(
@@ -1215,8 +1216,14 @@ class Store:
             raise
         os.replace(tmp, path)
 
-    def save_locked(self):
+    def save_locked(self, backup=True):
         self._write_atomic(self.path)
+        if not backup:
+            # 작업 큐 전이(생성/전달/결과)마다 백업 사본까지 다시 쓰면
+            # fsync 2회+디렉터리 fsync가 큐 지연으로 쌓인다(공간 큐
+            # 25~85초 실측). 본 파일 원자 교체는 그대로 하고 백업은
+            # 페어링 등 중요 변경에서만 갱신한다.
+            return
         # 백업 사본: 본 파일이 깨져도 페어링을 되살린다(같은 0600).
         try:
             self._write_atomic(self.path + ".bak")
@@ -1905,8 +1912,7 @@ class Relay:
         fetch = fetch or _fetch_bytes
         manifest_url = manifest_url or UPDATE_MANIFEST_URL
         try:
-            manifest = json.loads(fetch(manifest_url, 64 * 1024)
-                                  .decode("utf-8"))
+            manifest = _fetch_manifest_json(fetch, manifest_url)
         except Exception as exc:
             return {"ok": False, "error": "manifest_fetch_failed:"
                     + type(exc).__name__}
@@ -2633,7 +2639,15 @@ class Relay:
                 "completed_at": None,
             }
             self.store.data["tasks"][task["id"]] = task
-            self.store.save_locked()
+            # 끝난 작업이 무한히 쌓이면 저장 파일이 커져 모든 큐 전이가
+            # 느려진다. 종료 상태 오래된 것부터 200개까지만 남긴다.
+            terminal = [t for t in self.store.data["tasks"].values()
+                        if t.get("status") in ("done", "failed", "expired")]
+            if len(terminal) > 200:
+                terminal.sort(key=lambda t: t.get("created_at", 0))
+                for old in terminal[:-200]:
+                    self.store.data["tasks"].pop(old["id"], None)
+            self.store.save_locked(backup=False)
             self.store.cond.notify_all()  # 폰 롱폴링 즉시 깨움
             return self._public(task), None
 
@@ -2661,7 +2675,7 @@ class Relay:
                 if candidate is not None:
                     candidate["status"] = "delivered"
                     candidate["delivered_at"] = _now()
-                    self.store.save_locked()
+                    self.store.save_locked(backup=False)
                     return self._public(candidate)
                 if changed:
                     self.store.save_locked()
@@ -2685,7 +2699,7 @@ class Relay:
             # snapshot 등 화면 내용은 저장 전에 마스킹한다.
             task["result"] = mask_sensitive(body.get("result"))
             task["completed_at"] = _now()
-            self.store.save_locked()
+            self.store.save_locked(backup=False)
             self.store.cond.notify_all()  # Muse 결과 롱폴링 즉시 깨움
             return self._public(task), None
 
@@ -4174,6 +4188,35 @@ def _fetch_bytes(url, max_bytes, timeout=15):
     return data
 
 
+def _fetch_manifest_json(fetch, manifest_url, attempts=3):
+    """MANIFEST JSON을 재시도+gzip/BOM 처리로 읽는다.
+
+    척척이 실측: 업데이트 확인 JSONDecodeError·apk_personalized
+    manifest_fetch_failed. 프록시/캐시가 gzip 본문이나 HTML 오류
+    페이지를 한 번 섞어 주면 그대로 죽었다. gzip이면 풀고, JSON이
+    아니면 캐시 우회 쿼리로 다시 받는다. 서명 검증은 호출자 몫이라
+    재시도해도 안전 규칙은 그대로다."""
+    last = None
+    for i in range(attempts):
+        url = manifest_url
+        if i:
+            sep = "&" if "?" in url else "?"
+            url = url + sep + "nyangson_retry=" + str(i)
+        try:
+            raw = fetch(url, 256 * 1024)
+            if raw[:2] == b"\x1f\x8b":
+                raw = gzip.decompress(raw)
+            text = raw.decode("utf-8-sig").strip()
+            if not text.startswith("{"):
+                raise ValueError("manifest_not_json")
+            return json.loads(text)
+        except Exception as exc:
+            last = exc
+            if i + 1 < attempts:
+                time.sleep(0.4 * (i + 1))
+    raise last
+
+
 class SelfUpdater:
     """릴레이 자체 업데이트 — Muse가 신경 쓰지 않아도 최신으로 붙는다.
 
@@ -4264,8 +4307,7 @@ class SelfUpdater:
 
     def check_once(self):
         try:
-            manifest = json.loads(self.fetch(self.manifest_url, 64 * 1024)
-                                  .decode("utf-8"))
+            manifest = _fetch_manifest_json(self.fetch, self.manifest_url)
         except Exception as exc:  # 네트워크/JSON 실패는 조용히 다음 주기
             reason = str(getattr(exc, "reason", exc))[:80]
             return self._record("check_failed:%s:%s"

@@ -25,11 +25,12 @@ public class RelayService extends Service {
     private static final int NOTIF_ID = 1;
     /** 롱폴링이 비어 돌아온 뒤 다음 폴링까지의 간격. 길면 작업 수신이 그만큼 늦는다. */
     private static final long POLL_IDLE_MS = 50;
-    /** 연결 오류 백오프: 2→4→8→16→30초. VM 리셋 복구를 빨리 감지한다. */
-    private static final long[] POLL_BACKOFF_MS = {2_000, 4_000, 8_000, 16_000, 30_000};
+    /** 연결 오류 백오프: 1→2→4→8→15초. 길면 공간 큐 작업이 그만큼
+     *  늦게 닿는다(25~85초 지연 실측). VM 리셋 복구도 빨리 감지한다. */
+    private static final long[] POLL_BACKOFF_MS = {1_000, 2_000, 4_000, 8_000, 15_000};
     /** 연속 실패 이만큼이면 랑데부 포인터에서 새 주소를 찾아본다. */
-    private static final int RENDEZVOUS_AFTER_FAILURES = 3;
-    private static final long RENDEZVOUS_MIN_INTERVAL_MS = 60_000;
+    private static final int RENDEZVOUS_AFTER_FAILURES = 2;
+    private static final long RENDEZVOUS_MIN_INTERVAL_MS = 30_000;
 
     static volatile boolean running;
     static volatile String statusText = "중지됨";

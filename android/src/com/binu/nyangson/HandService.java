@@ -2084,11 +2084,16 @@ public class HandService extends AccessibilityService {
         startActivity(intent);
         // startActivity 성공이 전경 전환 성공은 아니다(백그라운드 실행 제한·잠금·느린 전환).
         // 전경 패키지가 목표가 될 때까지 기다리고, 한 번 더 앞으로 끌어올린다.
-        long deadline = System.currentTimeMillis() + 5000;
+        // 오버레이 권한이 꺼진 기기는 백그라운드 전경 전환이 막혀 5초를
+        // 다 기다려도 안 된다(척척이 실측). 그 경우 1.5초만 기다리고
+        // 권한 안내와 함께 빨리 실패한다. 권한 있는 기기는 기존 5초.
+        boolean overlayGranted = android.provider.Settings.canDrawOverlays(this);
+        long waitMs = overlayGranted ? 5000 : 1500;
+        long deadline = System.currentTimeMillis() + waitMs;
         boolean retried = false;
         while (System.currentTimeMillis() < deadline) {
             if (pkg.equals(currentPackage())) break;
-            if (!retried && System.currentTimeMillis() > deadline - 3000) {
+            if (!retried && System.currentTimeMillis() > deadline - waitMs / 2) {
                 retried = true;
                 Intent again = getPackageManager().getLaunchIntentForPackage(pkg);
                 if (again != null) {
@@ -2115,7 +2120,7 @@ public class HandService extends AccessibilityService {
                     "open_app_foreground_timeout: target=" + pkg
                     + " current=" + cur + " overlay_granted=" + overlay
                     + (overlay ? ""
-                       : " — 냥손 앱 설정에서 [다른 앱 위에 표시] 권한을 허용해주세요"));
+                       : " overlay_permission_needed — 냥손 앱 설정에서 [다른 앱 위에 표시] 권한을 허용해주세요"));
         }
         return out;
     }

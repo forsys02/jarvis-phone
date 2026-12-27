@@ -61,6 +61,8 @@ const CONTROL_ACTIONS = [
   "media_volume_mute",
   "media_shuffle_all",
   "media_status",
+  "quick_screen_off",
+  "quick_audio_tts",
 ] as const;
 
 const STALE_AFTER_SECONDS = 120;

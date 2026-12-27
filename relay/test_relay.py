@@ -211,12 +211,12 @@ class RelayTest(unittest.TestCase):
             self.relay.admin_token = None
         self.assertEqual(status, 200)
         self.assertTrue(body["ok"])
-        self.assertEqual(body["version"], "0.10.68")
-        self.assertEqual(body["blueprint_version"], "0.10.74")
-        self.assertEqual(body["space_prompt_version"], "0.10.74")
+        self.assertEqual(body["version"], "0.10.69")
+        self.assertEqual(body["blueprint_version"], "0.10.75")
+        self.assertEqual(body["space_prompt_version"], "0.10.75")
         self.assertTrue(body["update_manifest_url"].endswith("/MANIFEST.json"))
         cap = body["capabilities"]
-        self.assertEqual(cap["catalog_version"], "0.10.74")
+        self.assertEqual(cap["catalog_version"], "0.10.75")
         for group in ("screen", "system", "routines"):
             self.assertIn(group, cap)
         self.assertIn("search", cap["screen"])
@@ -2526,6 +2526,32 @@ class SecurityP0Test(unittest.TestCase):
         # 상태 파일이 초기화돼도 시간 하한으로 옛 seq보다 크다
         pair = {"rendezvous_seq": 0}
         self.assertGreater(relay_mod.Relay._next_seq(pair), first - 5000)
+
+    def test_manifest_fetch_gzip_and_retry(self):
+        # 척척이 실측: 업데이트 확인 JSONDecodeError / manifest_fetch_failed.
+        # gzip 본문과 HTML 오류 페이지가 섞여도 재시도로 읽어야 한다.
+        import gzip as gzip_mod
+        good = gzip_mod.compress(json.dumps({"relay_version": "9.9.9"}).encode())
+        calls = []
+
+        def flaky(url, max_bytes):
+            calls.append(url)
+            return b"<html>proxy error</html>" if len(calls) == 1 else good
+
+        out = relay_mod._fetch_manifest_json(
+            flaky, "https://example.invalid/MANIFEST.json")
+        self.assertEqual(out["relay_version"], "9.9.9")
+        self.assertEqual(len(calls), 2)
+        self.assertIn("nyangson_retry=1", calls[1])
+
+    def test_shell_allowlist_matches_relay(self):
+        # 껍데기 하단 버튼(quick_*)이 껍데기 허용목록에 없어 죽던 문제.
+        shell = os.path.join(os.path.dirname(__file__), "..", "docs",
+                             "control-shell-backend-reference.ts")
+        with open(shell, encoding="utf-8") as f:
+            text = f.read()
+        for action in relay_mod.CONTROL_ACTIONS:
+            self.assertIn('"%s"' % action, text, action)
 
 
 if __name__ == "__main__":
