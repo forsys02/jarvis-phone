@@ -14,7 +14,7 @@
       "page_url": "https://github.com/forsys02/jarvis-phone/blob/main/scripts/camera.py",
       "usage": "python3 camera.py [--facing front] [--app samsung|xiaomi --shutter]",
       "safety": "한 장 촬영까지만, 상시 촬영·동영상 녹화·삭제 금지",
-      "sha256": "5f17a65bf077fe81a04fdc2547f51a8561f20707d5ab79bd71ea179486f5e021"
+      "sha256": "ad164ff5ffb848e4a604a36d6b9089b1e835118734a70ec7349197531ef8d9fd"
     },
     {
       "id": "coupang",
@@ -36,7 +36,7 @@
       "page_url": "https://github.com/forsys02/jarvis-phone/blob/main/examples/coupang-cart-template.py",
       "usage": "템플릿을 읽고 자기 값은 인자/환경변수로만 넣어 실행",
       "safety": "담기/확인까지만, 실제 결제 금지",
-      "sha256": "636d23faccca6490a13f1d50e6022d30d531c39a108ada25eee6bc185dd02c3a"
+      "sha256": "54d1878ebbf921b7928275d0a04118850c9fbe760b5b375ee26f489cb6326c16"
     },
     {
       "id": "coupang_play",
@@ -47,7 +47,7 @@
       "page_url": "https://github.com/forsys02/jarvis-phone/blob/main/scripts/coupang_play.py",
       "usage": "python3 coupang_play.py [--query '<검색어>']",
       "safety": "검색·이어보기·재생까지만, 결제 금지",
-      "sha256": "1db210268d9b233b1f76211ec6c178ee4a0b8710576348198429265dc6d6419b"
+      "sha256": "5a352b00863259ebcc3e97948ab75002012ac8d23f6c0d7e76878f0db6d7468a"
     },
     {
       "id": "dcinside",
@@ -80,7 +80,7 @@
       "page_url": "https://github.com/forsys02/jarvis-phone/blob/main/scripts/hiby.py",
       "usage": "python3 hiby.py [--query '<검색어>']",
       "safety": "검색·재생/일시정지/다음곡까지만",
-      "sha256": "dfdf27d8ad5dc303e20fba9380ebb7b5cb63f843288fd9c433ca4ce751d73728"
+      "sha256": "2df44436a7fe83f1489d6fa05b78e902b7b9e123778148265d2099e9cdf9c3b5"
     },
     {
       "id": "hometax",
@@ -91,7 +91,7 @@
       "page_url": "https://github.com/forsys02/jarvis-phone/blob/main/scripts/hometax.py",
       "usage": "python3 hometax.py --supply-amount '<금액>'",
       "safety": "최종 비밀번호 화면까지만",
-      "sha256": "b25f7fedf1a553becca2cd83a65b78a490afb92127356aac5cfef78c40e25e84"
+      "sha256": "9a618ec039ab95cb2de0ab1ce8a674130014ffd8f68a24920ce4197c72389eb1"
     },
     {
       "id": "hometax-tax-invoice-template",
@@ -102,7 +102,7 @@
       "page_url": "https://github.com/forsys02/jarvis-phone/blob/main/examples/hometax-tax-invoice-template.py",
       "usage": "템플릿을 읽고 자기 값은 인자/환경변수로만 넣어 실행",
       "safety": "최종 비밀번호 화면까지만 준비, 발행·비밀번호는 사람 직접",
-      "sha256": "071a8f34db9ee456845bf9c862f056e5f52c30ab4849998d8e680c998d6ed180"
+      "sha256": "852844814a59f6550c8879d5e49480d0294c387ede01c2491e1a7f61704e5910"
     },
     {
       "id": "install",
@@ -124,7 +124,7 @@
       "page_url": "https://github.com/forsys02/jarvis-phone/blob/main/scripts/jetaudio.py",
       "usage": "python3 jetaudio.py [--shuffle-all] [--control play-pause|next|prev]",
       "safety": "셔플·재생 제어까지만, 삭제·구매 금지",
-      "sha256": "d1e65431d848f3128f40e48fcb61117d916ba8ce75e0c6778eb377886c3e4ddf"
+      "sha256": "65a6863a3941c56ceec07720d9313b3a20913bc75f2d0ae0688854a41badf23b"
     },
     {
       "id": "kakao_notify",
@@ -135,7 +135,7 @@
       "page_url": "https://github.com/forsys02/jarvis-phone/blob/main/scripts/kakao_notify.py",
       "usage": "python3 kakao_notify.py --dry-run --friend-name '<방 제목>' --message '<문구>'",
       "safety": "방 제목 정확 일치 게이트 후에만 전송, 전송 말풍선 검증, IME 무변경. 친구·방·기기 값은 인자로만 넣고 하드코딩 금지",
-      "sha256": "ca5eae30c9a607101372f8bceee20b589e4471986aeba156955da88d01e2dd03"
+      "sha256": "921a7e016f96d061d9e7cb28df82d348581dcec6f9c19581cedd11f719c6d694"
     },
     {
       "id": "kakaotalk",
@@ -146,7 +146,7 @@
       "page_url": "https://github.com/forsys02/jarvis-phone/blob/main/scripts/kakaotalk.py",
       "usage": "python3 kakaotalk.py --room '<방>' --message '<문구>'",
       "safety": "제목 게이트 후 전송",
-      "sha256": "d6adb521315362541654487960c396dad99a813f2305b6171844eef97b637e63"
+      "sha256": "afa3431711e4634b4ae05d043c6e478b4f272f683ffcefefc1c4d7d3e2e619ed"
     },
     {
       "id": "korail",
@@ -179,7 +179,7 @@
       "page_url": "https://github.com/forsys02/jarvis-phone/blob/main/scripts/muse.py",
       "usage": "python3 muse.py [--space '<공간 이름>'] [--radio start|stop] [--chat]",
       "safety": "공간 열기·방송 시작/종료까지만. 웹뷰 버튼은 좌표 비율+스크린샷 ON AIR 검증, 공간 이름은 인자",
-      "sha256": "59f7a8f9331c55c5d1d522ae201b881d45ab5777314c64395f6a8339683480fb"
+      "sha256": "9c0e1671439be44754dbc46bc4329b6170ceae4921b93a06588de78235656a19"
     },
     {
       "id": "music",
@@ -190,7 +190,7 @@
       "page_url": "https://github.com/forsys02/jarvis-phone/blob/main/scripts/music.py",
       "usage": "python3 music.py --shuffle-all | --control play-pause|next|prev | --volume 80 | --player samsung|jetaudio|hiby",
       "safety": "셔플·재생 제어·검색까지만, 삭제·결제 금지",
-      "sha256": "02cc5f88c8397730ec6714a880184affdf74989c6ad707e3a3b8f3b0bda7e939"
+      "sha256": "33a59779f5f9eb49afc31cf5a29032997b098db3dca5d6f570eea75846da665e"
     },
     {
       "id": "mxplayer",
@@ -201,7 +201,7 @@
       "page_url": "https://github.com/forsys02/jarvis-phone/blob/main/scripts/mxplayer.py",
       "usage": "python3 mxplayer.py [--query '<검색어>']",
       "safety": "폴더 열기·검색·재생까지만, 삭제 금지",
-      "sha256": "b754f34a5900068603740d41d2edb48aa52fa09da02d75d5594f82d5d2054582"
+      "sha256": "9a670efc98ad2a470088b12fcba0011a2864dbfe2bd8666c55494d0a6537d0e0"
     },
     {
       "id": "nplayer",
@@ -212,7 +212,7 @@
       "page_url": "https://github.com/forsys02/jarvis-phone/blob/main/scripts/nplayer.py",
       "usage": "python3 nplayer.py [--query '<검색어>']",
       "safety": "로컬 파일 찾기·재생까지만, 삭제 금지",
-      "sha256": "ba2ef34cbe4341a6d4298f651a9b1953ce89f18cecdad81b1f5e84c5972d9fe0"
+      "sha256": "ffc9206e99a9dc99465dfdfb6330dabafde779a3364dab6fe7a26bffee83ee04"
     },
     {
       "id": "one_cue_core",
@@ -223,7 +223,7 @@
       "page_url": "https://github.com/forsys02/jarvis-phone/blob/main/scripts/one_cue_core.py",
       "usage": "앱별 py가 import",
       "safety": "결제·삭제·발행 라벨 batch 거부",
-      "sha256": "bed3977314fc32411435478da0dae048a830120d5c61dbb67908a024d8c85bf8"
+      "sha256": "7f3aea8bd4b5fa0ffdf6fa1b52c3aaa4b7afebaf35d4855f4c58a8a82eaa4c7e"
     },
     {
       "id": "samsung_music",
@@ -234,7 +234,7 @@
       "page_url": "https://github.com/forsys02/jarvis-phone/blob/main/scripts/samsung_music.py",
       "usage": "python3 samsung_music.py [--query '<검색어>'] [--shuffle-all] [--control play-pause|next|prev]",
       "safety": "검색·셔플·재생 제어까지만, 삭제 금지",
-      "sha256": "c1bc94a77f22e794cb5b94f6a11e47443fe75bcfb33b6210bb8fde6eede1c557"
+      "sha256": "75090f23dc5d624452ef51cc3d250d68f4bee068ca94efe73578b0aa14d6e7b9"
     },
     {
       "id": "sbrowser",
@@ -256,7 +256,7 @@
       "page_url": "https://github.com/forsys02/jarvis-phone/blob/main/scripts/settings.py",
       "usage": "python3 settings.py [--screen wifi|display|sound|apps|accessibility] [--status] [--search '<검색어>'] [--tasker-map]",
       "safety": "설정 화면 열기·상태 조회·밝기/시간만, 보안/잠금/개발자 화면 제외",
-      "sha256": "0820ab60424dc1747770b885e0d7c4232753f8f43762d864f965abbb6de49a8b"
+      "sha256": "bec68ec697426bdd35075e625d02124b2e94102a081f4da48e2a5a90a3091ed5"
     },
     {
       "id": "slrclub",
@@ -289,7 +289,7 @@
       "page_url": "https://github.com/forsys02/jarvis-phone/blob/main/scripts/spotify.py",
       "usage": "python3 spotify.py [--query '<검색어>']",
       "safety": "검색·재생까지만, 로그인·결제 금지",
-      "sha256": "6f0020483b22a47a6e49c5c9359206e41debefb6a12cd81b016dbf742e4a45f8"
+      "sha256": "8557860e99904ba682e94fb2223f3f179eba0db7ee3803150ca200369632b354"
     },
     {
       "id": "vlc",
@@ -300,7 +300,7 @@
       "page_url": "https://github.com/forsys02/jarvis-phone/blob/main/scripts/vlc.py",
       "usage": "python3 vlc.py [--query '<검색어>']",
       "safety": "파일 찾기·재생까지만, 삭제 금지",
-      "sha256": "7fc99186e3016a5b1c71954597dc3d1fcd1dde5c0a0b1da1000b10a49bc7d46e"
+      "sha256": "248880019d17b680a54126a511fa2b178153c3e475d028d11b7a19d5e6cc217a"
     },
     {
       "id": "youtube",

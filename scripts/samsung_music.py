@@ -30,14 +30,14 @@ def main():
         return
     batch = open_app("com.sec.android.app.music")
     if a.query:
-        batch += search_enter(a.query, search_label="검색")
+        batch += search_enter(a.query, search_label="검색", package="com.sec.android.app.music")
     elif a.shuffle_all:
-        batch += [step("tap_text", text="곡"),
+        batch += [step("tap_text", text="곡", step_id="songs_tab", when_package="com.sec.android.app.music", when_text=["플레이리스트", "곡", "앨범"]),
                   step("wait_text", text="셔플 재생", timeout_ms=8000),
-                  step("tap_text", text="셔플 재생"),
+                  step("tap_text", text="셔플 재생", step_id="shuffle_play", when_package="com.sec.android.app.music", when_text=["곡", "셔플 재생"]),
                   step("wait", ms=800)]
     else:
-        batch += [step("tap_text", text=a.tab),
+        batch += [step("tap_text", text=a.tab, step_id="tab_open", when_package="com.sec.android.app.music", when_text=["플레이리스트", "곡", "앨범"]),
                   step("wait_text", text=a.tab, timeout_ms=5000)]
     if a.control:
         batch += [step(MEDIA[a.control])]

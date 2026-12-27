@@ -26,14 +26,14 @@ def main():
     a = p.parse_args()
     single_flight("muse")
     batch = open_app(PKG)
-    batch += [step("tap_text", text="사이드 패널 열기"), step("wait", ms=1200)]
+    batch += [step("tap_text", text="사이드 패널 열기", step_id="side_panel", when_package=PKG, when_text=["사이드 패널 열기"]), step("wait", ms=1200)]
     if a.chat:
-        batch += [step("tap_text", text="기본 채팅"), step("wait", ms=2500)]
+        batch += [step("tap_text", text="기본 채팅", step_id="chat_open", when_package=PKG, when_text=["기본 채팅"]), step("wait", ms=2500)]
     elif a.space:
-        batch += [step("tap_text", text=a.space), step("wait", ms=4000)]
+        batch += [step("tap_text", text=a.space, step_id="space_open", when_package=PKG, when_text=[a.space]), step("wait", ms=4000)]
     if a.radio:
         # 웹뷰 버튼이라 노드 없음: 좌표 비율 탭 + 캡쳐 검증이 한 쌍이다.
-        batch += [step("tap", label="방송 시작/종료 토글", **RADIO_TOGGLE),
+        batch += [step("tap", label="방송 시작/종료 토글", step_id="radio_toggle", **RADIO_TOGGLE),
                   step("wait", ms=6000), step("snapshot", observe="diff")]
     batch += verify_snapshot() + finish(a.home_at_end)
     emit("muse", batch,

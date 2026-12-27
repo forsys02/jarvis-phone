@@ -44,13 +44,13 @@ def main():
     batch = open_app(PACKAGES[a.app])
     batch += [step("wait_text", text=SHUTTER[a.app], timeout_ms=8000)]
     if a.mode:
-        batch += [step("tap_text", text=a.mode),
+        batch += [step("tap_text", text=a.mode, step_id="mode_select"),
                   step("wait_text", text=SHUTTER[a.app], timeout_ms=5000)]
     # 전후면 전환은 현재 방향 라벨이 보일 때만(optional) — 이미 그 방향이면 건너뜀
-    batch += [step("tap_text", text=SWITCH[a.app][a.facing], optional=True),
+    batch += [step("tap_text", text=SWITCH[a.app][a.facing], optional=True, step_id="facing_switch"),
               step("wait", ms=600)]
     if a.shutter:
-        batch += [step("tap_text", text=SHUTTER[a.app]), step("wait", ms=800)]
+        batch += [step("tap_text", text=SHUTTER[a.app], step_id="shutter"), step("wait", ms=800)]
     batch += verify_snapshot() + finish(a.home_at_end)
     emit("camera", batch, "카메라 앱 동선, 동영상 녹화 시작·삭제 금지")
 

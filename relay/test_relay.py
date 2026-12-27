@@ -211,7 +211,7 @@ class RelayTest(unittest.TestCase):
             self.relay.admin_token = None
         self.assertEqual(status, 200)
         self.assertTrue(body["ok"])
-        self.assertEqual(body["version"], "0.10.79")
+        self.assertEqual(body["version"], "0.10.80")
         self.assertEqual(body["blueprint_version"], "0.10.75")
         self.assertEqual(body["space_prompt_version"], "0.10.75")
         self.assertTrue(body["update_manifest_url"].endswith("/MANIFEST.json"))
@@ -2343,6 +2343,38 @@ class UnknownActionForwardingTest(unittest.TestCase):
         self.assertIs(compiled["resume_auto"], True)
         self.assertEqual(compiled["steps"][0]["payload"]["when_text"],
                          ["입차예정일", "출차예정일"])
+
+    def test_batch_resume_normalize(self):
+        # 평평한 원큐 batch 단계 + resume_auto/start_at_step 정규화.
+        payload, err = relay_mod.normalize_batch_payload({
+            "resume_auto": True, "start_at_step": "search_submit",
+            "steps": [
+                {"action": "open_app", "package": "com.example.app",
+                 "step_id": "open_app"},
+                {"action": "tap_text", "text": "검색",
+                 "step_id": "search_open",
+                 "when_package": "com.example.app",
+                 "when_text": ["검색"]},
+                {"action": "search", "value": "소면", "target": "검색",
+                 "step_id": "search_submit",
+                 "when_package": "com.example.app",
+                 "when_text": ["검색어 입력"]},
+                {"action": "snapshot", "observe": "diff",
+                 "step_id": "verify"}]})
+        self.assertIsNone(err)
+        self.assertIs(payload["resume_auto"], True)
+        self.assertEqual(payload["start_at_step"], "search_submit")
+        self.assertEqual(payload["steps"][1]["action"], "tap")
+        self.assertEqual(payload["steps"][1]["payload"]["label"], "검색")
+        self.assertEqual(payload["steps"][2]["payload"]["when_text"],
+                         ["검색어 입력"])
+        self.assertEqual(payload["steps"][3]["payload"]["mode"], "diff")
+        _p, err = relay_mod.normalize_batch_payload(
+            {"resume_auto": "yes", "steps": [{"action": "home"}]})
+        self.assertEqual(err, "bad_resume_auto")
+        _p, err = relay_mod.normalize_batch_payload(
+            {"start_at_step": "nope", "steps": [{"action": "home"}]})
+        self.assertEqual(err, "bad_start_at_step")
 
     def test_routine_storage_stays_known_only(self):
         routine = {"id": "r1", "name": "x",

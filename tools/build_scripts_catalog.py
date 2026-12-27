@@ -116,6 +116,16 @@ raw 링크로 내려받아 `catalog.json`의 sha256과 대조한 뒤 쓴다. 없
 
 {details}
 
+## 중간진입 (resume) 규칙
+
+모든 원큐는 단계마다 `step_id`를 갖고, 섹션 진입점에는 화면 서명
+`when_package`+`when_text`를 단다. `resume_auto` 기본 ON이라 냥손이
+현재 화면을 보고 지금이 몇 번 step인지 스스로 판단해 가장 늦은
+섹션에서 합류한다(program·batch 공통). 명시 진입은
+`--start-at-step <step_id|번호>`, 끄기는 `--no-resume-auto`.
+서명은 그 화면에서만 보이는 글자로 보수적으로 잡고, 위험·민감
+단계(구매·삭제·전송·비밀번호·민감 앱)에는 서명을 달지 않는다.
+
 ## 둘이 합치는 법 (구름이·척척이)
 
 척척이는 PC 접근이 없으므로 **GitHub `scripts/`가 공용 폴더**다. PC `C:\\srt` 쪽 사본은

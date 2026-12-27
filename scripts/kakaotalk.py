@@ -10,7 +10,7 @@ def main():
     p.add_argument("--message", required=True); a=p.parse_args()
     single_flight("kakaotalk")
     batch=open_app("com.kakao.talk")+[step("wait_text", text=a.room, timeout_ms=8000),
-      step("tap_text", text=a.room), step("wait_text", text=a.room, timeout_ms=5000),
-      step("type", text=a.message), step("snapshot", observe="diff")]+finish(a.home_at_end)
+      step("tap_text", text=a.room, step_id="room_open"), step("wait_text", text=a.room, timeout_ms=5000, no_auto_when=True),
+      step("type", text=a.message, step_id="message_type"), step("snapshot", observe="diff")]+finish(a.home_at_end)
     emit("kakaotalk", batch, "제목 게이트+말풍선 검증은 kakao_notify.py로")
 if __name__=="__main__": main()

@@ -15,9 +15,9 @@ def main():
     a = p.parse_args()
     single_flight("nplayer")
     batch = open_app("com.newin.nplayer.pro")
-    batch += [step("tap_text", text="로컬", optional=True), step("wait", ms=1500)]
+    batch += [step("tap_text", text="로컬", optional=True, step_id="local_open", when_package="com.newin.nplayer.pro", when_text=["로컬"]), step("wait", ms=1500)]
     if a.query:
-        batch += [step("tap_text", text=a.query), step("wait", ms=1500)]
+        batch += [step("tap_text", text=a.query, step_id="file_open", when_package="com.newin.nplayer.pro", when_text=["로컬", a.query]), step("wait", ms=1500)]
     batch += verify_snapshot() + finish(a.home_at_end)
     emit("nplayer", batch, "로컬 파일 찾기·재생까지만, 삭제 금지")
 if __name__ == "__main__":

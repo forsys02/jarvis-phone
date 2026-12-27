@@ -16,9 +16,9 @@ def main():
     a = p.parse_args()
     single_flight("vlc")
     batch = open_app("org.videolan.vlc")
-    batch += [step("tap_text", text=a.tab), step("wait", ms=1500)]
+    batch += [step("tap_text", text=a.tab, step_id="tab_open", when_package="org.videolan.vlc", when_text=["동영상", "오디오", "찾기", "재생목록"]), step("wait", ms=1500)]
     if a.query:
-        batch += [step("tap_text", text=a.query), step("wait", ms=1500)]
+        batch += [step("tap_text", text=a.query, step_id="file_open", when_package="org.videolan.vlc", when_text=[a.tab, a.query]), step("wait", ms=1500)]
     batch += verify_snapshot() + finish(a.home_at_end)
     emit("vlc", batch, "파일 찾기·재생까지만, 삭제 금지")
 if __name__ == "__main__":

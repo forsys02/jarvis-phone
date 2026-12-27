@@ -30,12 +30,12 @@ def main():
         return
     batch = open_app("com.jetappfactory.jetaudio")
     if a.shuffle_all:
-        batch += [step("tap_text", text="음악", optional=True),
+        batch += [step("tap_text", text="음악", optional=True, step_id="music_list", when_package="com.jetappfactory.jetaudio", when_text=["음악"]),
                   step("wait", ms=800),
                   step("tap_text", text="옵션 더보기", optional=True),
                   step("tap_text", text="더보기", optional=True),
                   step("wait_text", text="모두 셔플", timeout_ms=5000),
-                  step("tap_text", text="모두 셔플"),
+                  step("tap_text", text="모두 셔플", step_id="shuffle_all", when_package="com.jetappfactory.jetaudio", when_text=["모두 셔플"]),
                   step("wait", ms=800)]
     if a.control:
         batch += [step(MEDIA[a.control])]

@@ -8,7 +8,8 @@ def main():
     p=base_parser("hometax"); p.add_argument("--supply-amount", required=True)
     p.add_argument("--receipt", choices=["영수","청구"], default="영수"); a=p.parse_args()
     single_flight("hometax")
-    batch=open_app("kr.go.nts.hometax")+verify_snapshot()
-    batch+=[step("tap_text", text=a.receipt), step("wait", ms=800)]+verify_snapshot()+finish(a.home_at_end)
+    batch=open_app("kr.go.nts.android")+verify_snapshot()
+    # 민감 앱이라 자동 중간진입 서명은 달지 않는다(명시 --start-at-step만).
+    batch+=[step("tap_text", text=a.receipt, step_id="receipt_select"), step("wait", ms=800)]+verify_snapshot()+finish(a.home_at_end)
     emit("hometax", batch, "미리보기 금액 문구 게이트 후 최종 비밀번호 화면에서 정지")
 if __name__=="__main__": main()

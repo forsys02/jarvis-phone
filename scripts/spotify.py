@@ -17,7 +17,7 @@ def main():
     batch = open_app("com.spotify.music")
     batch += [step("wait_text", text="로그인", timeout_ms=3000, optional=True)]
     if a.query:
-        batch += search_enter(a.query, search_label="검색")
+        batch += search_enter(a.query, search_label="검색", package="com.spotify.music")
     batch += verify_snapshot() + finish(a.home_at_end)
     emit("spotify", batch, "검색·재생까지만, 로그인·결제 금지")
 if __name__ == "__main__":

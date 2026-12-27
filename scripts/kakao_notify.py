@@ -71,6 +71,8 @@ def main():
     p.add_argument("--check-device", default="")
     p.add_argument("--words", default="", help="wordchain: comma-separated word chain")
     p.add_argument("--dry-run", action="store_true")
+    p.add_argument("--no-resume-auto", action="store_true", help="중간진입 자동 합류 끄기")
+    p.add_argument("--start-at-step", help="명시 중간진입 섹션: launch|room_open|title_gate|type|send|verify")
     a = p.parse_args()
     if a.mode == "notify":
         if not a.friend_name or not a.message:
@@ -79,6 +81,7 @@ def main():
             p.error("--device required (or KAKAO_DEVICE)")
         print(f"plan: mode=notify device={a.device or '(dry)'} friend={a.friend_name!r} "
               f"message={a.message!r} check={a.check_device or '-'}")
+        print("sections(step_id/when): launch(com.kakao.talk) -> room_open(방 이름) -> title_gate(제목 정확 일치) -> type(초안==메시지면 재개) -> send(view_id) -> verify(말풍선); resume_auto=" + str(not a.no_resume_auto) + " start_at_step=" + str(a.start_at_step))
         print("flow: launch -> chat tab -> search -> friend tab single match -> "
               "profile -> 1:1 chat -> title gate -> type -> "
               f"click view_id={SEND_VIEW_ID} (never desc substring) -> bubble verify")

@@ -17,9 +17,9 @@ def main():
     single_flight("mxplayer")
     batch = open_app("com.mxtech.videoplayer.pro")
     if a.folder:
-        batch += [step("tap_text", text=a.folder), step("wait", ms=1500)]
+        batch += [step("tap_text", text=a.folder, step_id="folder_open", when_package="com.mxtech.videoplayer.pro", when_text=[a.folder]), step("wait", ms=1500)]
     if a.query:
-        batch += search_enter(a.query, search_label="검색")
+        batch += search_enter(a.query, search_label="검색", package="com.mxtech.videoplayer.pro")
     batch += verify_snapshot() + finish(a.home_at_end)
     emit("mxplayer", batch, "폴더 열기·검색·재생까지만, 삭제 금지")
 if __name__ == "__main__":

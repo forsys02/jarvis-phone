@@ -17,11 +17,11 @@ def main():
     single_flight("hiby")
     batch = open_app("com.hiby.music")
     if a.query:
-        batch += search_enter(a.query, search_label="Search")
+        batch += search_enter(a.query, search_label="Search", package="com.hiby.music")
     if a.control == "play-pause":
-        batch += [step("tap_text", text="Play or pause"), step("wait", ms=800)]
+        batch += [step("tap_text", text="Play or pause", step_id="play_pause", when_package="com.hiby.music", when_text=(None if a.query else ["Search", "Play or pause"])), step("wait", ms=800)]
     elif a.control == "next":
-        batch += [step("tap_text", text="Next track"), step("wait", ms=800)]
+        batch += [step("tap_text", text="Next track", step_id="next_track", when_package="com.hiby.music", when_text=(None if a.query else ["Search", "Next track"])), step("wait", ms=800)]
     batch += verify_snapshot() + finish(a.home_at_end)
     emit("hiby", batch, "검색·재생/일시정지/다음곡까지만")
 if __name__ == "__main__":

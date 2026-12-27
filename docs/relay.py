@@ -132,7 +132,7 @@ class _NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
 
-VERSION = "0.10.79"
+VERSION = "0.10.80"
 BLUEPRINT_VERSION = "0.10.75"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
 SPACE_VERSION = BLUEPRINT_VERSION  # 같은 값의 별칭
 PROTOCOL_VERSION = "1.0"  # APK-릴레이 규약. 메이저가 다르면 호환 불가
@@ -1210,6 +1210,111 @@ def compile_program(raw, max_steps=PROGRAM_MAX_STEPS, _depth=0):
             compiled["start_at_step"] = start_at
     return compiled, None
 
+
+
+def normalize_batch_payload(payload):
+    """batch 단계 정규화 + 중간진입(resume) 검증.
+
+    원큐 스크립트는 단계를 평평하게({action, text, step_id,
+    when_package, when_text}) 낸다. 폰이 읽는 {action, payload,
+    step_id, when_*} 형태로 바꾸고, resume_auto/start_at_step를
+    검증해 payload에 보존한다. 폰은 현재 화면 서명으로 step을
+    판단해 가장 늦은 섹션에서 합류한다."""
+    if not isinstance(payload, dict):
+        return None, "payload_must_be_object"
+    steps = payload.get("steps")
+    if not isinstance(steps, list) or not steps:
+        return None, "batch_needs_steps"
+    if len(steps) > 50:
+        return None, "batch_too_many_steps"
+    out = []
+    seen_ids = set()
+    for st in steps:
+        if not isinstance(st, dict):
+            return None, "batch_step_must_be_object"
+        action = str(st.get("action", ""))
+        if action == "batch":
+            return None, "nested_batch_not_allowed"
+        raw_payload = st.get("payload")
+        if raw_payload is None:
+            raw_payload = {k: v for k, v in st.items()
+                           if k not in ("action", "step_id",
+                                        "when_package", "when_text",
+                                        "on_error")}
+        if not isinstance(raw_payload, dict):
+            return None, "payload_must_be_object"
+        sp = dict(raw_payload)
+        # 평평한 원큐 표기 -> 폰 액션 표기
+        if action == "tap_text":
+            action = "tap"
+            if "label" not in sp and sp.get("text"):
+                sp["label"] = sp.pop("text")
+        elif action == "type" and "value" not in sp and sp.get("text"):
+            sp["value"] = sp.pop("text")
+        elif action == "snapshot" and "mode" not in sp and sp.get("observe"):
+            sp["mode"] = sp.pop("observe")
+        entry = {"action": action, "payload": sp} if sp else {"action": action}
+        step_id = str(st.get("step_id", sp.get("step_id", "")) or "").strip()
+        if step_id:
+            if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", step_id):
+                return None, "bad_step_id"
+            if step_id in seen_ids:
+                return None, "duplicate_step_id"
+            seen_ids.add(step_id)
+            entry["step_id"] = step_id
+            sp["step_id"] = step_id
+        when_pkg = str(st.get("when_package",
+                              sp.get("when_package", "")) or "").strip()
+        if when_pkg:
+            if len(when_pkg) > 128 or not re.fullmatch(
+                    r"[A-Za-z0-9._-]+", when_pkg):
+                return None, "bad_when_package"
+            entry["when_package"] = when_pkg
+            sp["when_package"] = when_pkg
+        raw_when = st.get("when_text", sp.get("when_text"))
+        if raw_when is not None:
+            if isinstance(raw_when, str):
+                w_texts = [x.strip() for x in raw_when.split("|") if x.strip()]
+            elif isinstance(raw_when, list):
+                w_texts = [str(x).strip() for x in raw_when if str(x).strip()]
+            else:
+                return None, "bad_when_text"
+            if not 1 <= len(w_texts) <= 8 or any(
+                    len(x) > 100 for x in w_texts):
+                return None, "bad_when_text"
+            entry["when_text"] = w_texts
+            sp["when_text"] = w_texts
+        if sp:
+            entry["payload"] = sp
+        if st.get("on_error"):
+            entry["on_error"] = st["on_error"]
+            sp.setdefault("on_error", st["on_error"])
+        out.append(entry)
+    new_payload = dict(payload, steps=out)
+    resume_auto = payload.get("resume_auto")
+    if resume_auto is not None and not isinstance(resume_auto, bool):
+        return None, "bad_resume_auto"
+    start_at = payload.get("start_at_step")
+    if start_at is not None:
+        if isinstance(start_at, bool):
+            return None, "bad_start_at_step"
+        if isinstance(start_at, int):
+            if not 0 <= start_at < len(out):
+                return None, "bad_start_at_step"
+        elif isinstance(start_at, str):
+            sv = start_at.strip()
+            if sv.isdigit():
+                start_at = int(sv)
+                if not 0 <= start_at < len(out):
+                    return None, "bad_start_at_step"
+                new_payload["start_at_step"] = start_at
+            elif sv not in seen_ids:
+                return None, "bad_start_at_step"
+            else:
+                new_payload["start_at_step"] = sv
+        else:
+            return None, "bad_start_at_step"
+    return new_payload, None
 
 BLOCKED_SCHEMES = {"file", "content", "intent", "javascript", "data", "blob", "about"}
 # deep_link 허용 목록(99 검토 높음 4): 자기 스킴(nyangson)·전화/문자 자동 실행 차단.
@@ -2698,6 +2803,11 @@ class Relay:
         payload = body.get("payload") or {}
         if not isinstance(payload, dict):
             return None, (400, "payload_must_be_object")
+        if action == "batch":
+            payload, _berr = normalize_batch_payload(payload)
+            if _berr:
+                return None, (403 if _berr == "nested_batch_not_allowed"
+                              else 400, _berr)
         danger = self._danger_check(action, payload)
         if not danger and action == "program_run":
             compiled, _err = compile_program(payload.get("program"))

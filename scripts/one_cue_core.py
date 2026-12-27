@@ -66,11 +66,16 @@ def open_app(package, wait_ms=10000):
     return [step("open_app", package=package),
             step("wait_package", package=package, timeout_ms=wait_ms)]
 
-def search_enter(query, search_label="검색", results_hint=None):
-    """검색 엔터 확인 게이트: 입력→엔터→결과 신호 대기."""
-    steps = [step("tap_text", text=search_label),
-             step("type", text=query),
-             step("key", key="enter"),
+def search_enter(query, search_label="검색", results_hint=None, package=None):
+    """검색 엔터 확인 게이트: 입력→엔터→결과 신호 대기.
+    package를 주면 검색 진입 단계에 중간진입 서명을 단다."""
+    # search 액션 한 단계가 입력+IME 엔터 제출까지 한다(key 단계 없음).
+    search = step("search", value=query, target=search_label,
+                  step_id="search_submit")
+    if package:
+        search["when_package"] = package
+        search["when_text"] = [search_label]
+    steps = [search,
              step("wait", ms=1500)]
     if results_hint:
         steps.append(step("wait_text", text=results_hint, timeout_ms=8000))
@@ -190,8 +195,12 @@ def search_expect(query, expect_texts, target=None, timeout_ms=15000,
     s = {"action": "search", "payload": payload}
     return sec(s, step_id, when_package, when_text) if step_id else s
 
+_parsed_args = None
+
 def emit_program(app_id, name, steps, note="", resume_auto=True,
                  start_at_step=None, args=None):
+    if args is None:
+        args = _parsed_args
     if args is not None:  # base_parser의 --no-resume-auto/--start-at-step
         resume_auto = not getattr(args, "no_resume_auto", False)
         start_at_step = getattr(args, "start_at_step", None)
@@ -261,14 +270,74 @@ def timing_plan(batch):
             "signal_waits": sum(1 for s in batch
                                 if s.get("action") in ("wait_text", "wait_package"))}
 
-def emit(app, batch, note=""):
+def annotate_batch(batch):
+    """batch 단계에 step_id를 보장하고 안전한 중간진입 서명을 보탠다.
+
+    폰(resume_auto)은 현재 패키지+보이는 글자로 뒤 단계부터 역순
+    스캔해 when_package+when_text가 전부 맞는 가장 늦은 섹션에서
+    합류한다. 자동 서명은 wait_text(그 화면 도달 증거)에만 단다.
+    tap 단계 서명은 각 앱 스크립트가 실측 라벨로 명시한다.
+    위험 라벨 단계에는 서명을 달지 않는다."""
+    seen = set()
+    pkg = None
+    for i, s in enumerate(batch):
+        sid = s.get("step_id") or f"s{i+1:02d}_{s.get('action','step')}"
+        if sid in seen:
+            raise ValueError(f"duplicate step_id: {sid}")
+        seen.add(sid)
+        s["step_id"] = sid
+        if s.get("action") == "open_app" and s.get("package"):
+            pkg = s["package"]
+        wt = s.get("when_text")
+        if not wt:
+            s.pop("when_package", None)
+        if wt:
+            texts = [str(t).strip() for t in wt if str(t).strip()]
+            if not 1 <= len(texts) <= 8:
+                raise ValueError("when_text 1~8개")
+            s["when_text"] = texts
+            if pkg and not s.get("when_package"):
+                s["when_package"] = pkg
+        elif s.pop("no_auto_when", False):
+            pass
+        elif s.get("action") == "wait_text" and pkg and s.get("text"):
+            if not any(d in str(s["text"]) for d in DANGER_LABELS):
+                s["when_package"] = pkg
+                s["when_text"] = [str(s["text"])]
+    return batch
+
+def emit(app, batch, note="", args=None):
     guard_batch(batch)
-    print(json.dumps({"app": app, "batch": batch, "note": note,
-                      "timing_plan": timing_plan(batch),
+    annotate_batch(batch)
+    if args is None:
+        args = _parsed_args
+    resume_auto = True
+    start_at_step = None
+    if args is not None:
+        resume_auto = not getattr(args, "no_resume_auto", False)
+        start_at_step = getattr(args, "start_at_step", None)
+    if start_at_step and not str(start_at_step).isdigit() \
+            and start_at_step not in {s["step_id"] for s in batch}:
+        raise ValueError(f"unknown start_at_step: {start_at_step}")
+    payload = {"steps": batch, "resume_auto": bool(resume_auto)}
+    if start_at_step:
+        payload["start_at_step"] = (int(start_at_step)
+                                    if str(start_at_step).isdigit()
+                                    else start_at_step)
+    print(json.dumps({"app": app, "action": "batch", "payload": payload,
+                      "batch": batch, "resume_auto": bool(resume_auto),
+                      "start_at_step": payload.get("start_at_step"),
+                      "note": note, "timing_plan": timing_plan(batch),
                       "ts": int(time.time())}, ensure_ascii=False, indent=2))
 
+class _Parser(argparse.ArgumentParser):
+    def parse_args(self, *a, **kw):
+        global _parsed_args
+        _parsed_args = super().parse_args(*a, **kw)
+        return _parsed_args
+
 def base_parser(app):
-    p = argparse.ArgumentParser(description=f"{app} 원큐")
+    p = _Parser(description=f"{app} 원큐")
     p.add_argument("--dry-run", action="store_true", default=True)
     p.add_argument("--home-at-end", action="store_true",
                    help="완료 시점에만 홈 키")

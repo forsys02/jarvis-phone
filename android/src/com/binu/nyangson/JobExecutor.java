@@ -96,7 +96,37 @@ final class JobExecutor {
                 if ("camera_capture".equals(stepAction)) cameras++;
                 JSONObject stepPayload = item.optJSONObject("payload");
                 if (stepPayload == null) {
+                    // 평평한 원큐 단계({action, text, step_id, when_*})도
+                    // 받는다: action/서명 필드를 뺀 나머지가 payload다.
                     stepPayload = new JSONObject();
+                    java.util.Iterator<String> keys = item.keys();
+                    while (keys.hasNext()) {
+                        String k = keys.next();
+                        if (k.equals("action") || k.equals("step_id")
+                                || k.equals("when_package")
+                                || k.equals("when_text")
+                                || k.equals("on_error")) continue;
+                        stepPayload.put(k, item.get(k));
+                    }
+                    if ("tap_text".equals(stepAction)) {
+                        stepAction = "tap";
+                        if (!stepPayload.has("label")
+                                && stepPayload.has("text")) {
+                            stepPayload.put("label",
+                                    stepPayload.get("text"));
+                            stepPayload.remove("text");
+                        }
+                    } else if ("type".equals(stepAction)
+                            && !stepPayload.has("value")
+                            && stepPayload.has("text")) {
+                        stepPayload.put("value", stepPayload.get("text"));
+                        stepPayload.remove("text");
+                    } else if ("snapshot".equals(stepAction)
+                            && !stepPayload.has("mode")
+                            && stepPayload.has("observe")) {
+                        stepPayload.put("mode", stepPayload.get("observe"));
+                        stepPayload.remove("observe");
+                    }
                 } else {
                     stepPayload = new JSONObject(stepPayload.toString());
                 }
@@ -165,6 +195,16 @@ final class JobExecutor {
             job.put("expires_at", expires < 10_000_000_000L ? expires * 1000L : expires);
         }
         job.put("steps", steps);
+        if ("batch".equals(action)) {
+            // batch 원큐도 중간진입: 폰이 현재 화면 서명으로 step을
+            // 판단해 가장 늦은 섹션에서 합류한다.
+            if (payload.has("start_at_step") && !payload.isNull("start_at_step")) {
+                job.put("start_at_step", payload.get("start_at_step"));
+            }
+            if (payload.has("resume_auto") && !payload.isNull("resume_auto")) {
+                job.put("resume_auto", payload.optBoolean("resume_auto", false));
+            }
+        }
         if ("program_run".equals(action)) {
             job.put("program_id", payload.optString("program_id", "program"));
             job.put("routine_id", "program:" + payload.optString("program_id", "program"));

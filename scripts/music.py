@@ -42,9 +42,9 @@ def main():
     if a.player:
         batch += open_app(PLAYERS[a.player])
         if a.query and a.player == "samsung":
-            batch += search_enter(a.query, search_label="검색")
+            batch += search_enter(a.query, search_label="검색", package=PLAYERS[a.player])
         elif a.query and a.player == "hiby":
-            batch += search_enter(a.query, search_label="Search")
+            batch += search_enter(a.query, search_label="Search", package=PLAYERS[a.player])
         batch += verify_snapshot()
     if not batch:
         p.error("--shuffle-all/--control/--volume/--player 중 하나는 필요")

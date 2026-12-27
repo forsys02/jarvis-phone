@@ -93,16 +93,15 @@ def main():
     if a.screen == "main":
         batch += open_app("com.android.settings")
     elif a.screen:
-        batch.append(step("settings_open", screen=a.screen))
+        batch.append(step("settings_open", screen=a.screen, step_id="screen_open"))
         batch.append(step("wait", ms=1500))
     if a.search:
         if not batch:
             batch += open_app("com.android.settings")
         # 삼성은 "검색", 샤오미는 "설정 내 검색" 진입점 (실측)
-        batch += [step("tap_text", text="설정 내 검색", optional=True),
-                  step("tap_text", text="검색", optional=True),
-                  step("type", text=a.search),
-                  step("key", key="enter"),
+        batch += [step("tap_text", text="설정 내 검색", optional=True, step_id="search_open", when_package="com.android.settings", when_text=["설정 내 검색"]),
+                  step("tap_text", text="검색", optional=True, step_id="search_open_samsung", when_package="com.android.settings", when_text=["연결", "검색"]),
+                  step("search", value=a.search, step_id="search_submit"),
                   step("wait", ms=1500)]
     if not batch:
         batch.append(step("settings_status"))

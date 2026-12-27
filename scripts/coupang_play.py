@@ -35,15 +35,14 @@ def main():
     batch = open_app("com.coupang.mobile.play")
     if a.query:
         batch += search_enter(a.query, search_label="검색",
-                              results_hint="TV & 영화")
+                              results_hint="TV & 영화", package="com.coupang.mobile.play")
         if a.play:
-            batch += [step("tap", label="검색 첫 포스터", **FIRST_POSTER),
+            batch += [step("tap", label="검색 첫 포스터", step_id="first_poster", **FIRST_POSTER),
                       step("wait", ms=4000),
-                      step("tap_text", text="재생하기"),
-                      step("wait", ms=6000),
-                      step("snapshot", observe="diff")]
+                      step("tap_text", text="재생하기", step_id="play", when_package="com.coupang.mobile.play", when_text=["재생하기"]),
+                      step("wait", ms=6000)]
     elif a.resume:
-        batch += [step("tap_text", text="이어보기"), step("wait", ms=2000)]
+        batch += [step("tap_text", text="이어보기", step_id="resume_watch", when_package="com.coupang.mobile.play", when_text=["이어보기", "검색"]), step("wait", ms=2000)]
     batch += verify_snapshot() + finish(a.home_at_end)
     emit("coupang_play", batch,
          "검색·이어보기·재생까지만, 결제 금지. 재생이면 캡쳐로 작품명 확인, "
