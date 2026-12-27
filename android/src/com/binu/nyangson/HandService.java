@@ -1191,7 +1191,7 @@ public class HandService extends AccessibilityService {
             String label = !text.isEmpty() ? text : (!desc.isEmpty() ? desc : hint);
             if (titleGuess.isEmpty() && !pw && !editable && !label.isEmpty()
                     && label.length() >= 2 && label.length() <= 40
-                    && !label.matches("^[\d\s\p{Punct}]+$")) {
+                    && !label.matches("^[\\d\\s\\p{Punct}]+$")) {
                 titleGuess = label;
             }
 
