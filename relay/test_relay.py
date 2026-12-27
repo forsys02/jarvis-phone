@@ -211,7 +211,7 @@ class RelayTest(unittest.TestCase):
             self.relay.admin_token = None
         self.assertEqual(status, 200)
         self.assertTrue(body["ok"])
-        self.assertEqual(body["version"], "0.10.70")
+        self.assertEqual(body["version"], "0.10.71")
         self.assertEqual(body["blueprint_version"], "0.10.75")
         self.assertEqual(body["space_prompt_version"], "0.10.75")
         self.assertTrue(body["update_manifest_url"].endswith("/MANIFEST.json"))
@@ -324,6 +324,9 @@ class RelayTest(unittest.TestCase):
             self.assertIn("checked_at", ui["html"])
             self.assertIn("public_url_mismatch", ui["html"])
             self.assertNotIn("muse_token", ui["html"])
+            # 공간 배포라 업데이트 버튼 없음(미사용 UI 제거).
+            self.assertNotIn('id="upd"', ui["html"])
+            self.assertNotIn("업데이트 확인</button>", ui["html"])
             status, state = call(self.base, "GET", "/control/state",
                                  token="control-admin")
             self.assertEqual(status, 200)

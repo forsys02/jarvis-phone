@@ -65,7 +65,6 @@ public class MainActivity extends Activity {
     private TextView boosterMessage;
     private EditText pairCodeInput;
     private Button boosterConsentButton;
-    private Button updateButton;
     private Button activateButton;
     private ScrollView scrollView;
     private LinearLayout pairCard;
@@ -74,10 +73,6 @@ public class MainActivity extends Activity {
     private TextView fileStatus;
     private static final int REQ_FILE_TREE = 42;
     private String helloStatus = "";
-    private String pendingApkUrl;
-    private String pendingApkSha;
-    private String pendingApkVersion;
-    private boolean updateBusy;
     private boolean pairingInProgress;
     private String pendingRendezvousUrl;
     private String pendingClaimSecret;
@@ -144,12 +139,6 @@ public class MainActivity extends Activity {
         versionLabel.setPadding(0, dp(2), 0, 0);
         headerCard.addView(versionLabel);
 
-        // 고정 주소 업데이트: 설치 주소의 MANIFEST에서 새 APK를 가져온다.
-        // 열 때 조용히 확인해 새 버전이 있으면 버튼 문구가 바뀌고, 누르면
-        // 내려받아 SHA-256 검증 후 설치 화면을 연다(설치 확인은 본인).
-        updateButton = button("업데이트 확인 (고정 주소에서 가져오기)", v -> checkUpdate(true));
-        headerCard.addView(updateButton);
-        checkUpdate(false);
 
         // 활성화 버튼: 예전에는 이미 페어링된 폰에서 화면을 눌러도
         // 연결을 시작하는 버튼이 없어 "터치해도 활성화가 안 된다"로 보였다.
@@ -1818,142 +1807,6 @@ public class MainActivity extends Activity {
         return (int) (v * getResources().getDisplayMetrics().density);
     }
 
-
-    // ---- 고정 주소 APK 업데이트 ----
-    // MANIFEST 주소는 설치 주소(INSTALL_URL) 아래 고정이다. 복제 배포 시
-    // INSTALL_URL만 바꾸면 업데이트 주소도 따라간다.
-    private void checkUpdate(boolean userTapped) {
-        if (updateBusy) {
-            if (userTapped) showMessage("업데이트 확인·가져오기가 진행 중이에요.");
-            return;
-        }
-        if (pendingApkUrl != null && userTapped) {
-            downloadAndInstall();
-            return;
-        }
-        updateBusy = true;
-        if (userTapped) showMessage("고정 주소에서 새 버전 확인 중…");
-        new Thread(() -> {
-            try {
-                JSONObject m = new JSONObject(fetchText(INSTALL_URL + "MANIFEST.json"));
-                // 서명된 payload만 신뢰한다. 서명 밖 필드는 설치 판단에
-                // 쓰지 않고, 검증 실패면 업데이트를 거부한다.
-                JSONObject payload = UpdateVerifier.verify(m);
-                long latestCode = payload.optLong("apk_version_code", 0);
-                String latestVersion = payload.optString("apk_version", "");
-                URL resolved = new URL(new URL(INSTALL_URL),
-                        payload.optString("apk_url"));
-                if (!"https".equalsIgnoreCase(resolved.getProtocol())
-                        || !resolved.getHost().equals(
-                                new URL(INSTALL_URL).getHost())) {
-                    throw new SecurityException("manifest_apk_url_host_rejected");
-                }
-                String apkUrl = resolved.toString();
-                String apkSha = payload.optString("sha256", "");
-                long myCode = myVersionCode();
-                String myVersion = Config.appVersion(this);
-                boolean newer = latestCode > 0
-                        ? latestCode > myCode
-                        : UpdateVerifier.compareVersions(latestVersion, myVersion) > 0;
-                handler.post(() -> {
-                    updateBusy = false;
-                    if (newer) {
-                        pendingApkUrl = apkUrl;
-                        pendingApkSha = apkSha;
-                        pendingApkVersion = latestVersion;
-                        updateButton.setText("새 버전 " + latestVersion
-                                + " 업데이트하기 (고정 주소에서 가져오기)");
-                        showMessage("새 버전 " + latestVersion + "이 있어요. 버튼을 누르면 가져와요.");
-                    } else if (userTapped) {
-                        showMessage("최신 버전이에요 (" + appVersion() + ").");
-                    }
-                });
-            } catch (Exception e) {
-                handler.post(() -> {
-                    updateBusy = false;
-                    if (userTapped) showMessage("업데이트 확인 실패: " + e.getMessage());
-                });
-            }
-        }).start();
-    }
-
-    private void downloadAndInstall() {
-        if (updateBusy || pendingApkUrl == null) return;
-        updateBusy = true;
-        showMessage("새 버전 " + pendingApkVersion + " 가져오는 중…");
-        new Thread(() -> {
-            try {
-                File dir = new File(getCacheDir(), "update");
-                if (!dir.exists()) dir.mkdirs();
-                File apk = new File(dir, "nyangson-" + pendingApkVersion + ".apk");
-                MessageDigest md = MessageDigest.getInstance("SHA-256");
-                HttpURLConnection conn = (HttpURLConnection) new URL(pendingApkUrl).openConnection();
-                conn.setInstanceFollowRedirects(false);
-                conn.setConnectTimeout(15000);
-                conn.setReadTimeout(60000);
-                try (InputStream in = conn.getInputStream();
-                     FileOutputStream out = new FileOutputStream(apk)) {
-                    byte[] buf = new byte[65536];
-                    int n;
-                    while ((n = in.read(buf)) > 0) {
-                        out.write(buf, 0, n);
-                        md.update(buf, 0, n);
-                    }
-                }
-                StringBuilder sb = new StringBuilder();
-                for (byte b : md.digest()) sb.append(String.format("%02x", b));
-                if (pendingApkSha == null || pendingApkSha.isEmpty()
-                        || !sb.toString().equalsIgnoreCase(pendingApkSha)) {
-                    apk.delete();
-                    throw new IllegalStateException("해시가 MANIFEST와 달라 설치하지 않아요.");
-                }
-                handler.post(() -> {
-                    updateBusy = false;
-                    Intent intent = new Intent(Intent.ACTION_VIEW);
-                    intent.setDataAndType(ApkProvider.uriFor(this, apk),
-                            "application/vnd.android.package-archive");
-                    intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
-                            | Intent.FLAG_ACTIVITY_NEW_TASK);
-                    try {
-                        startActivity(intent);
-                        showMessage("설치 확인 화면을 열었어요. 덮어쓰기 업데이트라 설정은 그대로 남아요. 설치 후 접근성이 꺼지면 다시 켜주세요.");
-                    } catch (Exception e) {
-                        showMessage("설치 화면을 못 열었어요: " + e.getMessage());
-                    }
-                });
-            } catch (Exception e) {
-                handler.post(() -> {
-                    updateBusy = false;
-                    showMessage("업데이트 가져오기 실패: " + e.getMessage());
-                });
-            }
-        }).start();
-    }
-
-    private String fetchText(String url) throws Exception {
-        HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
-        conn.setInstanceFollowRedirects(false);
-        conn.setConnectTimeout(15000);
-        conn.setReadTimeout(30000);
-        try (InputStream in = conn.getInputStream()) {
-            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
-            byte[] buf = new byte[8192];
-            int n;
-            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
-            return out.toString("UTF-8");
-        }
-    }
-
-    private long myVersionCode() {
-        try {
-            android.content.pm.PackageInfo info =
-                    getPackageManager().getPackageInfo(getPackageName(), 0);
-            return Build.VERSION.SDK_INT >= 28
-                    ? info.getLongVersionCode() : info.versionCode;
-        } catch (Exception e) {
-            return 0;
-        }
-    }
 
     /** 설치된 패키지의 실제 versionName(versionCode). 실패하면 "알 수 없음". */
     private String appVersion() {

@@ -132,7 +132,7 @@ class _NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
 
-VERSION = "0.10.70"
+VERSION = "0.10.71"
 BLUEPRINT_VERSION = "0.10.75"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
 SPACE_VERSION = BLUEPRINT_VERSION  # 같은 값의 별칭
 PROTOCOL_VERSION = "1.0"  # APK-릴레이 규약. 메이저가 다르면 호환 불가
@@ -3740,7 +3740,6 @@ box-shadow:0 8px 22px var(--accent-glow),inset 0 1px 0 rgba(255,255,255,.45)}
 <div class="muted" style="margin-top:8px">키 심어진 APK를 설치하고 앱을 열면 코드 입력 없이 자동 연결돼요(1시간·1회용, 공유 금지). 코드 발급은 폴백이에요.</div>
 </section>
 <section class="card t-purple"><h2><span class="ic purple">🛠</span>관리</h2><div class="row">
-<button id="upd" type="button">업데이트 확인</button>
 <button id="beacon" type="button">랑데부 비콘 재송출</button>
 <button id="cleanup" type="button">옛 페어링 정리</button></div>
 <div class="muted" id="manageMsg" style="margin-top:8px"></div></section>
@@ -4075,14 +4074,10 @@ function manage(action,msg){
     }else if(action==="pairs_cleanup"){
       el.textContent=(r&&r.ok)?("옛 페어링 정리 완료 ✅ "+(r.deleted||0)+"건 삭제")
         :"정리 실패: "+((r&&r.error)||"결과 없음");
-    }else if(action==="autoupdate_check"){
-      el.textContent=(r&&r.ok)?msg:"업데이트 확인 실패: "+((r&&r.error)||"결과 없음");
     }else el.textContent=(r&&r.ok===false)?"실패: "+(r.error||""):msg;
     refresh();})
     .catch(function(e){el.textContent="실패: "+e.message;});
 }
-document.getElementById("upd").onclick=function(){
-  manage("autoupdate_check","업데이트 확인을 시작했어요");};
 document.getElementById("beacon").onclick=function(){
   manage("rendezvous_publish","비콘 재송출을 요청했어요");};
 document.getElementById("cleanup").onclick=function(){
