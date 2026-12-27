@@ -916,6 +916,7 @@ public class HandService extends AccessibilityService {
     JSONObject snapshot(String mode, int maxNodes) throws Exception {
         String m = mode == null ? "full" : mode.trim().toLowerCase(Locale.ROOT);
         if ("summary".equals(m)) return snapshotSummary();
+        if ("menu".equals(m)) return ActionMenu.build(this);
         if (!m.equals("full") && !m.equals("compact")
                 && !m.equals("touchable") && !m.equals("diff")) {
             throw new IllegalArgumentException("bad_snapshot_mode: " + mode);

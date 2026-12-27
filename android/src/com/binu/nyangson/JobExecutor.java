@@ -1399,12 +1399,20 @@ final class JobExecutor {
                         null, resolved.optString("kind", "none"));
                 return resolved;
             }
-            case "snapshot":
+            case "snapshot": {
                 if (InstallMode.active(ctx)) {
                     return installModeSnapshot(ctx, hand, true);
                 }
-                return hand.snapshot(step.optString("mode", "full"),
+                JSONObject snap = hand.snapshot(step.optString("mode", "full"),
                         step.optInt("max_nodes", 0));
+                if (step.optBoolean("reflex", false)) {
+                    JSONArray reflexes = LocalReflex.maybeApply(ctx, hand, snap);
+                    if (reflexes.length() > 0) {
+                        snap.put("reflexes_applied", reflexes);
+                    }
+                }
+                return snap;
+            }
             case "tap_text": {
                 // 설치 모드에서는 허용 라벨과 정확히 일치하는 노드만 누른다
                 // (부분 일치로 "다음"이 긴 라벨의 일부를 누르는 우회 방지).
@@ -1448,6 +1456,12 @@ final class JobExecutor {
                 return hand.typeText(step.optString("value", ""),
                         step.optString("target", ""), step.optBoolean("clear", false),
                         step.optBoolean("submit", false));
+            case "menu_tap":
+                return ActionMenu.executeTap(ctx, hand, step);
+            case "menu_type":
+                return ActionMenu.executeType(ctx, hand, step);
+            case "menu_seq":
+                return ActionMenu.executeSeq(ctx, hand, step);
             case "search_text":
                 return hand.searchText(step.optString("value", ""),
                         step.optString("target", ""));
