@@ -358,7 +358,35 @@ public class HandService extends AccessibilityService {
     }
 
     @Override
-    public void onInterrupt() {}
+    public void onInterrupt() {
+        // 접근성 피드백이 끊길 때 낡은 캐시/대기 스레드를 안전하게 정리한다.
+        try {
+            android.util.Log.w("NyangsonHand", "onInterrupt: clearing caches and waking waiters");
+        } catch (Exception ignored) {
+        }
+        try {
+            if (cachedEditable != null) {
+                try { cachedEditable.recycle(); } catch (Exception ignored) {}
+                cachedEditable = null;
+            }
+            cachedEditableTarget = "";
+            cachedEditablePackage = "";
+        } catch (Exception ignored) {
+        }
+        try {
+            lastSnapshotKeys.clear();
+        } catch (Exception ignored) {
+        }
+        generation.incrementAndGet();
+        lastEventAtMs = System.currentTimeMillis();
+        synchronized (eventLock) {
+            eventLock.notifyAll();
+        }
+        try {
+            Hello.sendAsync(this, RelayService.running, true, null);
+        } catch (Exception ignored) {
+        }
+    }
 
     @Override
     public boolean onUnbind(Intent intent) {
@@ -912,11 +940,36 @@ public class HandService extends AccessibilityService {
         out.put("pkg", String.valueOf(root.getPackageName()));
         List<JSONObject> candidates = new ArrayList<>();
         List<Integer> priorities = new ArrayList<>();
+        // 뷰포트 bounds: 화면 크기와 루트 윈도우 bounds로 안전하게 계산한다.
+        Rect viewport = null;
+        try {
+            android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+            if (dm != null && dm.widthPixels > 0 && dm.heightPixels > 0) {
+                viewport = new Rect(0, 0, dm.widthPixels, dm.heightPixels);
+            }
+        } catch (Exception ignored) {
+        }
+        Rect rootBounds = new Rect();
+        root.getBoundsInScreen(rootBounds);
+        if (rootBounds.width() > 0 && rootBounds.height() > 0) {
+            if (viewport == null) {
+                viewport = rootBounds;
+            } else {
+                Rect clipped = new Rect(viewport);
+                if (clipped.intersect(rootBounds)) viewport = clipped;
+            }
+        }
         ArrayDeque<AccessibilityNodeInfo> queue = new ArrayDeque<>();
+        ArrayDeque<String> parentTextQ = new ArrayDeque<>();
+        ArrayDeque<String> parentDescQ = new ArrayDeque<>();
         queue.add(root);
+        parentTextQ.add("");
+        parentDescQ.add("");
         StringBuilder hashSeed = new StringBuilder();
         while (!queue.isEmpty()) {
             AccessibilityNodeInfo n = queue.poll();
+            String pText = parentTextQ.poll();
+            String pDesc = parentDescQ.poll();
             String text = str(n.getText());
             String desc = str(n.getContentDescription());
             if (n.isPassword()) { text = "***"; desc = "***"; }
@@ -926,6 +979,11 @@ public class HandService extends AccessibilityService {
             n.getBoundsInScreen(b);
             boolean editable = isEditable(n);
             boolean touchableNode = n.isClickable() || editable || n.isScrollable();
+            // 상호작용 부모와 동일한 텍스트/설명을 가진 비상호작용 자식 중복을 가지친다.
+            if (!touchableNode && !n.isFocused() && !n.isPassword()) {
+                if (!text.isEmpty() && text.equals(pText)) text = "";
+                if (!desc.isEmpty() && desc.equals(pDesc)) desc = "";
+            }
             boolean interesting;
             if ("touchable".equals(m)) interesting = touchableNode;
             else if ("compact".equals(m) || "diff".equals(m)) {
@@ -935,7 +993,8 @@ public class HandService extends AccessibilityService {
             } else {
                 interesting = !text.isEmpty() || !desc.isEmpty() || n.isClickable();
             }
-            if (interesting && b.width() > 0 && b.height() > 0) {
+            boolean inViewport = viewport == null || Rect.intersects(viewport, b);
+            if (interesting && b.width() > 0 && b.height() > 0 && inViewport) {
                 JSONObject o = new JSONObject();
                 o.put("text", text);
                 o.put("desc", desc);
@@ -965,9 +1024,15 @@ public class HandService extends AccessibilityService {
                 hashSeed.append(text).append('|').append(desc).append('|')
                         .append(b.left).append(',').append(b.top).append(';');
             }
+            String nextPText = (touchableNode && !n.isPassword() && !text.isEmpty()) ? text : pText;
+            String nextPDesc = (touchableNode && !n.isPassword() && !desc.isEmpty()) ? desc : pDesc;
             for (int i = 0; i < n.getChildCount(); i++) {
                 AccessibilityNodeInfo child = n.getChild(i);
-                if (child != null) queue.add(child);
+                if (child != null) {
+                    queue.add(child);
+                    parentTextQ.add(nextPText);
+                    parentDescQ.add(nextPDesc);
+                }
             }
             n.recycle();
         }
@@ -1002,10 +1067,11 @@ public class HandService extends AccessibilityService {
             o.put("i", i);
             String key = o.optString("cls") + "|" + o.optString("text") + "|"
                     + o.optString("desc") + "|" + String.valueOf(o.optJSONArray("bounds"));
-            keys.put(key, o.toString());
+            String serialized = o.toString();
+            keys.put(key, serialized);
             if ("diff".equals(m)) {
                 String prev = lastSnapshotKeys.get(key);
-                if (prev != null && prev.equals(o.toString())) continue;
+                if (prev != null && prev.equals(serialized)) continue;
             }
             nodes.put(o);
             if ((o.optBoolean("clickable") || o.optBoolean("editable")
