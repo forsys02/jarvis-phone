@@ -17,6 +17,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 static PAUSED: AtomicBool = AtomicBool::new(false);
+static ALLOW_LAN: AtomicBool = AtomicBool::new(false);
+static ALLOW_WRITE: AtomicBool = AtomicBool::new(true);
 
 #[derive(Clone)]
 struct Config {
@@ -229,28 +231,51 @@ fn tool_list() -> Value {
         t("find_by_name", "이름으로 파일 찾기 (재귀, 최대 200)", json!({"dir_path": {"type": "string"}, "pattern": {"type": "string"}}), json!(["dir_path", "pattern"])),
         t("grep_search", "텍스트 검색 (재귀, 최대 200건)", json!({"dir_path": {"type": "string"}, "query": {"type": "string"}}), json!(["dir_path", "query"])),
         t("write_to_file", "파일 쓰기 (쓰기 등급)", json!({"file_path": {"type": "string"}, "content": {"type": "string"}}), json!(["file_path", "content"])),
+        t("screenshot", "PC 화면 스크린샷 PNG base64 (읽기 등급)", json!({}), json!([])),
         t("pc_action", "PC 조작: monitor_off|volume_up|volume_down|volume_mute|media_play_pause|media_next|media_prev|lock (쓰기 등급)", json!({"action": {"type": "string"}}), json!(["action"])),
+        t("file_download", "파일 다운로드 base64 청크 (읽기)", json!({"file_path": {"type": "string"}, "offset": {"type": "integer"}, "length": {"type": "integer"}}), json!(["file_path"])),
+        t("file_upload", "파일 업로드 base64 청크 append 가능 (쓰기)", json!({"file_path": {"type": "string"}, "base64": {"type": "string"}, "append": {"type": "boolean"}}), json!(["file_path", "base64"])),
+        t("session_start", "상주 셸 세션 시작 (쓰기)", json!({}), json!([])),
+        t("session_input", "세션 입력+출력 (쓰기)", json!({"session_id": {"type": "string"}, "input": {"type": "string"}, "wait_ms": {"type": "integer"}}), json!(["session_id", "input"])),
+        t("session_read", "세션 출력 읽기", json!({"session_id": {"type": "string"}}), json!(["session_id"])),
+        t("session_close", "세션 종료 (쓰기)", json!({"session_id": {"type": "string"}}), json!(["session_id"])),
+        t("git", "git status/diff/log/branch/show/add/commit/pull/push (쓰기)", json!({"dir_path": {"type": "string"}, "command": {"type": "string"}}), json!(["dir_path", "command"])),
+        t("clipboard_get", "클립보드 읽기", json!({}), json!([])),
+        t("clipboard_set", "클립보드 쓰기 (쓰기)", json!({"text": {"type": "string"}}), json!(["text"])),
+        t("windows_list", "창 목록", json!({}), json!([])),
+        t("window_focus", "창 포커스 (쓰기)", json!({"pid": {"type": "integer"}}), json!(["pid"])),
+        t("app_launch", "앱 실행 (쓰기)", json!({"target": {"type": "string"}}), json!(["target"])),
+        t("open_url", "URL 열기 (쓰기)", json!({"url": {"type": "string"}}), json!(["url"])),
+        t("volume_set", "볼륨 값 지정 0-100 (쓰기)", json!({"percent": {"type": "integer"}}), json!(["percent"])),
+        t("sleep_pc", "PC 절전 (쓰기)", json!({}), json!([])),
+        t("system_status", "시스템 상태", json!({}), json!([])),
+        t("recycle_status", "휴지통 상태", json!({}), json!([])),
+        t("adb_devices", "폰 ADB 목록", json!({}), json!([])),
+        t("adb_shell", "폰 ADB 셸 (쓰기)", json!({"serial": {"type": "string"}, "command": {"type": "string"}}), json!(["serial", "command"])),
+        t("pc_click", "마우스 클릭 좌표 (쓰기)", json!({"x": {"type": "integer"}, "y": {"type": "integer"}}), json!(["x", "y"])),
+        t("pc_key", "키 입력 SendKeys (쓰기)", json!({"keys": {"type": "string"}}), json!(["keys"])),
+        t("autostart_set", "로그인 자동시작 켜기/끄기 (쓰기)", json!({"enabled": {"type": "boolean"}}), json!(["enabled"])),
         t("run_command", "명령 실행 (쓰기 등급). Windows는 PowerShell, 그 외 sh", json!({"command": {"type": "string"}, "timeout_sec": {"type": "integer"}}), json!(["command"])),
     ]})
 }
 
 fn is_write_tool(name: &str) -> bool {
-    matches!(name, "write_to_file" | "run_command" | "pc_action")
+    matches!(name, "write_to_file" | "run_command" | "pc_action" | "file_upload" | "session_start" | "session_input" | "session_close" | "git" | "clipboard_set" | "window_focus" | "app_launch" | "open_url" | "volume_set" | "sleep_pc" | "adb_shell" | "pc_click" | "pc_key" | "autostart_set")
 }
 
 fn call_tool(cfg: &Config, name: &str, args: &Value) -> Result<Value, String> {
     if PAUSED.load(Ordering::Relaxed) {
         return Err("paused: 트레이에서 일시정지 상태".into());
     }
-    if is_write_tool(name) && !cfg.allow_write {
+    if is_write_tool(name) && !ALLOW_WRITE.load(Ordering::Relaxed) {
         return Err("write_disabled: 쓰기 등급 꺼짐".into());
     }
     let s = |k: &str| args.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
     match name {
         "get_status" => Ok(json!({
             "name": "pc-nyangson", "version": env!("CARGO_PKG_VERSION"),
-            "uptime_sec": now() - cfg.started, "allow_write": cfg.allow_write,
-            "paused": PAUSED.load(Ordering::Relaxed), "allow_lan": cfg.allow_lan,
+            "uptime_sec": now() - cfg.started, "allow_write": ALLOW_WRITE.load(Ordering::Relaxed),
+            "paused": PAUSED.load(Ordering::Relaxed), "allow_lan": ALLOW_LAN.load(Ordering::Relaxed),
             "network_mode": cfg.network_mode,
         })),
         "view_file" => {
@@ -305,6 +330,7 @@ fn call_tool(cfg: &Config, name: &str, args: &Value) -> Result<Value, String> {
             fs::write(&p, s("content")).map_err(|e| e.to_string())?;
             Ok(json!({"file_path": p, "ok": true}))
         }
+        "screenshot" => screenshot(),
         "pc_action" => pc_action(&s("action")),
         "run_command" => {
             let cmd = s("command");
@@ -316,7 +342,7 @@ fn call_tool(cfg: &Config, name: &str, args: &Value) -> Result<Value, String> {
             let cap = |b: &[u8]| String::from_utf8_lossy(&b[..b.len().min(24_000)]).into_owned();
             Ok(json!({"exit_code": out.status.code(), "stdout": cap(&out.stdout), "stderr": cap(&out.stderr)}))
         }
-        _ => Err(format!("unknown_tool: {}", name)),
+        _ => extra_tool(name, args),
     }
 }
 
@@ -385,7 +411,7 @@ fn serve(cfg: Config) {
     println!("[pc-nyangson] listening on {} (네트워크 모드: {})", addr, cfg.network_mode);
     for mut req in server.incoming_requests() {
         let peer = req.remote_addr().map(|a| a.ip());
-        if !peer.map(|ip| peer_allowed(&ip, cfg.allow_lan)).unwrap_or(false) {
+        if !peer.map(|ip| peer_allowed(&ip, ALLOW_LAN.load(Ordering::Relaxed))).unwrap_or(false) {
             let _ = req.respond(tiny_http::Response::from_string("forbidden: same-network only").with_status_code(403));
             continue;
         }
@@ -416,7 +442,7 @@ fn serve(cfg: Config) {
     }
 }
 
-#[cfg(windows)]
+#[cfg(all(windows, feature = "tray"))]
 fn tray_and_serve(cfg: Config) {
     use tray_icon::menu::{Menu, MenuEvent, MenuItem};
     use tray_icon::{Icon, TrayIconBuilder};
@@ -426,8 +452,14 @@ fn tray_and_serve(cfg: Config) {
     let event_loop = EventLoop::new().expect("event loop");
     let menu = Menu::new();
     let pause_item = MenuItem::new("일시정지/재개", true, None);
+    let lan_item = MenuItem::new("로컬 LAN 허용 켜기/끄기", true, None);
+    let write_item = MenuItem::new("쓰기 도구 허용 켜기/끄기", true, None);
+    let auto_item = MenuItem::new("부팅 시 자동 실행 켜기/끄기", true, None);
     let quit_item = MenuItem::new("종료", true, None);
     let _ = menu.append(&pause_item);
+    let _ = menu.append(&lan_item);
+    let _ = menu.append(&write_item);
+    let _ = menu.append(&auto_item);
     let _ = menu.append(&quit_item);
     // 16x16 단색 아이콘 (RGBA)
     let rgba: Vec<u8> = (0..16 * 16).flat_map(|_| [0xE8u8, 0x8B, 0x3A, 0xFF]).collect();
@@ -439,6 +471,9 @@ fn tray_and_serve(cfg: Config) {
         .build()
         .expect("tray");
     let pause_id = pause_item.id().clone();
+    let lan_id = lan_item.id().clone();
+    let write_id = write_item.id().clone();
+    let auto_id = auto_item.id().clone();
     let quit_id = quit_item.id().clone();
     #[allow(deprecated)]
     let _ = event_loop.run(move |_event, elwt| {
@@ -448,6 +483,21 @@ fn tray_and_serve(cfg: Config) {
                 let now_paused = !PAUSED.load(Ordering::Relaxed);
                 PAUSED.store(now_paused, Ordering::Relaxed);
                 println!("[pc-nyangson] paused={}", now_paused);
+            } else if ev.id == lan_id {
+                let v = !ALLOW_LAN.load(Ordering::Relaxed);
+                ALLOW_LAN.store(v, Ordering::Relaxed);
+                persist_setting("allow_lan", v);
+                println!("[pc-nyangson] allow_lan={}", v);
+            } else if ev.id == write_id {
+                let v = !ALLOW_WRITE.load(Ordering::Relaxed);
+                ALLOW_WRITE.store(v, Ordering::Relaxed);
+                persist_setting("allow_write", v);
+                println!("[pc-nyangson] allow_write={}", v);
+            } else if ev.id == auto_id {
+                let cur = ps("Get-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run' -Name NyangSonPC -ErrorAction SilentlyContinue | Select-Object -ExpandProperty NyangSonPC")
+                    .map(|v| v["stdout"].as_str().unwrap_or("").trim().len() > 0).unwrap_or(false);
+                let _ = extra_tool("autostart_set", &json!({"enabled": !cur}));
+                println!("[pc-nyangson] autostart={}", !cur);
             } else if ev.id == quit_id {
                 elwt.exit();
             }
@@ -457,9 +507,12 @@ fn tray_and_serve(cfg: Config) {
 
 fn main() {
     let cfg = load_config();
-    #[cfg(windows)]
-    tray_and_serve(cfg);
-    #[cfg(not(windows))]
+    ALLOW_LAN.store(cfg.allow_lan, Ordering::Relaxed);
+    ALLOW_WRITE.store(cfg.allow_write, Ordering::Relaxed);
+    let headless = std::env::args().any(|a| a == "--headless");
+    #[cfg(all(windows, feature = "tray"))]
+    if headless { serve(cfg) } else { tray_and_serve(cfg) }
+    #[cfg(not(all(windows, feature = "tray")))]
     serve(cfg);
 }
 
@@ -493,4 +546,224 @@ fn pc_action(action: &str) -> Result<Value, String> {
 #[cfg(not(windows))]
 fn pc_action(action: &str) -> Result<Value, String> {
     Err(format!("pc_action은 Windows 전용: {}", action))
+}
+
+/// 화면 스크린샷: PowerShell로 캡처해 PNG base64 반환
+#[cfg(windows)]
+fn screenshot() -> Result<Value, String> {
+    let path = std::env::temp_dir().join("nyangsonpc-shot.png");
+    let script = format!(
+        "Add-Type -AssemblyName System.Windows.Forms,System.Drawing;          $b=[System.Windows.Forms.SystemInformation]::VirtualScreen;          $bmp=New-Object System.Drawing.Bitmap($b.Width,$b.Height);          $g=[System.Drawing.Graphics]::FromImage($bmp);          $g.CopyFromScreen($b.Location,[System.Drawing.Point]::Empty,$b.Size);          $bmp.Save('{}',[System.Drawing.Imaging.ImageFormat]::Png)",
+        path.display());
+    let out = Command::new("powershell").args(["-NoProfile", "-Command", &script])
+        .output().map_err(|e| e.to_string())?;
+    if !out.status.success() {
+        return Err(String::from_utf8_lossy(&out.stderr).to_string());
+    }
+    let bytes = fs::read(&path).map_err(|e| e.to_string())?;
+    Ok(json!({"png_base64": base64_encode(&bytes), "bytes": bytes.len()}))
+}
+
+#[cfg(not(windows))]
+fn screenshot() -> Result<Value, String> {
+    Err("screenshot은 Windows 전용".into())
+}
+
+fn base64_encode(data: &[u8]) -> String {
+    const T: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::new();
+    for chunk in data.chunks(3) {
+        let b = [chunk[0], *chunk.get(1).unwrap_or(&0), *chunk.get(2).unwrap_or(&0)];
+        out.push(T[(b[0] >> 2) as usize] as char);
+        out.push(T[(((b[0] & 3) << 4) | (b[1] >> 4)) as usize] as char);
+        out.push(if chunk.len() > 1 { T[(((b[1] & 15) << 2) | (b[2] >> 6)) as usize] as char } else { '=' });
+        out.push(if chunk.len() > 2 { T[(b[2] & 63) as usize] as char } else { '=' });
+    }
+    out
+}
+
+/// 트레이 설정 토글을 config.json에 저장 (재시작 후 유지)
+fn persist_setting(key: &str, value: bool) {
+    let path = config_dir().join("config.json");
+    if let Ok(text) = fs::read_to_string(&path) {
+        if let Ok(mut v) = serde_json::from_str::<Value>(&text) {
+            v[key] = json!(value);
+            if key == "allow_lan" {
+                v["network_mode"] = json!(if value { "lan" } else { "tailscale" });
+            }
+            let _ = fs::write(&path, v.to_string());
+        }
+    }
+}
+
+
+// ---- 확장 도구: 파일 전송, 세션, git, 클립보드, 창/앱, ADB, 입력 ----
+use std::collections::HashMap;
+use std::sync::Mutex;
+
+struct Session {
+    child: std::process::Child,
+    out: std::sync::Arc<Mutex<String>>,
+}
+static SESSIONS: Mutex<Option<HashMap<String, Session>>> = Mutex::new(None);
+
+fn base64_decode(s: &str) -> Result<Vec<u8>, String> {
+    let mut table = [255u8; 256];
+    for (i, c) in b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/".iter().enumerate() {
+        table[*c as usize] = i as u8;
+    }
+    let clean: Vec<u8> = s.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
+    let mut out = Vec::new();
+    for chunk in clean.chunks(4) {
+        if chunk.len() < 2 { return Err("base64 길이 오류".into()); }
+        let v = |b: u8| -> Result<u32, String> {
+            if b == b'=' { Ok(0) } else if table[b as usize] == 255 { Err("base64 문자 오류".into()) }
+            else { Ok(table[b as usize] as u32) }
+        };
+        let n = (v(chunk[0])? << 18) | (v(chunk[1])? << 12)
+            | (v(*chunk.get(2).unwrap_or(&b'='))? << 6) | v(*chunk.get(3).unwrap_or(&b'='))?;
+        out.push((n >> 16) as u8);
+        if chunk.get(2).map(|b| *b != b'=').unwrap_or(false) { out.push((n >> 8) as u8); }
+        if chunk.get(3).map(|b| *b != b'=').unwrap_or(false) { out.push(n as u8); }
+    }
+    Ok(out)
+}
+
+fn ps(script: &str) -> Result<Value, String> {
+    #[cfg(windows)]
+    let out = Command::new("powershell").args(["-NoProfile", "-Command", script])
+        .stdin(Stdio::null()).output().map_err(|e| e.to_string())?;
+    #[cfg(not(windows))]
+    let out = Command::new("sh").args(["-c", script])
+        .stdin(Stdio::null()).output().map_err(|e| e.to_string())?;
+    let cap = |b: &[u8]| String::from_utf8_lossy(&b[..b.len().min(24_000)]).into_owned();
+    Ok(json!({"exit_code": out.status.code(), "stdout": cap(&out.stdout), "stderr": cap(&out.stderr)}))
+}
+
+fn extra_tool(name: &str, args: &Value) -> Result<Value, String> {
+    let s = |k: &str| args.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let n = |k: &str| args.get(k).and_then(|v| v.as_u64()).unwrap_or(0);
+    match name {
+        "file_download" => {
+            let data = fs::read(s("file_path")).map_err(|e| e.to_string())?;
+            let offset = n("offset") as usize;
+            let len = if n("length") == 0 { 512 * 1024 } else { n("length") as usize };
+            let end = (offset + len).min(data.len());
+            let slice = if offset < data.len() { &data[offset..end] } else { &[][..] };
+            Ok(json!({"file_path": s("file_path"), "total_bytes": data.len(),
+                      "offset": offset, "next_offset": end, "eof": end >= data.len(),
+                      "base64": base64_encode(slice)}))
+        }
+        "file_upload" => {
+            let bytes = base64_decode(&s("base64"))?;
+            let p = s("file_path");
+            if let Some(parent) = Path::new(&p).parent() { let _ = fs::create_dir_all(parent); }
+            if args.get("append").and_then(|v| v.as_bool()).unwrap_or(false) {
+                let mut f = OpenOptions::new().create(true).append(true).open(&p).map_err(|e| e.to_string())?;
+                f.write_all(&bytes).map_err(|e| e.to_string())?;
+            } else {
+                fs::write(&p, &bytes).map_err(|e| e.to_string())?;
+            }
+            let total = fs::metadata(&p).map(|m| m.len()).unwrap_or(0);
+            Ok(json!({"file_path": p, "written": bytes.len(), "total_bytes": total, "ok": true}))
+        }
+        "session_start" => {
+            let id = format!("s{}", now());
+            #[cfg(windows)]
+            let mut cmd = { let mut c = Command::new("powershell"); c.args(["-NoProfile", "-NoLogo"]); c };
+            #[cfg(not(windows))]
+            let mut cmd = Command::new("sh");
+            let mut child = cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped())
+                .spawn().map_err(|e| e.to_string())?;
+            let out = std::sync::Arc::new(Mutex::new(String::new()));
+            for pipe in [child.stdout.take().map(|p| Box::new(p) as Box<dyn Read + Send>),
+                         child.stderr.take().map(|p| Box::new(p) as Box<dyn Read + Send>)] {
+                if let Some(mut pipe) = pipe {
+                    let out = out.clone();
+                    std::thread::spawn(move || {
+                        let mut buf = [0u8; 4096];
+                        loop {
+                            match pipe.read(&mut buf) {
+                                Ok(0) | Err(_) => break,
+                                Ok(m) => {
+                                    let mut g = out.lock().unwrap();
+                                    g.push_str(&String::from_utf8_lossy(&buf[..m]));
+                                    if g.len() > 200_000 { let cut = g.len() - 200_000; g.drain(..cut); }
+                                }
+                            }
+                        }
+                    });
+                }
+            }
+            let mut g = SESSIONS.lock().unwrap();
+            g.get_or_insert_with(HashMap::new).insert(id.clone(), Session { child, out });
+            Ok(json!({"session_id": id, "ok": true}))
+        }
+        "session_input" => {
+            let mut g = SESSIONS.lock().unwrap();
+            let map = g.as_mut().ok_or("세션 없음")?;
+            let sess = map.get_mut(&s("session_id")).ok_or("세션 없음")?;
+            let stdin = sess.child.stdin.as_mut().ok_or("stdin 없음")?;
+            writeln!(stdin, "{}", s("input")).map_err(|e| e.to_string())?;
+            stdin.flush().map_err(|e| e.to_string())?;
+            std::thread::sleep(std::time::Duration::from_millis(if n("wait_ms") == 0 { 800 } else { n("wait_ms") }));
+            let mut out = sess.out.lock().unwrap();
+            let text = std::mem::take(&mut *out);
+            Ok(json!({"output": text}))
+        }
+        "session_read" => {
+            let g = SESSIONS.lock().unwrap();
+            let map = g.as_ref().ok_or("세션 없음")?;
+            let sess = map.get(&s("session_id")).ok_or("세션 없음")?;
+            let mut out = sess.out.lock().unwrap();
+            Ok(json!({"output": std::mem::take(&mut *out)}))
+        }
+        "session_close" => {
+            let mut g = SESSIONS.lock().unwrap();
+            if let Some(map) = g.as_mut() {
+                if let Some(mut sess) = map.remove(&s("session_id")) { let _ = sess.child.kill(); }
+            }
+            Ok(json!({"ok": true}))
+        }
+        "git" => {
+            let dir = s("dir_path");
+            let sub = s("command");
+            if !matches!(sub.split_whitespace().next().unwrap_or(""),
+                         "status" | "diff" | "log" | "branch" | "show" | "add" | "commit" | "pull" | "push") {
+                return Err("허용되지 않은 git 명령".into());
+            }
+            ps(&format!("git -C '{}' {}", dir.replace('\'', "''"), sub))
+        }
+        "clipboard_get" => ps("Get-Clipboard"),
+        "clipboard_set" => ps(&format!("Set-Clipboard -Value '{}'", s("text").replace('\'', "''"))),
+        "windows_list" => ps("Get-Process | Where-Object MainWindowTitle | Select-Object Id,ProcessName,MainWindowTitle | ConvertTo-Json -Compress"),
+        "window_focus" => ps(&format!(
+            "$p = Get-Process -Id {}; Add-Type -Name W -Namespace N -MemberDefinition '[DllImport(\"user32.dll\")] public static extern bool SetForegroundWindow(IntPtr h);'; [N.W]::SetForegroundWindow($p.MainWindowHandle)",
+            n("pid"))),
+        "app_launch" => ps(&format!("Start-Process '{}'", s("target").replace('\'', "''"))),
+        "open_url" => ps(&format!("Start-Process '{}'", s("url").replace('\'', "''"))),
+        "volume_set" => {
+            let v = n("percent").min(100);
+            ps(&format!("$o = New-Object -ComObject WScript.Shell; 1..50 | ForEach-Object {{ $o.SendKeys([char]174) }}; 1..{} | ForEach-Object {{ $o.SendKeys([char]175) }}", v / 2))
+        }
+        "sleep_pc" => ps("rundll32 powrprof.dll,SetSuspendState 0,1,0"),
+        "system_status" => ps("Get-CimInstance Win32_OperatingSystem | Select-Object Caption,FreePhysicalMemory,TotalVisibleMemorySize,LastBootUpTime | ConvertTo-Json -Compress; Get-PSDrive C,D -ErrorAction SilentlyContinue | Select-Object Name,Used,Free | ConvertTo-Json -Compress"),
+        "recycle_status" => ps("(New-Object -ComObject Shell.Application).NameSpace(0xA).Items() | Measure-Object | Select-Object Count | ConvertTo-Json -Compress"),
+        "adb_devices" => ps("adb devices -l"),
+        "adb_shell" => ps(&format!("adb -s {} shell {}", s("serial"), s("command"))),
+        "pc_click" => ps(&format!(
+            "Add-Type -Name M -Namespace N -MemberDefinition '[DllImport(\"user32.dll\")] public static extern bool SetCursorPos(int x,int y); [DllImport(\"user32.dll\")] public static extern void mouse_event(uint f,uint x,uint y,uint d,IntPtr e);'; [N.M]::SetCursorPos({},{}); [N.M]::mouse_event(2,0,0,0,[IntPtr]::Zero); [N.M]::mouse_event(4,0,0,0,[IntPtr]::Zero)",
+            n("x"), n("y"))),
+        "pc_key" => ps(&format!("(New-Object -ComObject WScript.Shell).SendKeys('{}')", s("keys").replace('\'', "''"))),
+        "autostart_set" => {
+            let on = args.get("enabled").and_then(|v| v.as_bool()).unwrap_or(true);
+            if on {
+                let exe = std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+                ps(&format!("Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run' -Name NyangSonPC -Value '\"{}\"'", exe))
+            } else {
+                ps("Remove-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run' -Name NyangSonPC -ErrorAction SilentlyContinue")
+            }
+        }
+        _ => Err(format!("unknown_tool: {}", name)),
+    }
 }
