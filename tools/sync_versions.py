@@ -33,7 +33,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 VERSIONS = ROOT / "versions.json"
-COMPONENTS = ("apk", "relay", "space", "protocol")
+COMPONENTS = ("apk", "relay", "space", "protocol", "pc")
 SIGNATURE_FIELDS = ("signature", "signature_b64", "signed_payload_b64",
                     "signature_alg", "signing_key_fingerprint")
 
@@ -103,6 +103,7 @@ class Sync:
         self.relay = data["relay"]["version"]
         self.space = data["space"]["version"]
         self.protocol = data["protocol"]["version"]
+        self.pc = data.get("pc", {}).get("version", "0.2.0")
         self.check = check
         self.changed = []
         self.drift = []
@@ -124,6 +125,20 @@ class Sync:
 
     def run(self):
         apk_file = "nyangson-%s.apk" % self.apk
+        # 냥손PC Cargo 버전: [package]의 첫 version만 바꾼다.
+        # 의존성 version 줄까지 바꾸면 windows-sys 같은 핀이 깨진다.
+        cargo_path = ROOT / "pc-nyangson/app/Cargo.toml"
+        if cargo_path.exists():
+            cargo_text = cargo_path.read_text(encoding="utf-8")
+            cargo_new, n = re.subn(r'^version = "[^"]*"',
+                                   'version = "%s"' % self.pc,
+                                   cargo_text, count=1, flags=re.M)
+            if n == 0:
+                self.drift.append("pc-nyangson/app/Cargo.toml: version 패턴 없음")
+            elif cargo_new != cargo_text:
+                self.changed.append("pc-nyangson/app/Cargo.toml")
+                if not self.check:
+                    cargo_path.write_text(cargo_new, encoding="utf-8")
         # 릴레이 상수 (릴레이만 복사해 가도 동작하게 상수로 박는다)
         self.edit("relay/relay.py", [
             (r'^VERSION = "[^"]*"', 'VERSION = "%s"' % self.relay),
@@ -244,6 +259,10 @@ class Sync:
         backend_sha = hashlib.sha256(
             (ROOT / "docs/control-shell-backend-reference.ts").read_bytes()
         ).hexdigest()
+        # 냥손PC 공식 exe 배포본 해시 (공간 개인화의 검증 게이트)
+        pc_exe = ROOT / "docs/pc-nyangson.exe"
+        pc_exe_sha = (hashlib.sha256(pc_exe.read_bytes()).hexdigest()
+                      if pc_exe.exists() else "")
         # MANIFEST: 구성요소별 최신 버전 랑데부 비콘. APK sha256/notes는 보존.
         mpath = ROOT / "docs/MANIFEST.json"
         manifest = json.loads(mpath.read_text(encoding="utf-8"))
@@ -272,6 +291,9 @@ class Sync:
             "control_shell_sha256": shell_sha,
             "control_backend_url": "control-shell-backend-reference.ts",
             "control_backend_sha256": backend_sha,
+            "pc_exe_url": "pc-nyangson.exe",
+            "pc_exe_sha256": pc_exe_sha,
+            "pc_exe_version": self.pc,
         })
         # 필드가 바뀌었거나 서명이 낡았으면 서명을 제거해 재서명을 강제한다.
         if strip_stale_signature(manifest):
@@ -302,7 +324,7 @@ def main():
         return 0
     if args.cmd == "bump":
         if not args.component:
-            ap.error("bump에는 구성요소가 필요하다: apk|relay|space|protocol")
+            ap.error("bump에는 구성요소가 필요하다: apk|relay|space|protocol|pc")
         old = data[args.component]["version"]
         data[args.component]["version"] = bump_version(old, args.part)
         if args.component == "apk":
@@ -325,9 +347,10 @@ def main():
     if sync.manifest_needs_resign:
         print("MANIFEST 서명이 제거됐다(낡은 서명 방지). "
               "tools/sign_manifest.py로 재서명해야 릴레이가 받는다.")
-    print("동기화 완료: apk=%s relay=%s space=%s protocol=%s" % (
+    print("동기화 완료: apk=%s relay=%s space=%s protocol=%s pc=%s" % (
         data["apk"]["version"], data["relay"]["version"],
-        data["space"]["version"], data["protocol"]["version"]))
+        data["space"]["version"], data["protocol"]["version"],
+        data.get("pc", {}).get("version", "-")))
     return 0
 
 

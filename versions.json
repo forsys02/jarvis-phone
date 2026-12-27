@@ -8,9 +8,12 @@
     "version": "1.0"
   },
   "relay": {
-    "version": "0.10.81"
+    "version": "0.10.82"
   },
   "space": {
-    "version": "0.10.75"
+    "version": "0.10.76"
+  },
+  "pc": {
+    "version": "0.2.0"
   }
 }

@@ -133,8 +133,8 @@ class _NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
 
-VERSION = "0.10.81"
-BLUEPRINT_VERSION = "0.10.75"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
+VERSION = "0.10.82"
+BLUEPRINT_VERSION = "0.10.76"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
 SPACE_VERSION = BLUEPRINT_VERSION  # 같은 값의 별칭
 PROTOCOL_VERSION = "1.0"  # APK-릴레이 규약. 메이저가 다르면 호환 불가
 UPDATE_MANIFEST_URL = os.environ.get(
@@ -328,6 +328,69 @@ def read_embedded_pairing(apk):
             return data[p + 12:p + 8 + pair_len].decode("utf-8", "replace")
         p += 8 + pair_len
     return ""
+
+
+# ---- 개인화 냥손PC exe (공간 배포 + 비밀번호 바인딩) -------------------
+# 관제 공간에서 비밀번호를 정하고 네트워크 모드(기본 테일스케일 전용,
+# LAN은 명시 선택)를 고르면, 서명 MANIFEST의 공식 exe(sha256 검증)에
+# 비밀번호 솔트+반복 해시와 네트워크 설정을 오버레이로 심어 돌려준다.
+# 비밀번호 원문은 exe에도 릴레이에도 저장하지 않는다. 첫 실행 때 PC에서
+# 비밀번호가 맞아야 활성화되고, 그때 정한 네트워크 모드로 설정이 굳는다.
+# 오버레이 규격은 pc-nyangson 앱 read_overlay·tools/personalize_exe.py와 동일.
+PC_EXE_MAGIC = b"NYPC1\0\0\0"
+PC_EXE_ITERATIONS = 200_000
+PC_EXE_TTL = 3600
+
+
+def _pc_password_digest(salt, password, iterations=PC_EXE_ITERATIONS):
+    digest = hashlib.sha256(("%s|%s" % (salt, password)).encode()).digest()
+    for _ in range(1, iterations):
+        digest = hashlib.sha256(digest).digest()
+    return digest.hex()
+
+
+def _strip_pc_overlay(data):
+    import struct
+    if len(data) >= 12 and data[-8:] == PC_EXE_MAGIC:
+        length = struct.unpack("<I", data[-12:-8])[0]
+        if 0 < length <= 8192 and len(data) >= 12 + length:
+            return data[:len(data) - 12 - length]
+    return data
+
+
+def personalize_pc_exe_bytes(data, password, network_mode="tailscale",
+                             ttl_seconds=PC_EXE_TTL, now=None):
+    import struct
+    if network_mode not in ("tailscale", "lan"):
+        raise ValueError("bad_network_mode")
+    issued = int(now if now is not None else _now())
+    salt = secrets.token_hex(16)
+    payload = {
+        "v": 1, "salt": salt,
+        "pw_hash": _pc_password_digest(salt, password),
+        "iterations": PC_EXE_ITERATIONS,
+        "network_mode": network_mode,
+        "allow_lan": network_mode == "lan",
+        "issued_at": issued, "expires_at": issued + int(ttl_seconds),
+    }
+    raw = json.dumps(payload, separators=(",", ":")).encode()
+    return (_strip_pc_overlay(bytes(data)) + raw
+            + struct.pack("<I", len(raw)) + PC_EXE_MAGIC), payload
+
+
+def read_pc_overlay(data):
+    """개인화 exe 오버레이 payload를 읽는다(테스트·진단용)."""
+    import struct
+    data = bytes(data)
+    if len(data) < 12 or data[-8:] != PC_EXE_MAGIC:
+        return None
+    length = struct.unpack("<I", data[-12:-8])[0]
+    if not (0 < length <= 8192) or len(data) < 12 + length:
+        return None
+    try:
+        return json.loads(data[len(data) - 12 - length:len(data) - 12])
+    except Exception:
+        return None
 
 
 # ---- ChaCha20-Poly1305 (RFC 8439, 순수 Python) -------------------------
@@ -2177,6 +2240,73 @@ class Relay:
             out["pair_id"] = result.get("pair_id")
         return out
 
+
+    def pc_exe_personalized(self, bind_password=None, network_mode=None,
+                            fetch=None, manifest_url=None, exe_path=None):
+        """공식 냥손PC exe에 비밀번호 바인딩+네트워크 설정을 심어 돌려준다.
+
+        기본 네트워크는 테일스케일 전용(allow_lan=False)이고, LAN 허용은
+        공간에서 명시 선택(network_mode="lan")했을 때만 심는다. 비밀번호는
+        8자 이상 필수, 원문은 저장하지 않는다. 공식 exe는 서명 MANIFEST의
+        pc_exe_url·pc_exe_sha256 검증을 통과한 것만 쓴다(exe_path는
+        로컬 개발·테스트용 명시 경로).
+        """
+        if not bind_password or len(str(bind_password)) < 8:
+            return {"ok": False, "error": "bind_password_required_8"}
+        mode = str(network_mode or "tailscale").strip().lower()
+        if mode not in ("tailscale", "lan"):
+            return {"ok": False, "error": "bad_network_mode"}
+        version = "latest"
+        if exe_path:
+            try:
+                with open(exe_path, "rb") as f:
+                    exe = f.read(32 * 1024 * 1024 + 1)
+            except Exception as exc:
+                return {"ok": False,
+                        "error": "pc_exe_read_failed:" + type(exc).__name__}
+        else:
+            fetch = fetch or _fetch_bytes
+            manifest_url = manifest_url or UPDATE_MANIFEST_URL
+            try:
+                manifest = _fetch_manifest_json(fetch, manifest_url)
+            except Exception as exc:
+                return {"ok": False, "error": "manifest_fetch_failed:"
+                        + type(exc).__name__}
+            payload = verify_manifest_signature(manifest)
+            if payload is None:
+                return {"ok": False, "error": "manifest_signature_invalid"}
+            exe_url = urljoin(manifest_url,
+                              str(payload.get("pc_exe_url") or ""))
+            want = str(payload.get("pc_exe_sha256") or "").lower()
+            if not SelfUpdater._url_allowed(exe_url, manifest_url) \
+                    or not re.fullmatch(r"[0-9a-f]{64}", want):
+                return {"ok": False, "error": "manifest_pc_exe_missing"}
+            try:
+                exe = fetch(exe_url, 32 * 1024 * 1024)
+            except Exception as exc:
+                return {"ok": False, "error": "pc_exe_fetch_failed:"
+                        + type(exc).__name__}
+            if hashlib.sha256(exe).hexdigest() != want:
+                return {"ok": False, "error": "pc_exe_hash_mismatch"}
+            version = str(payload.get("pc_exe_version") or "latest")
+        if len(exe) > 32 * 1024 * 1024 or not exe.startswith(b"MZ"):
+            return {"ok": False, "error": "pc_exe_invalid"}
+        try:
+            personalized, overlay = personalize_pc_exe_bytes(
+                exe, str(bind_password), mode)
+        except Exception as exc:
+            return {"ok": False,
+                    "error": "personalize_failed:" + type(exc).__name__}
+        return {"ok": True,
+                "filename": "pc-nyangson-%s-personalized.exe" % version,
+                "pc_exe_version": version,
+                "network_mode": mode,
+                "allow_lan": mode == "lan",
+                "expires_at": overlay["expires_at"],
+                "expires_in": max(0, overlay["expires_at"] - _now()),
+                "sha256": hashlib.sha256(personalized).hexdigest(),
+                "exe_base64": base64.b64encode(personalized).decode("ascii")}
+
     def _claim_rate_limited(self, client_ip):
         now = _now()
         fails = [t for t in self._claim_failures.get(client_ip, [])
@@ -3605,6 +3735,15 @@ class Relay:
                 result = {k: v for k, v in result.items()
                           if k not in ("muse_token", "pair_id")}
             return result, None
+        if action == "pc_exe_personalized":
+            payload = body.get("payload") or {}
+            if not isinstance(payload, dict):
+                payload = {}
+            return self.pc_exe_personalized(
+                bind_password=(body.get("bind_password")
+                               or payload.get("bind_password")),
+                network_mode=(body.get("network_mode")
+                              or payload.get("network_mode"))), None
         if action == "pairs_cleanup":
             return self.pairs_cleanup(), None
         if action == "autoupdate_check":
@@ -3882,7 +4021,8 @@ class Relay:
 # 포트에서는 관리자 토큰 Bearer 필수(터널 너머 요청도 루프백으로 보임),
 # 공간 전용 로컬 포트(127.0.0.1:8788, 터널 미연결)에서는 토큰 없이
 # 열린다(공간 샌드박스가 토큰 파일을 못 읽음, 2026-12-25).
-CONTROL_ACTIONS = ("state", "pair_new", "apk_personalized", "pairs_cleanup",
+CONTROL_ACTIONS = ("state", "pair_new", "apk_personalized",
+                   "pc_exe_personalized", "pairs_cleanup",
                    "autoupdate_check", "rendezvous_publish",
                    "media_status", "quick_screen_off", "quick_audio_tts",
                    *MEDIA_ACTIONS)
@@ -4001,6 +4141,11 @@ box-shadow:0 8px 22px var(--accent-glow),inset 0 1px 0 rgba(255,255,255,.45)}
 <div id="pairArea"><div class="row"><select id="apkDevice" style="max-width:100%;padding:10px;border-radius:12px"></select><button class="primary" id="apkPersonalized" type="button">키 심어진 APK 받기</button><button id="pairNew" type="button">페어링 코드 발급</button></div><input id="apkDeviceFp" placeholder="새 폰이면 냥손 앱 [기기 코드 복사]로 복사한 코드를 붙여넣기 (선택, 더 강함)" style="width:100%;margin-top:8px;padding:10px;border-radius:12px;box-sizing:border-box"><input id="apkBindPassword" type="password" placeholder="연결 비밀번호 정하기 (설치 후 첫 실행에서 입력)" style="width:100%;margin-top:8px;padding:10px;border-radius:12px;box-sizing:border-box"><div class="muted" id="apkMsg" style="margin-top:8px"></div></div>
 <div class="muted" style="margin-top:8px">키 심어진 APK를 설치하고 앱을 열면 코드 입력 없이 자동 연결돼요(1시간·1회용, 공유 금지). 코드 발급은 폴백이에요.</div>
 </section>
+<section class="card t-blue"><h2><span class="ic blue">💻</span>냥손PC 설치</h2>
+<div class="muted">PC용 손이에요. 비밀번호를 정하면 그 비밀번호가 심어진 exe를 받아요. PC에서 처음 실행할 때 같은 비밀번호를 넣어야 활성화돼요(1시간 안에, 공유 금지).</div>
+<input id="pcBindPassword" type="password" placeholder="설치 비밀번호 정하기 (8자 이상, PC 첫 실행에서 입력)" style="width:100%;margin-top:8px;padding:10px;border-radius:12px;box-sizing:border-box">
+<div class="row" style="margin-top:8px"><select id="pcNetworkMode" style="padding:10px;border-radius:12px"><option value="tailscale" selected>테일스케일 전용 (기본)</option><option value="lan">LAN 허용</option></select><button class="primary" id="pcExePersonalized" type="button">비밀번호 심어진 냥손PC exe 받기</button></div>
+<div class="muted" id="pcMsg" style="margin-top:8px">기본은 테일스케일 전용이라 같은 테일넷에서만 닿아요. 집 LAN에서 바로 붙여야 할 때만 LAN 허용을 고르세요.</div></section>
 <section class="card t-purple"><h2><span class="ic purple">🛠</span>관리</h2><div class="row">
 <button id="beacon" type="button">랑데부 비콘 재송출</button>
 <button id="cleanup" type="button">옛 페어링 정리</button></div>
@@ -4162,6 +4307,32 @@ function clearPair(msg){
   renderDeviceOptions(lastState);
   document.getElementById("pairNew").onclick=issuePair;
   document.getElementById("apkPersonalized").onclick=downloadPersonalizedApk;
+function downloadPersonalizedPcExe(){
+  var btn=document.getElementById("pcExePersonalized");btn.disabled=true;
+  var msg=document.getElementById("pcMsg");if(msg)msg.textContent="exe 만드는 중…";
+  var pw=(document.getElementById("pcBindPassword")||{}).value||"";
+  if(pw.length<8){
+    if(msg)msg.textContent="설치 비밀번호를 8자 이상 정해주세요. 딴 PC에 설치돼도 비번 모르면 활성화 안 돼요.";
+    btn.disabled=false;return;}
+  var mode=(document.getElementById("pcNetworkMode")||{}).value||"tailscale";
+  bridge("pc_exe_personalized",{bind_password:pw,network_mode:mode}).then(function(r){
+    if(!r.ok||!r.exe_base64)throw new Error(r.error||"pc_exe_failed");
+    var bin=atob(r.exe_base64),bytes=new Uint8Array(bin.length);
+    for(var i=0;i<bin.length;i++)bytes[i]=bin.charCodeAt(i);
+    var url=URL.createObjectURL(new Blob([bytes],
+      {type:"application/vnd.microsoft.portable-executable"}));
+    var a=document.createElement("a");a.href=url;
+    a.download=r.filename||"pc-nyangson-personalized.exe";
+    document.body.appendChild(a);a.click();a.remove();
+    setTimeout(function(){URL.revokeObjectURL(url);},60000);
+    if(msg)msg.textContent="받았어요 — 1시간 안에 PC에서 실행하고 비밀번호를 넣어주세요. 네트워크: "+(r.network_mode==="lan"?"LAN 허용":"테일스케일 전용")+". 이 파일은 공유하지 마세요.";
+    btn.disabled=false;
+  }).catch(function(e){
+    if(msg)msg.textContent="받기 실패: "+e.message;
+    btn.disabled=false;
+  });
+}
+document.getElementById("pcExePersonalized").onclick=downloadPersonalizedPcExe;
 }
 var MEDIA_LABELS={media_play_pause:"재생/일시정지",media_play:"재생",
   media_pause:"일시정지",media_next:"다음곡",media_previous:"이전곡",

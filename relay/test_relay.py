@@ -174,6 +174,54 @@ class RelayTest(unittest.TestCase):
                 self.assertNotIn("pair_id", result)
                 self.assertFalse(seen["include_muse_token"])
 
+
+    def test_pc_exe_personalized_password_and_network(self):
+        # 비밀번호 없이는 거부, 기본 네트워크는 테일스케일 전용
+        denied = self.relay.pc_exe_personalized(exe_path=__file__)
+        self.assertEqual(denied["error"], "bind_password_required_8")
+        exe = b"MZ" + b"\0" * 1024
+        with tempfile.NamedTemporaryFile(suffix=".exe", delete=False) as f:
+            f.write(exe); path = f.name
+        try:
+            result = self.relay.pc_exe_personalized(
+                bind_password="test-pass-1234", exe_path=path)
+            self.assertTrue(result["ok"], result)
+            self.assertEqual(result["network_mode"], "tailscale")
+            self.assertFalse(result["allow_lan"])
+            overlay = relay_mod.read_pc_overlay(
+                base64.b64decode(result["exe_base64"]))
+            self.assertEqual(overlay["network_mode"], "tailscale")
+            self.assertFalse(overlay["allow_lan"])
+            self.assertNotIn("test-pass-1234", json.dumps(overlay))
+            self.assertEqual(
+                relay_mod._pc_password_digest(
+                    overlay["salt"], "test-pass-1234",
+                    overlay["iterations"]),
+                overlay["pw_hash"])
+            # LAN은 명시 선택일 때만
+            lan = self.relay.pc_exe_personalized(
+                bind_password="test-pass-1234", network_mode="lan",
+                exe_path=path)
+            self.assertTrue(lan["allow_lan"])
+            self.assertTrue(relay_mod.read_pc_overlay(
+                base64.b64decode(lan["exe_base64"]))["allow_lan"])
+            bad = self.relay.pc_exe_personalized(
+                bind_password="test-pass-1234", network_mode="public",
+                exe_path=path)
+            self.assertEqual(bad["error"], "bad_network_mode")
+            # 관제 액션 경유도 같은 결과, 비밀번호는 응답에 없음
+            with unittest.mock.patch.object(
+                    self.relay, "pc_exe_personalized",
+                    lambda **kw: self.relay.__class__.pc_exe_personalized(
+                        self.relay, exe_path=path, **kw)):
+                via, err = self.relay.control_action(
+                    "pc_exe_personalized",
+                    {"payload": {"bind_password": "test-pass-1234"}})
+            self.assertIsNone(err)
+            self.assertNotIn("test-pass-1234", json.dumps(via))
+        finally:
+            os.unlink(path)
+
     def test_pair_new_fills_current_public_url(self):
         # 관제판이 relay_url 없이 발급해도 현재 공개 주소로 링크가 나와야 한다.
         self.relay.store.data["public_url"] = "https://cur.lhr.life/phone-relay"
@@ -211,12 +259,12 @@ class RelayTest(unittest.TestCase):
             self.relay.admin_token = None
         self.assertEqual(status, 200)
         self.assertTrue(body["ok"])
-        self.assertEqual(body["version"], "0.10.81")
-        self.assertEqual(body["blueprint_version"], "0.10.75")
-        self.assertEqual(body["space_prompt_version"], "0.10.75")
+        self.assertEqual(body["version"], "0.10.82")
+        self.assertEqual(body["blueprint_version"], "0.10.76")
+        self.assertEqual(body["space_prompt_version"], "0.10.76")
         self.assertTrue(body["update_manifest_url"].endswith("/MANIFEST.json"))
         cap = body["capabilities"]
-        self.assertEqual(cap["catalog_version"], "0.10.75")
+        self.assertEqual(cap["catalog_version"], "0.10.76")
         for group in ("screen", "system", "routines"):
             self.assertIn(group, cap)
         self.assertIn("search", cap["screen"])

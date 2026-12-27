@@ -45,6 +45,7 @@ const CONTROL_ACTIONS = [
   "state",
   "pair_new",
   "apk_personalized",
+  "pc_exe_personalized",
   "pairs_cleanup",
   "autoupdate_check",
   "rendezvous_publish",

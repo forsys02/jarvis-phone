@@ -32,3 +32,6 @@ relay/relay_data.json.bak
 relay/relay_data.json.corrupt
 relay/relay_data.json.secrets.json
 relay/relay_data.json
+
+# 냥손PC 빌드 산출물 (공식 exe는 docs/pc-nyangson.exe)
+pc-nyangson/app/target/
