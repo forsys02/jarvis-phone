@@ -836,8 +836,9 @@ public class HandService extends AccessibilityService {
         final java.util.concurrent.CountDownLatch latch =
                 new java.util.concurrent.CountDownLatch(1);
         final Object[] box = new Object[2];  // [ScreenshotResult, errorCode]
-        takeScreenshot(android.view.Display.DEFAULT_DISPLAY,
-                java.util.concurrent.Executors.newSingleThreadExecutor(),
+        java.util.concurrent.ExecutorService shotExec =
+                java.util.concurrent.Executors.newSingleThreadExecutor();
+        takeScreenshot(android.view.Display.DEFAULT_DISPLAY, shotExec,
                 new TakeScreenshotCallback() {
                     @Override public void onSuccess(ScreenshotResult result) {
                         box[0] = result; latch.countDown();
@@ -846,7 +847,10 @@ public class HandService extends AccessibilityService {
                         box[1] = errorCode; latch.countDown();
                     }
                 });
-        if (!latch.await(5, TimeUnit.SECONDS)) {
+        boolean shotDone;
+        try { shotDone = latch.await(5, TimeUnit.SECONDS); }
+        finally { shotExec.shutdown(); }
+        if (!shotDone) {
             throw new IllegalStateException("screenshot_timeout");
         }
         if (box[0] == null) {
@@ -896,6 +900,136 @@ public class HandService extends AccessibilityService {
         }
     }
 
+    /** 지정 bounds와 겹치는 비밀번호 노드가 있으면 true. */
+    boolean hasPasswordInBounds(Rect target) {
+        if (target == null || target.width() <= 0 || target.height() <= 0) return false;
+        AccessibilityNodeInfo root = getRootInActiveWindow();
+        if (root == null) return false;
+        ArrayDeque<AccessibilityNodeInfo> q = new ArrayDeque<>();
+        q.add(root);
+        Rect b = new Rect();
+        try {
+            while (!q.isEmpty()) {
+                AccessibilityNodeInfo n = q.poll();
+                boolean found = false;
+                if (n.isPassword()) {
+                    n.getBoundsInScreen(b);
+                    if (b.width() > 0 && b.height() > 0 && Rect.intersects(target, b)) {
+                        found = true;
+                    }
+                }
+                if (found) {
+                    n.recycle();
+                    return true;
+                }
+                for (int i = 0; i < n.getChildCount(); i++) {
+                    AccessibilityNodeInfo c = n.getChild(i);
+                    if (c != null) q.add(c);
+                }
+                n.recycle();
+            }
+        } finally {
+            while (!q.isEmpty()) {
+                try { q.poll().recycle(); } catch (Exception ignored) {}
+            }
+        }
+        return false;
+    }
+
+    /**
+     * 릴레이 OCR용 부분 영역 캡쳐(crop):
+     * 기존 screenshot() 보안 가드(API 30+, sensitiveForeground, FLAG_SECURE)와
+     * 비밀번호 영역 차단(hasPasswordInBounds)을 통과한 경우에만
+     * 지정 bounds를 잘라 긴 변 최대 480px JPEG(품질 70~75 기본)로 반환한다.
+     */
+    JSONObject screenshotCrop(Rect bounds, int maxEdge, int quality) throws Exception {
+        if (bounds == null || bounds.width() <= 0 || bounds.height() <= 0) {
+            throw new IllegalArgumentException("bad_crop_bounds");
+        }
+        if (android.os.Build.VERSION.SDK_INT < 30) {
+            throw new IllegalStateException("screenshot_needs_android11");
+        }
+        if (sensitiveForeground()) {
+            throw new SecurityException("blocked_sensitive_app");
+        }
+        if (hasPasswordInBounds(bounds)) {
+            throw new SecurityException("blocked_password_region");
+        }
+        final java.util.concurrent.CountDownLatch latch =
+                new java.util.concurrent.CountDownLatch(1);
+        final Object[] box = new Object[2];
+        takeScreenshot(android.view.Display.DEFAULT_DISPLAY,
+                java.util.concurrent.Executors.newSingleThreadExecutor(),
+                new TakeScreenshotCallback() {
+                    @Override public void onSuccess(ScreenshotResult result) {
+                        box[0] = result; latch.countDown();
+                    }
+                    @Override public void onFailure(int errorCode) {
+                        box[1] = errorCode; latch.countDown();
+                    }
+                });
+        if (!latch.await(5, TimeUnit.SECONDS)) {
+            throw new IllegalStateException("screenshot_timeout");
+        }
+        if (box[0] == null) {
+            throw new IllegalStateException("screenshot_failed: " + box[1]);
+        }
+        ScreenshotResult result = (ScreenshotResult) box[0];
+        android.hardware.HardwareBuffer buffer = result.getHardwareBuffer();
+        android.graphics.Bitmap full = null;
+        android.graphics.Bitmap cropped = null;
+        try {
+            full = android.graphics.Bitmap.wrapHardwareBuffer(
+                    buffer, result.getColorSpace());
+            if (full == null) throw new IllegalStateException("screenshot_no_bitmap");
+            full = full.copy(android.graphics.Bitmap.Config.ARGB_8888, false);
+            int fw = full.getWidth(), fh = full.getHeight();
+            int l = Math.max(0, Math.min(fw - 1, bounds.left));
+            int t = Math.max(0, Math.min(fh - 1, bounds.top));
+            int r = Math.max(l + 1, Math.min(fw, bounds.right));
+            int bt = Math.max(t + 1, Math.min(fh, bounds.bottom));
+            cropped = android.graphics.Bitmap.createBitmap(full, l, t, r - l, bt - t);
+            int w = cropped.getWidth(), h = cropped.getHeight();
+            int cap = Math.max(64, Math.min(480, maxEdge));
+            int longest = Math.max(w, h);
+            if (longest > cap) {
+                float ratio = cap / (float) longest;
+                int nw = Math.max(1, Math.round(w * ratio));
+                int nh = Math.max(1, Math.round(h * ratio));
+                android.graphics.Bitmap scaled = android.graphics.Bitmap
+                        .createScaledBitmap(cropped, nw, nh, true);
+                cropped.recycle();
+                cropped = scaled;
+                w = nw;
+                h = nh;
+            }
+            int q = Math.max(50, Math.min(85, quality));
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+            cropped.compress(android.graphics.Bitmap.CompressFormat.JPEG, q, out);
+            byte[] jpeg = out.toByteArray();
+            JSONObject o = new JSONObject();
+            o.put("ok", true);
+            o.put("cropped", true);
+            o.put("mime", "image/jpeg");
+            o.put("bounds", new JSONArray().put(l).put(t).put(r).put(bt));
+            o.put("width", w);
+            o.put("height", h);
+            o.put("bytes", jpeg.length);
+            o.put("quality", q);
+            o.put("pkg", currentPackage() == null
+                    ? JSONObject.NULL : currentPackage());
+            o.put("generation", generation.get());
+            o.put("captured_at", System.currentTimeMillis());
+            o.put("image_base64", android.util.Base64.encodeToString(
+                    jpeg, android.util.Base64.NO_WRAP));
+            return o;
+        } finally {
+            if (cropped != null && !cropped.isRecycled()) cropped.recycle();
+            if (full != null && !full.isRecycled()) full.recycle();
+            if (buffer != null) buffer.close();
+        }
+    }
+
     // ---------- snapshot ----------
 
     JSONObject snapshot() throws Exception {
@@ -932,6 +1066,7 @@ public class HandService extends AccessibilityService {
         out.put("generation", generation.get());
         out.put("captured_at", System.currentTimeMillis());
         if (root == null) {
+            out.put("ok", false);
             out.put("pkg", JSONObject.NULL);
             out.put("nodes", new JSONArray());
             out.put("touchable", new JSONArray());
@@ -1011,6 +1146,11 @@ public class HandService extends AccessibilityService {
                         : maskSensitive(truncate(str(n.getHintText()), textCap));
                 if (!hint.isEmpty()) o.put("hint", hint);
                 if (n.isPassword()) o.put("password", true);
+                // 라벨 없는 아이콘 버튼만 resource-id를 실어 휴리스틱 재료로 쓴다.
+                if (!n.isPassword() && text.isEmpty() && desc.isEmpty()) {
+                    String vid = str(n.getViewIdResourceName());
+                    if (!vid.isEmpty()) o.put("vid", truncate(vid, 120));
+                }
                 int priority = 0;
                 if (n.isFocused()) priority += 100;
                 if (editable) priority += 90;
@@ -1083,6 +1223,7 @@ public class HandService extends AccessibilityService {
                 if (label.isEmpty()) label = o.optString("desc");
                 if (label.isEmpty()) label = o.optString("hint");
                 t.put("label", label);
+                if (label.isEmpty() && o.has("vid")) t.put("vid", o.optString("vid"));
                 t.put("role", o.optBoolean("editable") ? "editable"
                         : o.optBoolean("scrollable") && !o.optBoolean("clickable")
                                 ? "scrollable" : "clickable");

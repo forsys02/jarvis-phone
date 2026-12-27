@@ -211,7 +211,7 @@ final class SystemActions {
                 || "media_previous".equals(action)
                 || "media_fast_forward".equals(action)
                 || "media_rewind".equals(action))) {
-            return out.put("verified", false)
+            return out.put("ok", false).put("verified", false)
                     .put("error", "no_active_media_session")
                     .put("music_active_after", false);
         }

@@ -69,7 +69,7 @@
       "page_url": "https://github.com/forsys02/jarvis-phone/blob/main/tools/diagnose.py",
       "usage": "python3 diagnose.py (JSON 한 덩어리 출력, 문제·완료 보고에 첨부)",
       "safety": "읽기 전용, 비밀 값 출력 금지(존재·권한만), 릴레이가 죽어도 동작",
-      "sha256": "4c3cde74e17042c45361c69562f7031319abeff8a437abc190df52074729c2cb"
+      "sha256": "4da3c9e48bbb585f0836dc7e7afd0aa10f8a2873f9fd10f13f1bcf8b2d3a2214"
     },
     {
       "id": "hiby",
@@ -157,7 +157,7 @@
       "page_url": "https://github.com/forsys02/jarvis-phone/blob/main/scripts/korail.py",
       "usage": "python3 korail.py [--from-station '<출발역>'] [--to-station '<도착역>'] [--lookup]",
       "safety": "열차 조회까지만, 예매·결제 금지, 역 이름은 인자, 위치 권한은 앱 사용 중에만 허용",
-      "sha256": "8eec17831d7bb62defb7f5c1ba13193825ea7b07d1da322c90cec707e2d3cb59"
+      "sha256": "0e6107b79ff0ab6f6eaf311736a11df33476b4ffa3a60c0cd7be080c554e1e75"
     },
     {
       "id": "kurly",

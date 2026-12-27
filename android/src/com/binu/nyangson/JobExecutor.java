@@ -510,6 +510,26 @@ final class JobExecutor {
                 step.put("action", action);
                 step.put("max_width", maxWidth);
                 step.put("quality", quality);
+                JSONArray bounds = payload.optJSONArray("bounds");
+                if (bounds != null) {
+                    if (bounds.length() != 4) {
+                        throw new IllegalArgumentException("bad_crop_bounds");
+                    }
+                    step.put("bounds", bounds);
+                }
+                break;
+            }
+            case "label_cache_get":
+            case "label_cache_put": {
+                step.put("action", action);
+                step.put("pkg", payload.optString("pkg", ""));
+                step.put("resource_id", payload.optString("resource_id", ""));
+                JSONArray bounds = payload.optJSONArray("bounds");
+                if (bounds != null) step.put("bounds", bounds);
+                step.put("password", payload.optBoolean("password", false));
+                if ("label_cache_put".equals(action)) {
+                    step.put("label", payload.optString("label", ""));
+                }
                 break;
             }
             case "audio_play": {
@@ -1380,13 +1400,55 @@ final class JobExecutor {
             return checkpoint(ctx, hand, step, stop, routineId);
         }
         switch (action) {
-            case "screenshot":
+            case "screenshot": {
                 if (InstallMode.active(ctx)) {
                     throw new SecurityException(
                             "install_mode_action_blocked: screenshot");
                 }
+                JSONArray cb = step.optJSONArray("bounds");
+                if (cb != null && cb.length() == 4) {
+                    android.graphics.Rect rect = new android.graphics.Rect(
+                            cb.optInt(0), cb.optInt(1), cb.optInt(2), cb.optInt(3));
+                    return hand.screenshotCrop(rect,
+                            Math.min(480, step.optInt("max_width", 480)),
+                            step.optInt("quality", 72));
+                }
                 return hand.screenshot(step.optInt("max_width", 720),
                         step.optInt("quality", 70));
+            }
+            case "label_cache_get": {
+                JSONArray cb = step.optJSONArray("bounds");
+                android.graphics.Rect rect = (cb != null && cb.length() == 4)
+                        ? new android.graphics.Rect(
+                                cb.optInt(0), cb.optInt(1), cb.optInt(2), cb.optInt(3))
+                        : null;
+                boolean pw = step.optBoolean("password", false);
+                String val = LabelHeuristic.getCachedLabel(
+                        ctx, step.optString("pkg", ""),
+                        step.optString("resource_id", ""), rect, pw);
+                return new JSONObject()
+                        .put("ok", true)
+                        .put("found", val != null)
+                        .put("label", val == null ? "" : val)
+                        .put("source", val != null
+                                ? LabelHeuristic.SRC_OCR_CACHE
+                                : LabelHeuristic.SRC_UNKNOWN);
+            }
+            case "label_cache_put": {
+                JSONArray cb = step.optJSONArray("bounds");
+                android.graphics.Rect rect = (cb != null && cb.length() == 4)
+                        ? new android.graphics.Rect(
+                                cb.optInt(0), cb.optInt(1), cb.optInt(2), cb.optInt(3))
+                        : null;
+                boolean pw = step.optBoolean("password", false);
+                boolean saved = LabelHeuristic.putCachedLabel(
+                        ctx, step.optString("pkg", ""),
+                        step.optString("resource_id", ""), rect, pw,
+                        step.optString("label", ""));
+                return new JSONObject()
+                        .put("ok", saved)
+                        .put("blocked", pw);
+            }
             case "exception_resolve": {
                 if (InstallMode.active(ctx)) {
                     throw new SecurityException(

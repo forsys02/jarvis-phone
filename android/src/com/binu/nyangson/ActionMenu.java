@@ -76,6 +76,22 @@ final class ActionMenu {
                 String kind = "editable".equals(role) ? "input"
                         : "scrollable".equals(role) ? "scroll" : "tap";
                 String label = pw ? "***" : t.optString("label", "").trim();
+                String labelSrc = label.isEmpty() ? "" : "screen";
+                if (label.isEmpty() && !pw) {
+                    JSONArray bb = t.optJSONArray("bounds");
+                    android.graphics.Rect rect = (bb != null && bb.length() == 4)
+                            ? new android.graphics.Rect(bb.optInt(0), bb.optInt(1),
+                                    bb.optInt(2), bb.optInt(3)) : null;
+                    android.util.DisplayMetrics dm =
+                            hand.getResources().getDisplayMetrics();
+                    LabelHeuristic.Result inf = LabelHeuristic.infer(
+                            hand, pkg, t.optString("vid", ""), rect,
+                            dm.widthPixels, dm.heightPixels, false);
+                    if (!inf.label.isEmpty()) {
+                        label = inf.label;
+                        labelSrc = inf.source;
+                    }
+                }
                 int cx = center.optInt(0, 0);
                 int cy = center.optInt(1, 0);
 
@@ -83,6 +99,7 @@ final class ActionMenu {
                         .put("n", n)
                         .put("k", kind)
                         .put("label", label)
+                        .put("src", labelSrc)
                         .put("pw", pw));
                 nextCache.put(n, new Target(n, kind, label, pw, cx, cy));
                 n++;
@@ -97,6 +114,7 @@ final class ActionMenu {
         }
 
         JSONObject out = new JSONObject();
+        out.put("ok", !snap.has("error"));
         out.put("mode", "menu");
         out.put("generation", gen);
         out.put("screen_hash", hash);
@@ -149,7 +167,8 @@ final class ActionMenu {
         if ((t.pw || HandService.isDangerous(t.label))
                 && Security.confirmSensitiveEnabled(ctx)) {
             boolean ok = Security.confirmSensitive(
-                    ctx, Collections.singletonList("menu_tap"), "menu_tap");
+                    ctx, Collections.singletonList("menu_tap"),
+                    t.pw ? "***" : t.label);
             if (!ok) {
                 Security.audit(ctx, "menu_tap", "rejected", null, "user_denied");
                 return new JSONObject().put("ok", false).put("error", "confirm_denied");
@@ -171,7 +190,7 @@ final class ActionMenu {
 
         if (t.pw && Security.confirmSensitiveEnabled(ctx)) {
             boolean ok = Security.confirmSensitive(
-                    ctx, Collections.singletonList("menu_type"), "menu_type");
+                    ctx, Collections.singletonList("menu_type"), "***");
             if (!ok) {
                 Security.audit(ctx, "menu_type", "rejected", null, "pw_denied");
                 return new JSONObject().put("ok", false).put("error", "confirm_denied");

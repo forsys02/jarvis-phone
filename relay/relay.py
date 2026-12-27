@@ -132,7 +132,7 @@ class _NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
 
-VERSION = "0.10.73"
+VERSION = "0.10.74"
 BLUEPRINT_VERSION = "0.10.75"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
 SPACE_VERSION = BLUEPRINT_VERSION  # 같은 값의 별칭
 PROTOCOL_VERSION = "1.0"  # APK-릴레이 규약. 메이저가 다르면 호환 불가
@@ -771,6 +771,8 @@ ALLOWED_ACTIONS = {"snapshot", "tap", "type", "search", "tap_best",
                    "hotspot_off", "settings_open", "settings_status", "screen_off",
                    # 눈귀손: 캡쳐(눈)·소리 재생/듣기/정지(귀·입)
                    "screenshot", "audio_play", "audio_listen", "audio_stop", "camera_capture",
+                   "menu_tap", "menu_type", "menu_seq",
+                   "label_cache_get", "label_cache_put",
                    "routine_create", "routine_list", "routine_delete",
                    "routine_set_enabled", "routine_run", "program_run",
                    # page2 고급 부스터 (필요한 사람만, 앱 허용 게이트)
@@ -1621,8 +1623,9 @@ class Relay:
                     self.store.data["public_url_updated_at"] = _now()
                     self.store.save_locked()
         if not self.board or not self._valid_https_url(public):
-            return {"published": 0, "skipped": 0, "failed": 0,
-                    "error": "board_disabled_or_bad_url"}
+            return {"ok": False, "published": 0, "skipped": 0, "failed": 0,
+                    "error": "board_disabled" if not self.board
+                    else "public_url_unknown_or_not_https"}
         with self.store.lock:
             targets = []
             for pair in self.store.data["pairs"].values():
@@ -1632,10 +1635,11 @@ class Relay:
                          > BOARD_REPUBLISH_AFTER)
                 if force or stale or pair.get("board_relay_url") != public:
                     targets.append(pair["pair_id"])
-        result = {"published": 0, "skipped": 0, "failed": 0}
+        result = {"ok": False, "published": 0, "skipped": 0, "failed": 0}
         for pair_id in targets:
             outcome = self.publish_board_pointer(pair_id, public)
             result["published" if outcome.get("published") else "failed"] += 1
+        result["ok"] = result["published"] > 0 and not result["failed"]
         return result
 
 
@@ -2359,6 +2363,13 @@ class Relay:
                 return "bad_screenshot_params"
             if not 320 <= max_width <= 1440 or not 40 <= quality <= 90:
                 return "bad_screenshot_params"
+            bounds = payload.get("bounds")
+            if bounds is not None and not (
+                    isinstance(bounds, list) and len(bounds) == 4
+                    and all(isinstance(v, int) and 0 <= v <= 10000
+                            for v in bounds)
+                    and bounds[2] > bounds[0] and bounds[3] > bounds[1]):
+                return "bad_crop_bounds"
         elif action == "audio_play":
             text = str(payload.get("text", "") or "").strip()
             b64 = str(payload.get("audio_base64", "") or "").strip()
@@ -3357,7 +3368,10 @@ class Relay:
                         "autoupdate": dict(self.autoupdate_state)}, None
             threading.Thread(target=trigger, daemon=True,
                              name="relay-autoupdate-now").start()
+            last = str(self.autoupdate_state.get("last_result") or "")
             return {"ok": True, "started": True,
+                    "last_error": last if last.startswith(
+                        ("check_failed", "manifest_")) else "",
                     "autoupdate": dict(self.autoupdate_state)}, None
         if action == "media_status":
             payload = body.get("payload") or {}
@@ -3377,7 +3391,8 @@ class Relay:
                                        merged)
         if action == "rendezvous_publish":
             public = (body.get("relay_url")
-                      or os.environ.get("RELAY_PUBLIC_URL") or "")
+                      or os.environ.get("RELAY_PUBLIC_URL")
+                      or self.store.data.get("public_url") or "")
             return self.publish_all_board(
                 public, force=bool(body.get("force"))), None
         return None, (400, "unknown_control_action")
@@ -3831,6 +3846,9 @@ function render(st){
     alerts.push("접근성 꺼짐 — 냥손 앱 맨 위 [▶ 냥손 활성화]를 눌러주세요");
   if(st.supervisor&&st.supervisor.trouble)
     alerts.push("감독자 문제: "+(st.supervisor.trouble.reason||"확인 필요"));
+  var au=st.autoupdate||{};
+  if(au.last_result&&/^(check_failed|manifest_)/.test(au.last_result))
+    alerts.push("릴레이 자동 업데이트 확인 실패: "+au.last_result);
   if(st.public_url_mismatch)
     alerts.push("주소 기록 불일치 — 아래 주소는 확인이 필요해요");
   else if(st.public_url_stale)
@@ -3919,9 +3937,11 @@ function mediaButton(btn){
       if(step.volume_percent!=null)extra=" · 볼륨 "+step.volume_percent+"%";
       else if(step.music_active_after!=null)
         extra=step.music_active_after?" · 재생 중":" · 재생 안 함";
-      if(step.verified===false&&step.dispatched)
-        extra+=" (활성 재생 앱이 없어 안 먹었을 수 있어요)";
-      el.textContent="실행됐어요 ✅ "+(MEDIA_LABELS[action]||action)+extra;
+      if(step.error||step.verified===false){
+        el.textContent="실행 안 됐어요: "+(MEDIA_LABELS[action]||action)+
+          " ("+(step.error==="no_active_media_session"?
+            "활성 재생 앱이 없어요":(step.error||"확인 안 됨"))+")";
+      }else el.textContent="실행됐어요 ✅ "+(MEDIA_LABELS[action]||action)+extra;
     }else if(r.status==="failed"||r.status==="expired"){
       el.textContent="실패: "+(res.error||r.status);
     }else{
