@@ -1029,6 +1029,8 @@ def compile_program(raw, max_steps=PROGRAM_MAX_STEPS, _depth=0):
                 step = {"action": attrs.pop("action", "")}
                 if "on_error" in attrs:
                     step["on_error"] = attrs.pop("on_error")
+                if "step_id" in attrs:
+                    step["step_id"] = attrs.pop("step_id")
                 step["payload"] = {k: _xml_scalar(v) for k, v in attrs.items()}
                 steps.append(step)
             program = {"id": root.attrib.get("id", ""),
@@ -1054,6 +1056,7 @@ def compile_program(raw, max_steps=PROGRAM_MAX_STEPS, _depth=0):
     if not isinstance(steps, list) or not 1 <= len(steps) <= max_steps:
         return None, "bad_program_steps"
     out_steps = []
+    seen_step_ids = set()
     for st in steps:
         if not isinstance(st, dict):
             return None, "program_step_must_be_object"
@@ -1121,8 +1124,36 @@ def compile_program(raw, max_steps=PROGRAM_MAX_STEPS, _depth=0):
             payload["expect_branches"] = clean_branches
             payload["expect_texts"] = texts
             payload.setdefault("expect_mode", "any")
-        out_steps.append({"action": action, "payload": payload,
-                          "on_error": on_error})
+        # 중간 재진입(resume entry) 선택 필드 검증·정규화
+        step_id = str(st.get("step_id", payload.get("step_id", "")) or "").strip()
+        if step_id:
+            if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", step_id):
+                return None, "bad_step_id"
+            if step_id in seen_step_ids:
+                return None, "duplicate_step_id"
+            seen_step_ids.add(step_id)
+            payload["step_id"] = step_id
+        when_pkg = str(payload.get("when_package", "") or "").strip()
+        if when_pkg:
+            if len(when_pkg) > 128 or not re.fullmatch(r"[A-Za-z0-9._-]+", when_pkg):
+                return None, "bad_when_package"
+            payload["when_package"] = when_pkg
+        raw_when_text = payload.get("when_text")
+        if raw_when_text is not None:
+            if isinstance(raw_when_text, str):
+                w_texts = [t.strip() for t in raw_when_text.split("|") if t.strip()]
+            elif isinstance(raw_when_text, list):
+                w_texts = [str(t).strip() for t in raw_when_text if str(t).strip()]
+            else:
+                return None, "bad_when_text"
+            if not 1 <= len(w_texts) <= 8 or any(len(t) > 100 for t in w_texts):
+                return None, "bad_when_text"
+            payload["when_text"] = w_texts
+        entry = {"action": action, "payload": payload,
+                 "on_error": on_error}
+        if step_id:
+            entry["step_id"] = step_id
+        out_steps.append(entry)
     return {"format": PROGRAM_FORMAT, "id": pid,
             "name": str(program.get("name", ""))[:100],
             "on_error": default_on_error, "steps": out_steps}, None
@@ -2435,6 +2466,25 @@ class Relay:
             compiled, err = compile_program(payload.get("program"))
             if err:
                 return err
+            if "resume_auto" in payload and payload["resume_auto"] is not None:
+                if not isinstance(payload["resume_auto"], bool):
+                    return "bad_resume_auto"
+            if "start_at_step" in payload and payload["start_at_step"] is not None:
+                start_val = payload["start_at_step"]
+                if isinstance(start_val, bool):
+                    return "bad_start_at_step"
+                if isinstance(start_val, int):
+                    if not 0 <= start_val < len(compiled["steps"]):
+                        return "bad_start_at_step"
+                elif isinstance(start_val, str):
+                    sv = start_val.strip()
+                    if not sv or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", sv):
+                        return "bad_start_at_step"
+                    ids = {s.get("step_id", "") for s in compiled["steps"] if s.get("step_id")}
+                    if sv not in ids:
+                        return "bad_start_at_step"
+                else:
+                    return "bad_start_at_step"
             for st in compiled["steps"]:
                 err = cls._danger_check(st["action"], st["payload"])
                 if err:
@@ -2595,9 +2645,14 @@ class Relay:
             compiled, _err = compile_program(payload.get("program"))
             # 눈감고 귀열고: 정상 경로에서는 화면을 보내지 않는다.
             # observe를 명시했을 때만 관찰을 싣고, 예외는 checkpoint가 맡는다.
-            payload = {"program": compiled, "steps": compiled["steps"],
-                       "program_id": compiled["id"],
-                       "observe": payload.get("observe", "none")}
+            new_payload = {"program": compiled, "steps": compiled["steps"],
+                           "program_id": compiled["id"],
+                           "observe": payload.get("observe", "none")}
+            if payload.get("start_at_step") is not None:
+                new_payload["start_at_step"] = payload["start_at_step"]
+            if isinstance(payload.get("resume_auto"), bool):
+                new_payload["resume_auto"] = payload["resume_auto"]
+            payload = new_payload
         if not danger and action == "routine_create":
             routine = (payload.get("routine") or {})
             if routine.get("steps") is None and routine.get("program") is not None:

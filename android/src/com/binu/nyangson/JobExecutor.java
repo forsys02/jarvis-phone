@@ -106,6 +106,12 @@ final class JobExecutor {
                         stepPayload.put("on_error", stepOnError);
                     }
                 }
+                if (!stepPayload.has("step_id")) {
+                    String stepId = optStringOrEmpty(item, "step_id");
+                    if (!stepId.isEmpty()) {
+                        stepPayload.put("step_id", stepId);
+                    }
+                }
                 steps.put(stepFor(stepAction, stepPayload));
             }
             if (snapshots > 2) throw new IllegalArgumentException("batch_too_many_snapshots");
@@ -148,6 +154,12 @@ final class JobExecutor {
         if ("program_run".equals(action)) {
             job.put("program_id", payload.optString("program_id", "program"));
             job.put("routine_id", "program:" + payload.optString("program_id", "program"));
+            if (payload.has("start_at_step") && !payload.isNull("start_at_step")) {
+                job.put("start_at_step", payload.get("start_at_step"));
+            }
+            if (payload.has("resume_auto") && !payload.isNull("resume_auto")) {
+                job.put("resume_auto", payload.optBoolean("resume_auto", false));
+            }
         }
         return job;
     }
@@ -764,6 +776,41 @@ final class JobExecutor {
             }
             step.put("checkpoint_mode", cpMode);
         }
+        String stepId = optStringOrEmpty(payload, "step_id");
+        if (!stepId.isEmpty()) {
+            if (!stepId.matches("[A-Za-z0-9_-]{1,64}")) {
+                throw new IllegalArgumentException("bad_step_id");
+            }
+            step.put("step_id", stepId);
+        }
+        String whenPkg = optStringOrEmpty(payload, "when_package");
+        if (!whenPkg.isEmpty()) {
+            if (whenPkg.length() > 128 || !whenPkg.matches("[A-Za-z0-9._-]+")) {
+                throw new IllegalArgumentException("bad_when_package");
+            }
+            step.put("when_package", whenPkg);
+        }
+        if (payload.has("when_text") && !payload.isNull("when_text")) {
+            Object rawWt = payload.get("when_text");
+            JSONArray wtArr = new JSONArray();
+            if (rawWt instanceof JSONArray) {
+                JSONArray src = (JSONArray) rawWt;
+                for (int k = 0; k < src.length(); k++) {
+                    String t = src.optString(k, "").trim();
+                    if (!t.isEmpty()) wtArr.put(t);
+                }
+            } else {
+                String[] parts = String.valueOf(rawWt).split("\\|");
+                for (String p : parts) {
+                    String t = p.trim();
+                    if (!t.isEmpty()) wtArr.put(t);
+                }
+            }
+            if (wtArr.length() == 0 || wtArr.length() > 8) {
+                throw new IllegalArgumentException("bad_when_text");
+            }
+            step.put("when_text", wtArr);
+        }
         return step;
     }
 
@@ -783,6 +830,85 @@ final class JobExecutor {
     private static String optStringOrEmpty(JSONObject obj, String key) {
         if (obj == null || obj.isNull(key)) return "";
         return obj.optString(key, "").trim();
+    }
+
+    private static boolean isAutoResumeExcluded(JSONObject step) {
+        String action = step.optString("action", "");
+        if ("tap_xy".equals(action) || Security.isSensitiveAction(action)) {
+            return true;
+        }
+        String[] labelKeys = {"text", "label", "query", "value"};
+        for (String key : labelKeys) {
+            String v = optStringOrEmpty(step, key);
+            if (!v.isEmpty() && HandService.isDangerous(v)) return true;
+        }
+        return false;
+    }
+
+    private static int resolveStartIndex(HandService hand, JSONObject job,
+            JSONArray steps, String[] reasonOut) throws Exception {
+        if (job.has("start_at_step") && !job.isNull("start_at_step")) {
+            Object raw = job.get("start_at_step");
+            int idx = -1;
+            if (raw instanceof Number && !(raw instanceof Double) && !(raw instanceof Float)) {
+                idx = ((Number) raw).intValue();
+            } else {
+                String sv = String.valueOf(raw).trim();
+                if (sv.matches("\\d+")) {
+                    idx = Integer.parseInt(sv);
+                } else {
+                    for (int i = 0; i < steps.length(); i++) {
+                        JSONObject st = steps.getJSONObject(i);
+                        if (sv.equals(optStringOrEmpty(st, "step_id"))) {
+                            idx = i;
+                            break;
+                        }
+                    }
+                }
+            }
+            if (idx < 0 || idx >= steps.length()) {
+                throw new IllegalArgumentException("bad_start_at_step: " + raw);
+            }
+            reasonOut[0] = "explicit";
+            return idx;
+        }
+        if (job.optBoolean("resume_auto", false)
+                && hand != null && !hand.sensitiveForeground()) {
+            String curPkg = hand.currentPackage();
+            java.util.Set<String> visible = hand.collectVisibleTexts(400);
+            if (curPkg != null && !curPkg.isEmpty() && !visible.isEmpty()) {
+                for (int i = steps.length() - 1; i >= 0; i--) {
+                    JSONObject st = steps.getJSONObject(i);
+                    if (isAutoResumeExcluded(st)) continue;
+                    String wPkg = optStringOrEmpty(st, "when_package");
+                    JSONArray wTexts = st.optJSONArray("when_text");
+                    if (wPkg.isEmpty() || wTexts == null || wTexts.length() == 0) continue;
+                    if (!curPkg.equals(wPkg)) continue;
+                    boolean allHit = true;
+                    for (int k = 0; k < wTexts.length(); k++) {
+                        String needle = wTexts.optString(k, "").trim();
+                        if (needle.isEmpty()) continue;
+                        boolean hit = false;
+                        for (String txt : visible) {
+                            if (txt.contains(needle)) {
+                                hit = true;
+                                break;
+                            }
+                        }
+                        if (!hit) {
+                            allHit = false;
+                            break;
+                        }
+                    }
+                    if (allHit) {
+                        reasonOut[0] = "auto_match";
+                        return i;
+                    }
+                }
+            }
+        }
+        reasonOut[0] = "default";
+        return 0;
     }
 
     static JSONObject execute(JSONObject job, StopCheck stop) {
@@ -842,7 +968,11 @@ final class JobExecutor {
                 }
             }
 
-            for (int i = 0; i < steps.length(); i++) {
+            String[] entryReason = new String[] {"default"};
+            int startIdx = resolveStartIndex(hand, job, steps, entryReason);
+            result.put("start_index", startIdx);
+            result.put("entry_reason", entryReason[0]);
+            for (int i = startIdx; i < steps.length(); i++) {
                 if (stop.stopped()) throw new IllegalStateException("stopped_by_user");
                 JSONObject step = steps.getJSONObject(i);
                 String action = step.optString("action", "");
@@ -1004,6 +1134,12 @@ final class JobExecutor {
                                 + " — 화면을 보고 continue(다음 단계)/branch(대체 단계)/stop 중 판단");
                         cpStep.put("timeout_seconds", 120);
                         cpStep.put("on_timeout", "stop_and_report");
+                        cpStep.put("failed_step", i);
+                        cpStep.put("remaining_count", Math.max(0, steps.length() - i - 1));
+                        String nextStepId = (i + 1 < steps.length())
+                                ? optStringOrEmpty(steps.getJSONObject(i + 1), "step_id")
+                                : "";
+                        cpStep.put("next_step_id", nextStepId);
                         String cpMode = step.optString("checkpoint_mode", "").trim();
                         if ("diff".equals(cpMode) || "menu".equals(cpMode)
                                 || "compact".equals(cpMode) || "full".equals(cpMode)) {

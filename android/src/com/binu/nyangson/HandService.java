@@ -2782,6 +2782,52 @@ public class HandService extends AccessibilityService {
         return ok;
     }
 
+    /** 중간 재진입(auto_match)용: 현재 화면의 보이는 텍스트/설명을 1회 수집한다. */
+    java.util.Set<String> collectVisibleTexts(int maxNodes) {
+        java.util.Set<String> out = new java.util.HashSet<>();
+        if (sensitiveForeground()) return out;
+        AccessibilityNodeInfo root = getRootInActiveWindow();
+        if (root == null) return out;
+        java.util.ArrayDeque<AccessibilityNodeInfo> q = new java.util.ArrayDeque<>();
+        q.add(root);
+        int visited = 0;
+        int limit = Math.max(1, Math.min(maxNodes, 800));
+        try {
+            while (!q.isEmpty() && visited < limit) {
+                AccessibilityNodeInfo n = q.poll();
+                if (n == null) continue;
+                visited++;
+                try {
+                    if (n.isVisibleToUser() && !n.isPassword()) {
+                        CharSequence t = n.getText();
+                        if (t != null) {
+                            String s = t.toString().trim();
+                            if (!s.isEmpty()) out.add(s);
+                        }
+                        CharSequence d = n.getContentDescription();
+                        if (d != null) {
+                            String s = d.toString().trim();
+                            if (!s.isEmpty()) out.add(s);
+                        }
+                    }
+                    int count = n.getChildCount();
+                    for (int i = 0; i < count && (visited + q.size()) < limit; i++) {
+                        AccessibilityNodeInfo c = n.getChild(i);
+                        if (c != null) q.add(c);
+                    }
+                } finally {
+                    n.recycle();
+                }
+            }
+        } finally {
+            while (!q.isEmpty()) {
+                AccessibilityNodeInfo rem = q.poll();
+                if (rem != null) rem.recycle();
+            }
+        }
+        return out;
+    }
+
     /** 이벤트 기반 wait_text: 화면이 바뀔 때마다 즉시 재검사한다. */
     boolean waitText(String query, boolean exact, long timeoutMs) {
         long deadline = System.currentTimeMillis() + Math.max(0, timeoutMs);
