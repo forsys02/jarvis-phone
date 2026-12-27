@@ -1110,8 +1110,151 @@ public class HandService extends AccessibilityService {
         out.put("total_interesting", total);
         out.put("truncated", total > cap);
         out.put("screen_hash", Integer.toHexString(hashSeed.toString().hashCode()));
+        out.put("page_brief", buildPageBrief(kept));
         out.put("interpretation_order", "structure_first_screenshot_fallback");
         return out;
+    }
+
+    private static final String[] PRIMARY_HIGH_KO = {
+            "확인", "다음", "검색", "저장", "완료", "전송", "보내기", "로그인",
+            "허용", "동의", "닫기", "취소", "뒤로", "제출", "적용"
+    };
+    private static final Pattern PRIMARY_HIGH_EN = Pattern.compile(
+            "\\b(ok|next|search|save|done|send|submit|login|sign in"
+                    + "|allow|agree|close|cancel|back)\\b",
+            Pattern.CASE_INSENSITIVE);
+    private static final String[] PRIMARY_MID_KO = {
+            "메뉴", "설정", "더보기", "추가", "새로", "시작", "계속", "나중에",
+            "건너뛰기"
+    };
+    private static final Pattern PRIMARY_MID_EN = Pattern.compile(
+            "\\b(menu|settings|more|add|start|continue|later|skip)\\b",
+            Pattern.CASE_INSENSITIVE);
+    private static final String[] BLOCKER_PERM_KO = {
+            "권한", "앱 사용 중일 때만 허용", "이번만 허용", "허용 안함", "허용 안 함", "허용"
+    };
+    private static final Pattern BLOCKER_PERM_EN = Pattern.compile(
+            "\\b(while using|only this time|permission|deny|allow)\\b",
+            Pattern.CASE_INSENSITIVE);
+    private static final String[] BLOCKER_AD_KO = {
+            "다시 보지 않기", "오늘 하루 보지 않기", "광고", "팝업"
+    };
+    private static final Pattern BLOCKER_AD_EN = Pattern.compile(
+            "\\b(don't ask|dismiss)\\b",
+            Pattern.CASE_INSENSITIVE);
+    private static final String[] BLOCKER_DISMISS_KO = {
+            "나중에", "건너뛰기", "닫기", "알림"
+    };
+    private static final Pattern BLOCKER_DISMISS_EN = Pattern.compile(
+            "\\b(not now|later|skip|close)\\b",
+            Pattern.CASE_INSENSITIVE);
+
+    private static boolean matchesKw(String lower, String[] ko, Pattern en) {
+        if (lower == null || lower.isEmpty()) return false;
+        for (String kw : ko) {
+            if (lower.contains(kw)) return true;
+        }
+        return en != null && en.matcher(lower).find();
+    }
+
+    /**
+     * AI 판단 전 기계적 1차 필터 요약(page_brief).
+     * 기존 nodes/touchable을 변경하지 않고 결정론적으로 핵심 신호만 추출한다.
+     * 비밀번호 노드는 라벨을 "***"로 고정해 평문 노출을 차단한다.
+     */
+    private JSONObject buildPageBrief(List<JSONObject> kept) throws Exception {
+        JSONObject brief = new JSONObject();
+        String titleGuess = "";
+        JSONArray inputs = new JSONArray();
+        List<JSONObject> scoredActions = new ArrayList<>();
+        List<Integer> actionScores = new ArrayList<>();
+        JSONArray blockers = new JSONArray();
+        boolean hasScrollable = false;
+        int meaningfulCount = 0;
+
+        for (int idx = 0; idx < kept.size(); idx++) {
+            JSONObject o = kept.get(idx);
+            int nodeIdx = o.optInt("i", idx);
+            boolean pw = o.optBoolean("password");
+            boolean editable = o.optBoolean("editable");
+            boolean clickable = o.optBoolean("clickable");
+            boolean scrollable = o.optBoolean("scrollable");
+            boolean enabled = o.optBoolean("enabled", true);
+            String text = pw ? "***" : o.optString("text");
+            String desc = pw ? "***" : o.optString("desc");
+            String hint = pw ? "***" : o.optString("hint");
+            if (scrollable) hasScrollable = true;
+            if (!text.isEmpty() || !desc.isEmpty() || clickable || editable) {
+                meaningfulCount++;
+            }
+
+            String label = !text.isEmpty() ? text : (!desc.isEmpty() ? desc : hint);
+            if (titleGuess.isEmpty() && !pw && !editable && !label.isEmpty()
+                    && label.length() >= 2 && label.length() <= 40
+                    && !label.matches("^[\d\s\p{Punct}]+$")) {
+                titleGuess = label;
+            }
+
+            if (editable && inputs.length() < 10) {
+                String inLabel = pw ? "***" : (!hint.isEmpty() ? hint : (!desc.isEmpty() ? desc : text));
+                inputs.put(new JSONObject()
+                        .put("i", nodeIdx)
+                        .put("label", inLabel)
+                        .put("password", pw));
+            }
+
+            if (!pw && enabled && !label.isEmpty() && !"***".equals(label)) {
+                String lower = label.toLowerCase(Locale.ROOT);
+                if ((clickable || editable) && scoredActions.size() < 40) {
+                    int score = 0;
+                    if (matchesKw(lower, PRIMARY_HIGH_KO, PRIMARY_HIGH_EN)) score += 100;
+                    else if (matchesKw(lower, PRIMARY_MID_KO, PRIMARY_MID_EN)) score += 40;
+                    if (score > 0 || o.optBoolean("focused")) {
+                        if (o.optBoolean("focused")) score += 10;
+                        if (label.length() <= 6) score += 15;
+                        JSONArray bb = o.optJSONArray("bounds");
+                        if (bb != null && bb.optInt(1) >= 1200) score += 10;
+                        scoredActions.add(new JSONObject()
+                                .put("i", nodeIdx)
+                                .put("label", label)
+                                .put("score", score));
+                        actionScores.add(score);
+                    }
+                }
+                if (blockers.length() < 6) {
+                    String kind = null;
+                    if (matchesKw(lower, BLOCKER_PERM_KO, BLOCKER_PERM_EN)) kind = "permission";
+                    else if (matchesKw(lower, BLOCKER_AD_KO, BLOCKER_AD_EN)) kind = "ad_or_overlay";
+                    else if (clickable && matchesKw(lower, BLOCKER_DISMISS_KO, BLOCKER_DISMISS_EN)) kind = "dismiss";
+                    if (kind != null) {
+                        blockers.put(new JSONObject()
+                                .put("i", nodeIdx)
+                                .put("label", label)
+                                .put("kind", kind));
+                    }
+                }
+            }
+        }
+
+        List<Integer> order = new ArrayList<>();
+        for (int j = 0; j < scoredActions.size(); j++) order.add(j);
+        Collections.sort(order, new Comparator<Integer>() {
+            @Override public int compare(Integer a, Integer b2) {
+                return actionScores.get(b2) - actionScores.get(a);
+            }
+        });
+        JSONArray primaryActions = new JSONArray();
+        for (int j = 0; j < Math.min(8, order.size()); j++) {
+            primaryActions.put(scoredActions.get(order.get(j)));
+        }
+
+        brief.put("title_guess", titleGuess);
+        brief.put("inputs", inputs);
+        brief.put("primary_actions", primaryActions);
+        brief.put("blocker_hints", blockers);
+        brief.put("is_sparse", meaningfulCount <= 2);
+        brief.put("has_scrollable", hasScrollable);
+        return brief;
     }
 
     /**
