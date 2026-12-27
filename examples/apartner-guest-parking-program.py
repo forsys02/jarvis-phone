@@ -42,22 +42,32 @@ def build(plate, contact, date, purpose="지인/가족방문", cancel_after=Fals
     today = today or datetime.date.today()
     months_ahead = (target.year - today.year) * 12 + (target.month - today.month)
     steps = [
-        # spawn: 앱 열기. 분기 패턴 중 먼저 감지된 것으로 간다.
+        # spawn: 앱 열기. 시작 상태가 홈일 수도, 이미 방문예약 목록일
+        # 수도 있다(2026-12-27 실측: 목록 화면에는 정확한 「방문차량」
+        # 라벨이 없고 「방문차량 예약」 제목+「방문차량 예약하기」 버튼만
+        # 있어 substring 탭이 checkpoint로 빠졌다). 그래서 목록 신호
+        # (방문예약내역)도 expect에 넣고, 다음 단계는 exact 탭 +
+        # on_error=continue로 둔다: 홈이면 메뉴를 눌러 목록으로 가고,
+        # 이미 목록이면 exact 라벨이 없어 실패 -> 뇌 호출 없이 다음
+        # 단계(방문차량 예약하기)로 바로 넘어간다.
         {"action": "open_app", "payload": {
             "package": "kr.co.azsmart.apartner",
-            "expect_texts": ["방문차량"],
+            "expect_texts": ["방문예약내역", "방문차량"],
             "expect_mode": "any",
             "expect_timeout_ms": 15000,
             "expect_branches": [
                 {"text": "오늘 그만 보기", "steps": [
-                    tap("오늘 그만 보기", expect_texts=["방문차량"],
+                    tap("오늘 그만 보기",
+                        expect_texts=["방문예약내역", "방문차량"],
                         expect_timeout_ms=8000)]},
                 {"text": "선택 업데이트", "steps": [
                     tap("업데이트", expect_texts=["업데이트", "열기"],
                         expect_timeout_ms=15000)]},
             ]}},
-        tap("방문차량", expect_texts=["방문예약내역", "방문차량 예약하기"],
-            expect_timeout_ms=8000),
+        {**tap("방문차량", exact=True,
+               expect_texts=["방문예약내역", "방문차량 예약하기"],
+               expect_mode="all", expect_timeout_ms=8000),
+         "on_error": "continue"},
         tap("방문차량 예약하기", expect_texts=["입차예정일", "출차예정일"],
             expect_mode="all", expect_timeout_ms=8000),
         # 날짜: 빈 폼 입차 -> 이어진 출차 피커. 글자 감지로만 넘어간다.
