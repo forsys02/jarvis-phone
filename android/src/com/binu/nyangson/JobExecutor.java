@@ -1320,6 +1320,8 @@ final class JobExecutor {
                     case "screenshot":
                     case "tap_text": case "tap_xy": case "type_text":
                     case "search_text": case "tap_best": case "pick_and_tap":
+                    case "menu_tap": case "menu_type": case "menu_seq":
+                    case "label_cache_get": case "label_cache_put":
                     case "scroll_find_tap": case "scroll":
                     case "wait_text":
                         throw new SecurityException("blocked_sensitive_app");

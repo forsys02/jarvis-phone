@@ -51,6 +51,8 @@ public class HandService extends AccessibilityService {
     private AccessibilityNodeInfo cachedEditable;
     private String cachedEditableTarget = "";
     private String cachedEditablePackage = "";
+    private final java.util.concurrent.ExecutorService screenshotExec =
+            java.util.concurrent.Executors.newSingleThreadExecutor();
 
     long generation() { return generation.get(); }
 
@@ -394,6 +396,12 @@ public class HandService extends AccessibilityService {
         // 꺼진 것도 바로 알린다. 관제가 "접근성 켜짐" 옛 기록을 붙들지 않게.
         Hello.sendAsync(this, RelayService.running, true, null);
         return super.onUnbind(intent);
+    }
+
+    @Override
+    public void onDestroy() {
+        screenshotExec.shutdownNow();
+        super.onDestroy();
     }
 
     /**
@@ -836,9 +844,7 @@ public class HandService extends AccessibilityService {
         final java.util.concurrent.CountDownLatch latch =
                 new java.util.concurrent.CountDownLatch(1);
         final Object[] box = new Object[2];  // [ScreenshotResult, errorCode]
-        java.util.concurrent.ExecutorService shotExec =
-                java.util.concurrent.Executors.newSingleThreadExecutor();
-        takeScreenshot(android.view.Display.DEFAULT_DISPLAY, shotExec,
+        takeScreenshot(android.view.Display.DEFAULT_DISPLAY, screenshotExec,
                 new TakeScreenshotCallback() {
                     @Override public void onSuccess(ScreenshotResult result) {
                         box[0] = result; latch.countDown();
@@ -847,10 +853,7 @@ public class HandService extends AccessibilityService {
                         box[1] = errorCode; latch.countDown();
                     }
                 });
-        boolean shotDone;
-        try { shotDone = latch.await(5, TimeUnit.SECONDS); }
-        finally { shotExec.shutdown(); }
-        if (!shotDone) {
+        if (!latch.await(5, TimeUnit.SECONDS)) {
             throw new IllegalStateException("screenshot_timeout");
         }
         if (box[0] == null) {
@@ -959,7 +962,7 @@ public class HandService extends AccessibilityService {
                 new java.util.concurrent.CountDownLatch(1);
         final Object[] box = new Object[2];
         takeScreenshot(android.view.Display.DEFAULT_DISPLAY,
-                java.util.concurrent.Executors.newSingleThreadExecutor(),
+                screenshotExec,
                 new TakeScreenshotCallback() {
                     @Override public void onSuccess(ScreenshotResult result) {
                         box[0] = result; latch.countDown();

@@ -153,6 +153,10 @@ final class ActionMenu {
 
     static JSONObject executeTap(Context ctx, HandService hand, JSONObject step)
             throws Exception {
+        if (hand.sensitiveForeground()) {
+            Security.audit(ctx, "menu_tap", "rejected", null, "blocked_sensitive_app");
+            throw new SecurityException("blocked_sensitive_app");
+        }
         long[] genRef = new long[1];
         String[] hashRef = new String[1];
         Target t = resolveTarget(step, genRef, hashRef);
@@ -183,6 +187,10 @@ final class ActionMenu {
 
     static JSONObject executeType(Context ctx, HandService hand, JSONObject step)
             throws Exception {
+        if (hand.sensitiveForeground()) {
+            Security.audit(ctx, "menu_type", "rejected", null, "blocked_sensitive_app");
+            throw new SecurityException("blocked_sensitive_app");
+        }
         long[] genRef = new long[1];
         String[] hashRef = new String[1];
         Target t = resolveTarget(step, genRef, hashRef);

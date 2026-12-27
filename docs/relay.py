@@ -771,7 +771,6 @@ ALLOWED_ACTIONS = {"snapshot", "tap", "type", "search", "tap_best", "pick_and_ta
                    "hotspot_off", "settings_open", "settings_status", "screen_off",
                    # 눈귀손: 캡쳐(눈)·소리 재생/듣기/정지(귀·입)
                    "screenshot", "audio_play", "audio_listen", "audio_stop", "camera_capture",
-                   "menu_tap", "menu_type", "menu_seq",
                    "label_cache_get", "label_cache_put",
                    "routine_create", "routine_list", "routine_delete",
                    "routine_set_enabled", "routine_run", "program_run",
