@@ -187,7 +187,9 @@ final class JobExecutor {
             job.put("observe", "diff");
         } else if (action.equals("tap") || action.equals("type")
                 || action.equals("search") || action.equals("tap_best")
-                || action.equals("scroll_find_tap") || action.equals("scroll")) {
+                || action.equals("scroll_find_tap") || action.equals("scroll_find")
+                || action.equals("scroll_find_toggle")
+                || action.equals("scroll")) {
             job.put("observe", "compact");
         }
         long expires = task.optLong("expires_at", 0);
@@ -359,7 +361,8 @@ final class JobExecutor {
                 if (prefKw != null) step.put("prefer", prefKw);
                 break;
             }
-            case "tap_best": case "scroll_find_tap": {
+            case "tap_best": case "scroll_find_tap":
+            case "scroll_find": case "scroll_find_toggle": {
                 String query = firstNonEmpty(payload, "query", "label", "text", "target");
                 if (query.isEmpty()) throw new IllegalArgumentException("tap_best_needs_query");
                 if (HandService.isDangerous(query)) {
@@ -367,9 +370,32 @@ final class JobExecutor {
                 }
                 step.put("action", action);
                 step.put("query", query);
+                // 긴 목록(앱 160개 등) 한 번 지정으로 도달: 기본 60, 상한 120.
+                // 끝 도달은 폰이 화면 서명 불변으로 감지해 먼저 멈춘다.
                 step.put("max_scrolls", Math.min(Math.max(
-                        payload.optInt("max_scrolls", 8), 0), 20));
+                        payload.optInt("max_scrolls", 60), 0), 120));
                 step.put("direction", payload.optString("direction", "down"));
+                String mode = payload.optString("mode", "").trim().toLowerCase();
+                if (mode.isEmpty()) {
+                    mode = "scroll_find".equals(action) ? "locate"
+                            : "scroll_find_toggle".equals(action) ? "toggle"
+                            : "tap";
+                }
+                if (!mode.equals("tap") && !mode.equals("locate")
+                        && !mode.equals("toggle")) {
+                    throw new IllegalArgumentException("bad_mode: " + mode);
+                }
+                step.put("mode", mode);
+                step.put("both_ways", payload.optBoolean("both_ways", true));
+                String state = firstNonEmpty(payload, "state", "desired_state")
+                        .trim().toLowerCase();
+                if (!state.isEmpty() && !state.equals("on")
+                        && !state.equals("off")) {
+                    throw new IllegalArgumentException("bad_state: " + state);
+                }
+                step.put("state", state);
+                // 위치 기억(연습으로 빨라지기)은 기본 ON, memory=false로 끈다.
+                step.put("memory", payload.optBoolean("memory", true));
                 break;
             }
             case "wait_package": {
@@ -1303,6 +1329,7 @@ final class JobExecutor {
             case "screenshot": case "audio_play": case "audio_listen":
             case "audio_stop": case "camera_capture": case "screen_off":
             case "search_text": case "tap_best": case "scroll_find_tap":
+            case "scroll_find": case "scroll_find_toggle":
                 return 0;
             case "tap_text": case "tap_xy": case "type_text": case "scroll":
             case "back": case "home":
@@ -1548,7 +1575,8 @@ final class JobExecutor {
                     case "search_text": case "tap_best": case "pick_and_tap":
                     case "menu_tap": case "menu_type": case "menu_seq":
                     case "label_cache_get": case "label_cache_put":
-                    case "scroll_find_tap": case "scroll":
+                    case "scroll_find_tap": case "scroll_find":
+                    case "scroll_find_toggle": case "scroll":
                     case "wait_text":
                         throw new SecurityException("blocked_sensitive_app");
                     default:
@@ -1787,10 +1815,18 @@ final class JobExecutor {
                 return hand.pickAndTap(step);
             case "tap_best":
                 return hand.tapBest(step.optString("query", ""));
-            case "scroll_find_tap":
-                return hand.scrollFindTap(step.optString("query", ""),
-                        step.optInt("max_scrolls", 8),
-                        step.optString("direction", "down"));
+            case "scroll_find_tap": case "scroll_find":
+            case "scroll_find_toggle":
+                return hand.scrollFind(step.optString("query", ""),
+                        step.optInt("max_scrolls", 60),
+                        step.optString("direction", "down"),
+                        step.optString("mode",
+                                "scroll_find".equals(action) ? "locate"
+                                        : "scroll_find_toggle".equals(action)
+                                                ? "toggle" : "tap"),
+                        step.optBoolean("both_ways", true),
+                        step.optString("state", ""),
+                        step.optBoolean("memory", true));
             case "scroll":
                 return hand.scroll(step.optString("direction", "down"),
                         step.optString("target", ""));

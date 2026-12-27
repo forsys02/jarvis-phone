@@ -223,7 +223,7 @@
       "page_url": "https://github.com/forsys02/jarvis-phone/blob/main/scripts/one_cue_core.py",
       "usage": "앱별 py가 import",
       "safety": "결제·삭제·발행 라벨 batch 거부",
-      "sha256": "7f3aea8bd4b5fa0ffdf6fa1b52c3aaa4b7afebaf35d4855f4c58a8a82eaa4c7e"
+      "sha256": "1a38884ca29191954ab341097a3d7e8a6baeceb8a906e622de655a259fd2a85d"
     },
     {
       "id": "samsung_music",

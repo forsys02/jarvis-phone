@@ -97,6 +97,7 @@ API (JSON, Authorization: Bearer <token>):
   GET  /tasks/{id}     (muse)      -> task
 
 Stage-1+routine guard: snapshot/tap/type/search/tap_best/scroll_find_tap/
+scroll_find/scroll_find_toggle/
 scroll/wait/wait_text/wait_package/back/home/open_app/deep_link/batch + system actions (wifi/bluetooth/dnd/volume/
 brightness/flashlight/youtube_play/notify) + routine_create/list/delete/
 set_enabled/run (Muse-authored time routines stored on phone, checkpoint
@@ -132,7 +133,7 @@ class _NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
 
-VERSION = "0.10.80"
+VERSION = "0.10.81"
 BLUEPRINT_VERSION = "0.10.75"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
 SPACE_VERSION = BLUEPRINT_VERSION  # 같은 값의 별칭
 PROTOCOL_VERSION = "1.0"  # APK-릴레이 규약. 메이저가 다르면 호환 불가
@@ -756,7 +757,8 @@ MEDIA_ACTIONS = ("media_play_pause", "media_play", "media_pause",
                  "media_volume_mute", "media_shuffle_all")
 ALLOWED_ACTIONS = {"snapshot", "tap", "type", "search", "tap_best", "pick_and_tap",
                    "menu_tap", "menu_type", "menu_seq",
-                   "scroll_find_tap", "scroll", "wait",
+                   "scroll_find_tap", "scroll_find", "scroll_find_toggle",
+                   "scroll", "wait",
                    "wait_text", "wait_package", "back", "home", "open_app",
                    "deep_link", "batch", "exception_resolve", "file_list", "file_read", "file_write",
                    "file_mkdir", "file_rename", "file_delete", "file_stat",
@@ -821,8 +823,14 @@ CAPABILITIES = {
                    "speed": "잔제 교체 입력(재클릭 없음)+IME 엔터/검색 제출 한큐"},
         "tap_best": {"payload": {"query": "후보 핵심어"},
                      "speed": "폰 안에서 후보 점수(토큰·가격·평점·카드 면적, 편집칸/헤더/위험 제외) 매겨 바로 탭"},
-        "scroll_find_tap": {"payload": {"query": "후보 핵심어", "max_scrolls": "0~20, 기본 8", "direction": "down|up|left|right"},
-                            "speed": "스크롤 탐색+후보 선택+탭을 폰 안에서 완결"},
+        "scroll_find_tap": {"payload": {"query": "찾을 단어", "max_scrolls": "0~120, 기본 60", "direction": "down|up|left|right", "both_ways": "기본 true: 한쪽 끝(화면 서명 불변) 도달 후 반대 방향도 탐색", "memory": "기본 true: 앱+질의별 위치(방향·스크롤 횟수) 기억으로 다음엔 빠르게 감기"},
+                            "speed": "찾을 단어를 한 번 지정하면 스크롤 탐색+후보 선택+탭을 폰 안에서 완결. 뇌가 스크롤-체크를 반복하지 않는다. 연습할수록 위치 기억으로 빨라진다"},
+        "scroll_find": {"payload": {"query": "찾을 단어", "max_scrolls": "0~120, 기본 60", "direction": "down|up|left|right", "both_ways": "기본 true", "memory": "기본 true"},
+                        "returns": "found_text·bounds·centered·scrolls·elapsed_ms·memory_used",
+                        "speed": "탭 없이 항목을 화면 가운데로 세워만 둔다. 토글 행처럼 행 탭 결과가 앱마다 다를 때, 사람이 바로 켤 수 있게"},
+        "scroll_find_toggle": {"payload": {"query": "행 라벨", "state": "on|off (생략=반전)", "max_scrolls": "0~120, 기본 60", "direction": "down|up|left|right", "both_ways": "기본 true", "memory": "기본 true"},
+                               "returns": "state_before·state_after·changed·verified·scrolls·elapsed_ms",
+                               "speed": "행의 스위치 자체를 겨냥해 원하는 상태로 맞추고 검증한다. 이미 원하는 상태면 누르지 않는다"},
         "scroll": {"payload": {"direction": "down|up|left|right"}},
         "wait": {"payload": {"ms": "고정 대기, 가능하면 expect/wait_text로 대체"}},
         "wait_text": {"payload": {"text": "기다릴 문구"}, "speed": "접근성 이벤트 generation으로 즉시 깨어남"},
@@ -910,7 +918,7 @@ CAPABILITIES = {
     "speed_rules_for_muse": [
         "눈감고 귀열고: 정상 경로는 덤프 없이 예측 실행, 단계마다 다음 분기에 나올 글자를 expect_texts(any=하나라도|all=전부)로 적어두고 접근성 이벤트로 감지 즉시 진행. 제한 시간 안에 안 나오면 그때만 예외 루틴->checkpoint(snapshot/diff+뇌 호출). program_run 기본 observe=none이라 정상 경로에서는 화면 전체를 보내지 않는다",
         "단계마다 snapshot 왕복 금지: batch 최대 50단계 한큐 + expect 신호로 완결, observe는 필요할 때만 명시",
-        "검색은 search, 후보 선택은 tap_best/scroll_find_tap으로 폰 안에서 끝내기",
+        "검색은 search, 후보 선택은 tap_best/scroll_find_tap으로 폰 안에서 끝내기. 긴 목록은 찾을 단어를 scroll_find(가운데 세우기)/scroll_find_toggle(스위치 겨냥, state=on/off)/scroll_find_tap에 한 번 지정하면 폰이 끝까지 스크롤해 찾는다(기본 60·상한 120, 양방향, 끝 감지, 위치 기억으로 연습할수록 빨라짐). 뇌가 스크롤-체크를 반복하지 않는다",
         "고정 sleep 대신 wait_text/wait_package/expect_* 이벤트 대기(wait에 expect가 있으면 고정 대기는 건너뜀)",
         "snapshot은 diff/compact/touchable 먼저, full은 필요할 때만",
         "결과·체크포인트는 ?timeout=10 롱폴링, 짧은 폴링 금지",
@@ -2470,7 +2478,8 @@ class Relay:
                 return "search_needs_value"
             if len(value) > 2000:
                 return "value_too_long"
-        elif action in ("tap_best", "scroll_find_tap"):
+        elif action in ("tap_best", "scroll_find_tap", "scroll_find",
+                        "scroll_find_toggle"):
             query = " ".join(str(payload.get(k, "")) for k in
                              ("query", "label", "text", "target"))
             if not query.strip():
@@ -2478,14 +2487,21 @@ class Relay:
             if any(w in query.lower() for w in DANGER_WORDS):
                 return "danger_blocked"
             try:
-                max_scrolls = int(payload.get("max_scrolls", 8))
+                max_scrolls = int(payload.get("max_scrolls", 60))
             except (TypeError, ValueError):
                 return "bad_max_scrolls"
-            if not 0 <= max_scrolls <= 20:
+            if not 0 <= max_scrolls <= 120:
                 return "bad_max_scrolls"
             if str(payload.get("direction", "down")).lower() not in (
                     "down", "up", "left", "right"):
                 return "bad_direction"
+            if str(payload.get("mode", "")).lower() not in (
+                    "", "tap", "locate", "toggle"):
+                return "bad_mode"
+            if str(payload.get("state",
+                               payload.get("desired_state", ""))).lower() not in (
+                    "", "on", "off"):
+                return "bad_state"
         elif action == "wait_package":
             pkg = str(payload.get("package") or payload.get("pkg")
                       or payload.get("target_package") or "")

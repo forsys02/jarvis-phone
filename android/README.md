@@ -1,6 +1,6 @@
-# 냥손 (Nyangson) 0.11.37 — 자비스 폰 단계1
+# 냥손 (Nyangson) 0.11.38 — 자비스 폰 단계1
 
-현재 배포 APK: `docs/nyangson-0.11.37.apk` (부스터는 같은 폴더의
+현재 배포 APK: `docs/nyangson-0.11.38.apk` (부스터는 같은 폴더의
 `-booster` 접미사 별도 산출물, MANIFEST `booster_apk_url` 참조)
 
 설계: `~/workspace/proactivity/jarvis-phone-only-design-20261223.md` 단계1
@@ -42,7 +42,7 @@
 |---|---|
 | `MainActivity` | 온보딩 체크리스트+접근성 마법사(1단계 켜보기→2단계 앱 정보 ⋮ 제한된 설정 허용→3단계 다시 열기, 자동 ✅ 감지), 맨 위 [▶ 냥손 활성화 · 관제에 알리기] 터치 활성화(서비스 시작+광고 패킷), 앱 열기 즉시 광고 패킷, 한 번에 페어링 링크, 연결/중지, 상태 표시 |
 | `Hello` | 광고 패킷: 실행/활성화 터치/접근성 변경/서비스 시작 때 `POST /hello`로 버전·접근성 상태를 관제에 먼저 알림 |
-| `HandService` | AccessibilityService. snapshot(full/compact/touchable/diff/summary, 최대 200노드 우선순위 절단, 비밀번호 마스킹, generation/hash), tap_text/tap_xy, type_text(키보드 무관 ACTION_SET_TEXT 직접입력), search_text(잔제 교체+IME 엔터 한큐), tap_best/scroll_find_tap(폰 안 후보 점수), scroll, deep_link, back/home, open_app, wait/wait_text/wait_package(이벤트 대기) |
+| `HandService` | AccessibilityService. snapshot(full/compact/touchable/diff/summary, 최대 200노드 우선순위 절단, 비밀번호 마스킹, generation/hash), tap_text/tap_xy, type_text(키보드 무관 ACTION_SET_TEXT 직접입력), search_text(잔제 교체+IME 엔터 한큐), tap_best/scroll_find_tap/scroll_find/scroll_find_toggle(폰 안 후보 점수), scroll, deep_link, back/home, open_app, wait/wait_text/wait_package(이벤트 대기) |
 | `JobExecutor` | 릴레이 액션(화면+시스템+루틴, 전체 목록은 health capabilities)을 내부 steps로 변환·실행. batch 최대 50단계·observe=diff·expect/if_package, 창 가드, 만료 검사, 단계별 elapsed_ms |
 | `RelayService` | 포그라운드 서비스+상시 알림(중지 버튼), 폴링 루프, 시작·접근성 변경·5분마다 광고 패킷 재전송 |
 | `Booster`/`AdbManager`/`BoosterReceiver` (`src-booster/`) | page2 고급 부스터(필요한 사람만, `--booster` 빌드에만 포함): 상태 감지, 설정/Tailscale 화면 이동, 무선디버깅 페어링(알림 RemoteInput 코드 입력, mDNS 포트 발견), 내장 ADB(127.0.0.1 전용, AndroidKeyStore 키, 화이트리스트 셸), 자기 권한 부여, 재부팅 복구(접근성 목록은 자기 항목만 병합해 다른 서비스를 지우지 않음), Tailscale 인텐트 켜기/끄기+검증. 릴레이 액션은 앱 허용 토글(기본 OFF) 게이트 |

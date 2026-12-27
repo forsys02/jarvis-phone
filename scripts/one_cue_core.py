@@ -195,6 +195,29 @@ def search_expect(query, expect_texts, target=None, timeout_ms=15000,
     s = {"action": "search", "payload": payload}
     return sec(s, step_id, when_package, when_text) if step_id else s
 
+
+def scroll_find_expect(query, mode="locate", state=None, max_scrolls=60,
+                       direction="down", both_ways=True, memory=True,
+                       expect_texts=None, timeout_ms=60000,
+                       step_id=None, when_package=None, when_text=None):
+    """긴 목록 스크롤 찾기 한큐: 찾을 단어를 한 번 지정하면 폰이
+    스크롤-체크를 반복해 찾는다(뇌 왕복 없음). mode=locate는 탭 없이
+    화면 가운데 세우기, toggle은 행 스위치를 state(on/off, 생략=반전)로
+    맞추고 검증, tap은 찾으면 탭. 양방향 탐색+끝 감지 기본, 위치
+    기억(앱+질의별 방향·스크롤 횟수)으로 연습할수록 빨라진다."""
+    action = {"locate": "scroll_find", "toggle": "scroll_find_toggle",
+              "tap": "scroll_find_tap"}[mode]
+    payload = {"query": query, "max_scrolls": int(max_scrolls),
+               "direction": direction, "both_ways": bool(both_ways),
+               "memory": bool(memory)}
+    if state:
+        payload["state"] = state
+    if expect_texts:
+        payload["expect_texts"] = list(expect_texts)
+        payload["expect_timeout_ms"] = int(timeout_ms)
+    s = {"action": action, "payload": payload}
+    return sec(s, step_id, when_package, when_text) if step_id else s
+
 _parsed_args = None
 
 def emit_program(app_id, name, steps, note="", resume_auto=True,

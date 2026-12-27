@@ -1,6 +1,6 @@
 # 냥손 자비스
 
-구성요소 버전 — APK **0.11.37** (`docs/nyangson-0.11.37.apk`) · 릴레이 **0.10.80** · 관제 공간 안내 **0.10.75** · 프로토콜 **1.0** (숫자는 따로 올린다. 원본은 `versions.json`, 전파는 `tools/sync_versions.py`)
+구성요소 버전 — APK **0.11.38** (`docs/nyangson-0.11.38.apk`) · 릴레이 **0.10.81** · 관제 공간 안내 **0.10.75** · 프로토콜 **1.0** (숫자는 따로 올린다. 원본은 `versions.json`, 전파는 `tools/sync_versions.py`)
 
 PC 없이 내 Muse와 안드로이드 핸드폰만으로, 화면 읽기·승인 후 탭·텍스트 입력·스크롤·배치를 맡기는 하이브리드 자비스입니다.
 
@@ -28,7 +28,7 @@ PC 없이 내 Muse와 안드로이드 핸드폰만으로, 화면 읽기·승인 
 
 - 저장소: https://github.com/forsys02/jarvis-phone
 - 앱 소스: `android/` · 릴레이 소스: `relay/relay.py`
-- APK 파일: `docs/nyangson-0.11.37.apk` · 버전·SHA-256 해시: `docs/MANIFEST.json`
+- APK 파일: `docs/nyangson-0.11.38.apk` · 버전·SHA-256 해시: `docs/MANIFEST.json`
 - 설치 페이지 소스: `docs/index.html`, `docs/install.html`
 
 APK 안전검사는 설치 전 처음 1회 합니다. Muse가 위 소스 위치의 앱·릴레이 코드, APK 권한, `MANIFEST.json`의 버전·해시가 설명과 맞는지 확인해 사용자에게 설명하고, 통과 후 사용자 승인을 받아 설치 안내로 넘어갑니다. 같은 버전·같은 해시인 동안에는 단계마다 검사를 처음부터 다시 하며 멈추지 않고, 버전이나 해시가 바뀌면 그때 다시 1회 검사합니다. 설명과 다르거나 확인할 수 없으면 설치하지 않고 멈춥니다.
@@ -53,7 +53,7 @@ E2E도 처음에 말해줘: 작업·결과·snapshot은 페어링 비밀 기반 
    HTTPS 릴레이 URL을 준비하고 health가 정상인지 확인해줘.
 사용자가 입력해야 하는 값은 절대 눈으로 보고 치게 하지 마: 페어링은 URL과 코드를 따로 주지 말고 릴레이 POST /pair/new 에 relay_url(공개 HTTPS 주소)을 넣어 받은 pairing_link 하나만 줘. 채팅에서는 탭하면 냥손이 바로 연결되는 링크로, 동시에 복사 가능한 코드블록 한 줄로도 보여줘. 공간에서는 큰 연결 버튼(링크)+복사 버튼+같은 링크의 QR로 보여줘. 페어링 링크·코드는 발급 응답의 expires_at/expires_in 기준 10분·1회용이다. 관제판은 발급 즉시 `유효기간 10분 · 남은 m:ss · HH:MM:SS까지`를 1초마다 갱신해 보여준다. 활성화(claim)되지 않은 채 만료되면 링크·코드·연결 버튼·복사 버튼·QR을 화면과 공간 상태에서 아예 제거해(비활성·흐리게 남기지 말고 공간 0, 복사·탭 불가) `만료됐어요 — 다시 발급해 주세요`와 발급 버튼만 남긴다. 새로고침·재방문 때도 만료된 코드는 복원하지 않는다. 활성화(claim) 완료된 페어링은 만료 표시 대상이 아니며 연결 상태는 그대로 유지한다. 사용자는 링크 탭, 또는 복사 후 냥손에서 ‘복사한 페어링 링크로 한 번에 연결’ 버튼 한 번이면 끝나야 해. 부탁 문구·릴레이 URL 등 다른 사용자 입력값도 전부 복사 버튼/코드블록으로 제공해.
 3) 자비스 공간(관제판)을 만들어서 한 번에 연결 버튼(페어링 링크+복사 버튼+QR+유효기간 카운트다운, 활성화 안 된 코드 만료 시 링크·코드·버튼·QR 전부 제거), 작업 승인 카드,
-   진행/결과 표시(단계별 elapsed_ms 포함), 상태 카드 [업데이트 확인] 버튼을 넣어줘. 상태 카드는 정갈·간략·중복 없이: 제목 1줄(온라인/오프라인)+버전 한 줄(앱·릴레이·관제·프로토콜 ✓, 옛것만 !+조치)+이상 있을 때만 경고 1줄+현재주소·온라인/페어링 작은 줄. 정상인 항목의 설명·확인 시각·마지막 접속·자동 업데이트 상태는 넣지 마.  공간 설계는 저장소의 docs/blueprint.md 프롬프트를 써줘. 작업 전 GitHub 스크립트/스킬 카탈로그(https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/catalog.json)를 먼저 체크해 이미 있는 스크립트는 파일로 받지 말고 고정 raw 링크로 내려받아 카탈로그에 고정된 sha256과 대조해 일치할 때만 쓰고(불일치·검증 불가면 실행 금지), 관리자 토큰으로 로컬 릴레이(127.0.0.1)를 조회해 얻은 capabilities(공개 health에는 상세 없음) 기능 카탈로그를 읽고, 작업 규칙도 설계도대로: 허용 액션에 search/tap_best/scroll_find_tap/wait_package와 시스템·루틴 액션 포함, 검색은 search 한큐, 후보 선택은 tap_best로 폰 안에서, batch는 observe=diff+expect 신호로 한 작업 완결, 결과 대기는 GET /tasks/{id}?timeout=10 롱폴링(짧게 폴링 금지), 체크포인트도 롱폴링. 업데이트 버튼은 구성요소별로 대조해줘: 앱 표시 버전 vs MANIFEST apk_version, 릴레이 health relay_version vs MANIFEST relay_version, 공간 안내 버전 vs MANIFEST space_version. 숫자가 서로 같은지는 보지 마. 관제 메뉴 안내는 space_version이 다를 때만 공간 갱신을 안내하고, APK/릴레이만 바뀌었으면 공간은 건드리지 마. '연결된 폰 N대'는 online_devices(최근 90초)만 쓰고 paired_devices/pairs 누적 기록을 연결 수로 표시하지 마. '온라인 N대 · 페어링됨 M대'로 분리해 보여줘. protocol_version 메이저가 다르면 호환 불가라고 경고해줘. 관제는 열 때+30초마다 공간 백엔드가 관리자 토큰으로 로컬 릴레이(127.0.0.1)를 조회한 상태(공개 health 직접 조회 금지) device_summary+MANIFEST를 다시 읽어 실시간으로 보여주고, 조회(health/MANIFEST) 확인에 실패하면 옛 기록값을 현재값처럼 표시하지 마: 제목은 반드시 '○ 확인 실패 · 폰이름'으로 바꾸고 "온라인" 단어 금지, 버전 ✓ 전부 제거, 버전 줄·온라인 수는 흐리게, 점은 회색, '마지막 기록 HH:MM · 지금 확인 실패'를 주황 경고 칩으로 분리해 한 줄로만 보여줘. 금지 예시: 제목 '● 온라인'+'9분 전 기록·지금 확인 실패'+버전 ✓ 동시 표시. 상태 카드 조회는 공간 백엔드가 관리자 토큰으로 로컬 릴레이(127.0.0.1)를 조회한 값(공개 health 직접 조회 금지), 타임아웃 최소 15초, 실패 시 상태 파일 public_url 재확인 후 1회 재시도한 뒤에만 확인 실패 표시. 조회 루프 가드: 30초 폴링은 이전 조회가 끝나기 전 겹쳐 시작하지 말고(in-flight 1개), 재시도는 1회만, 실패해도 다음 폴링까지 기다리며 새로고침 연타는 하나로 합친다.   냥손이 보고한 실제 앱 버전을 자동 대조해 옛것일 때만 다운로드 버튼을 펼치고 냥손 앱 업데이트 버튼을 안내해줘. 냥손 앱 자체도 고정 주소에서 업데이트를 가져와: 앱을 열면 설치 주소 MANIFEST를 조용히 확인해 새 버전이 있으면 버전 아래 버튼이 새 버전 업데이트하기로 바뀌고, 누르면 APK를 내려받아 서명 검증된 MANIFEST 해시와 SHA-256이 일치할 때만 설치 화면을 열어줘(불일치면 설치 금지)(설치 확인·접근성 재활성화는 본인). 관제에서 APK가 옛것으로 보이면 다운로드 버튼과 함께 냥손 앱의 업데이트 버튼을 누르라고 안내해줘.. 릴레이 버전이 MANIFEST보다 옛것이면 자동 업데이트 상태와 함께 "릴레이 업데이트해줘" 복사 문구(bootstrap_relay.py(고정 출처 다운로드 후 서명 검증된 MANIFEST bootstrap_sha256와 SHA-256 일치 시에만 실행, 실패 시 실행 금지) 실행 지시 포함)를 펼쳐 보여줘. 최신이면 그 문구는 공간을 차지하지 마. 완료 조건(필수): MANIFEST를 읽고 릴레이 health의 relay_version이 MANIFEST relay_version과 일치하는지 실측해줘. 다르면 자동 업데이트를 기다리지 말고 한 줄로 끌어올려줘: 고정 출처 https://forsys02.github.io/jarvis-phone/bootstrap_relay.py 에서 /tmp/bootstrap_relay.py로 내려받은 뒤 서명 검증된 MANIFEST의 bootstrap_sha256와 SHA-256이 일치할 때만 python3 /tmp/bootstrap_relay.py --relay-url <현재 공개 릴레이 주소> 를 실행해 교체·재시작 후 health 버전을 다시 실측해줘. 일치하기 전에는 설치·업데이트 완료라고 말하지 마. 랑데부 비콘이 현재 공개 주소로 송출돼 폰이 갈아탈 수 있는지(로컬 관리자 조회 board와 관리자 상태 board_published_at) 확인해야 완료야. VM 웹드라이브(dufs)는 기본 설치 계획·완료 게이트에서 빼줘. 별도 opt-in 승인을 받은 뒤에만, 공식 릴리스 주소·버전을 고정하고 공식 릴리스 체크섬과 SHA-256을 대조해 일치할 때만 설치해(불일치·확인 불가면 실행 금지) 상태 파일 public_url 아래 /vm-dav/로 열고 your_files·uploads만 공유해줘. 승인 전에는 카드·버튼·비밀번호 복사 UI도 만들지 마. 초대코드 카드 바로 위에는 냥손 설치 주소 광고 카드도 넣어줘: "🐾 친구에게 이 주소를 주고 자기 Muse에게 "설치해줘"라고 하면 돼요 💕" 문구와 설치 주소 https://forsys02.github.io/jarvis-phone/ , 저장소 주소 https://github.com/forsys02/jarvis-phone , 설치 주소 복사 버튼을 한 단위로 보여주고 기능 카드 사이에 끼우지 마. 관제 디자인은 자비스 쇼케이스 실물 팔레트 그대로야: 베이지 단색 금지, 색 위계 필수. 밝게 --bg:#fbf8f3, --bg-card:rgba(255,255,255,.9), --accent:#ea580c, --accent-2:#f59e0b, --shadow:0 14px 36px rgba(15,23,42,.08), radius 18px. 어둡게 --bg:#0c0e14, --bg-card:rgba(22,27,40,.82), --accent:#ff7a3d, --accent-2:#ffb347. 배경 글로우 오브 3개(주황 #ff7a3d·파랑 #3b82f6·보라 #a855f7, blur(95px), 밝게 opacity .16/어둡게 .22), 카드 blur(14px)+그림자, 섹션별 칩/액센트 색 순환, 상태 카드 히어로(accent 그라데이션 바+큰 제목), 온라인 초록 #10b981, 확인 실패 회색+주황 경고, 주 버튼 accent 그라데이션. 암흑 HUD는 금지야. 스킨은 밝은 종이가 기본이고, 맨 위 제목 줄 오른쪽에 [🌙 어둡게] 토글 버튼 하나를 둬서 누르면 어두운 스킨으로 바뀌고 버튼은 [☀️ 밝게]가 되게 해줘. 다시 누르면 밝게 돌아오고, 고른 스킨은 공간 상태에 저장해 다시 열어도 유지해줘. 양쪽 모두 카드·버튼·글자 대비가 읽히게 해줘. PC 파일서버 카드가 별도로 승인돼 있을 때만 이름은 dufs가 아니라 PC 웹다브로 표시해줘. 관제 최하단 맨 마지막에는 제작자 초대코드 카드도 넣어줘: "🎁 잘 쓰고 계신가요? 제작자 초대코드를 등록해 주시면 제작에 큰 힘이 돼요 💕 초대코드 등록하면 10억 토큰을 받을 수 있어요." 코드 TGT4YH와 복사 버튼을 한 단위로 보여주고 기능 카드 사이에 끼우지 마.
+   진행/결과 표시(단계별 elapsed_ms 포함), 상태 카드 [업데이트 확인] 버튼을 넣어줘. 상태 카드는 정갈·간략·중복 없이: 제목 1줄(온라인/오프라인)+버전 한 줄(앱·릴레이·관제·프로토콜 ✓, 옛것만 !+조치)+이상 있을 때만 경고 1줄+현재주소·온라인/페어링 작은 줄. 정상인 항목의 설명·확인 시각·마지막 접속·자동 업데이트 상태는 넣지 마.  공간 설계는 저장소의 docs/blueprint.md 프롬프트를 써줘. 작업 전 GitHub 스크립트/스킬 카탈로그(https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/catalog.json)를 먼저 체크해 이미 있는 스크립트는 파일로 받지 말고 고정 raw 링크로 내려받아 카탈로그에 고정된 sha256과 대조해 일치할 때만 쓰고(불일치·검증 불가면 실행 금지), 관리자 토큰으로 로컬 릴레이(127.0.0.1)를 조회해 얻은 capabilities(공개 health에는 상세 없음) 기능 카탈로그를 읽고, 작업 규칙도 설계도대로: 허용 액션에 search/tap_best/scroll_find_tap/scroll_find/scroll_find_toggle/wait_package와 시스템·루틴 액션 포함, 검색은 search 한큐, 후보 선택은 tap_best로 폰 안에서, batch는 observe=diff+expect 신호로 한 작업 완결, 결과 대기는 GET /tasks/{id}?timeout=10 롱폴링(짧게 폴링 금지), 체크포인트도 롱폴링. 업데이트 버튼은 구성요소별로 대조해줘: 앱 표시 버전 vs MANIFEST apk_version, 릴레이 health relay_version vs MANIFEST relay_version, 공간 안내 버전 vs MANIFEST space_version. 숫자가 서로 같은지는 보지 마. 관제 메뉴 안내는 space_version이 다를 때만 공간 갱신을 안내하고, APK/릴레이만 바뀌었으면 공간은 건드리지 마. '연결된 폰 N대'는 online_devices(최근 90초)만 쓰고 paired_devices/pairs 누적 기록을 연결 수로 표시하지 마. '온라인 N대 · 페어링됨 M대'로 분리해 보여줘. protocol_version 메이저가 다르면 호환 불가라고 경고해줘. 관제는 열 때+30초마다 공간 백엔드가 관리자 토큰으로 로컬 릴레이(127.0.0.1)를 조회한 상태(공개 health 직접 조회 금지) device_summary+MANIFEST를 다시 읽어 실시간으로 보여주고, 조회(health/MANIFEST) 확인에 실패하면 옛 기록값을 현재값처럼 표시하지 마: 제목은 반드시 '○ 확인 실패 · 폰이름'으로 바꾸고 "온라인" 단어 금지, 버전 ✓ 전부 제거, 버전 줄·온라인 수는 흐리게, 점은 회색, '마지막 기록 HH:MM · 지금 확인 실패'를 주황 경고 칩으로 분리해 한 줄로만 보여줘. 금지 예시: 제목 '● 온라인'+'9분 전 기록·지금 확인 실패'+버전 ✓ 동시 표시. 상태 카드 조회는 공간 백엔드가 관리자 토큰으로 로컬 릴레이(127.0.0.1)를 조회한 값(공개 health 직접 조회 금지), 타임아웃 최소 15초, 실패 시 상태 파일 public_url 재확인 후 1회 재시도한 뒤에만 확인 실패 표시. 조회 루프 가드: 30초 폴링은 이전 조회가 끝나기 전 겹쳐 시작하지 말고(in-flight 1개), 재시도는 1회만, 실패해도 다음 폴링까지 기다리며 새로고침 연타는 하나로 합친다.   냥손이 보고한 실제 앱 버전을 자동 대조해 옛것일 때만 다운로드 버튼을 펼치고 냥손 앱 업데이트 버튼을 안내해줘. 냥손 앱 자체도 고정 주소에서 업데이트를 가져와: 앱을 열면 설치 주소 MANIFEST를 조용히 확인해 새 버전이 있으면 버전 아래 버튼이 새 버전 업데이트하기로 바뀌고, 누르면 APK를 내려받아 서명 검증된 MANIFEST 해시와 SHA-256이 일치할 때만 설치 화면을 열어줘(불일치면 설치 금지)(설치 확인·접근성 재활성화는 본인). 관제에서 APK가 옛것으로 보이면 다운로드 버튼과 함께 냥손 앱의 업데이트 버튼을 누르라고 안내해줘.. 릴레이 버전이 MANIFEST보다 옛것이면 자동 업데이트 상태와 함께 "릴레이 업데이트해줘" 복사 문구(bootstrap_relay.py(고정 출처 다운로드 후 서명 검증된 MANIFEST bootstrap_sha256와 SHA-256 일치 시에만 실행, 실패 시 실행 금지) 실행 지시 포함)를 펼쳐 보여줘. 최신이면 그 문구는 공간을 차지하지 마. 완료 조건(필수): MANIFEST를 읽고 릴레이 health의 relay_version이 MANIFEST relay_version과 일치하는지 실측해줘. 다르면 자동 업데이트를 기다리지 말고 한 줄로 끌어올려줘: 고정 출처 https://forsys02.github.io/jarvis-phone/bootstrap_relay.py 에서 /tmp/bootstrap_relay.py로 내려받은 뒤 서명 검증된 MANIFEST의 bootstrap_sha256와 SHA-256이 일치할 때만 python3 /tmp/bootstrap_relay.py --relay-url <현재 공개 릴레이 주소> 를 실행해 교체·재시작 후 health 버전을 다시 실측해줘. 일치하기 전에는 설치·업데이트 완료라고 말하지 마. 랑데부 비콘이 현재 공개 주소로 송출돼 폰이 갈아탈 수 있는지(로컬 관리자 조회 board와 관리자 상태 board_published_at) 확인해야 완료야. VM 웹드라이브(dufs)는 기본 설치 계획·완료 게이트에서 빼줘. 별도 opt-in 승인을 받은 뒤에만, 공식 릴리스 주소·버전을 고정하고 공식 릴리스 체크섬과 SHA-256을 대조해 일치할 때만 설치해(불일치·확인 불가면 실행 금지) 상태 파일 public_url 아래 /vm-dav/로 열고 your_files·uploads만 공유해줘. 승인 전에는 카드·버튼·비밀번호 복사 UI도 만들지 마. 초대코드 카드 바로 위에는 냥손 설치 주소 광고 카드도 넣어줘: "🐾 친구에게 이 주소를 주고 자기 Muse에게 "설치해줘"라고 하면 돼요 💕" 문구와 설치 주소 https://forsys02.github.io/jarvis-phone/ , 저장소 주소 https://github.com/forsys02/jarvis-phone , 설치 주소 복사 버튼을 한 단위로 보여주고 기능 카드 사이에 끼우지 마. 관제 디자인은 자비스 쇼케이스 실물 팔레트 그대로야: 베이지 단색 금지, 색 위계 필수. 밝게 --bg:#fbf8f3, --bg-card:rgba(255,255,255,.9), --accent:#ea580c, --accent-2:#f59e0b, --shadow:0 14px 36px rgba(15,23,42,.08), radius 18px. 어둡게 --bg:#0c0e14, --bg-card:rgba(22,27,40,.82), --accent:#ff7a3d, --accent-2:#ffb347. 배경 글로우 오브 3개(주황 #ff7a3d·파랑 #3b82f6·보라 #a855f7, blur(95px), 밝게 opacity .16/어둡게 .22), 카드 blur(14px)+그림자, 섹션별 칩/액센트 색 순환, 상태 카드 히어로(accent 그라데이션 바+큰 제목), 온라인 초록 #10b981, 확인 실패 회색+주황 경고, 주 버튼 accent 그라데이션. 암흑 HUD는 금지야. 스킨은 밝은 종이가 기본이고, 맨 위 제목 줄 오른쪽에 [🌙 어둡게] 토글 버튼 하나를 둬서 누르면 어두운 스킨으로 바뀌고 버튼은 [☀️ 밝게]가 되게 해줘. 다시 누르면 밝게 돌아오고, 고른 스킨은 공간 상태에 저장해 다시 열어도 유지해줘. 양쪽 모두 카드·버튼·글자 대비가 읽히게 해줘. PC 파일서버 카드가 별도로 승인돼 있을 때만 이름은 dufs가 아니라 PC 웹다브로 표시해줘. 관제 최하단 맨 마지막에는 제작자 초대코드 카드도 넣어줘: "🎁 잘 쓰고 계신가요? 제작자 초대코드를 등록해 주시면 제작에 큰 힘이 돼요 💕 초대코드 등록하면 10억 토큰을 받을 수 있어요." 코드 TGT4YH와 복사 버튼을 한 단위로 보여주고 기능 카드 사이에 끼우지 마.
 4) 내 VM 릴레이에서 POST /pair/new 에 relay_url을 넣어 pairing_link를 발급해 이 채팅과 공간에
    탭 가능한 링크+복사 가능한 코드블록으로 보여줘. 내가 링크를 탭하거나 복사해서 냥손 버튼 한 번으로
    연결할게. URL과 코드를 따로 입력하게 하지 마. 링크는 10분·1회용이고, 관제판에는 유효기간 카운트다운을 보여줘. 활성화 안 된 채 만료되면 링크·코드·버튼·QR을 아예 지우고 다시 발급받게 해줘.
@@ -65,7 +65,7 @@ E2E도 처음에 말해줘: 작업·결과·snapshot은 페어링 비밀 기반 
 
 연결 후 첫 명령 예시는 Muse에게 “메모장 열어서 안녕 써줘”라고 말해보는 것입니다. 메모장을 여는 승인 탭과 화면 읽기로 연결을 확인한 뒤, 텍스트 입력 액션(`type`)으로 “안녕”까지 실제로 써집니다. 비밀번호 칸에는 입력하지 않습니다.
 
-직접 설치하려면 [`docs/install.html`](docs/install.html) 안내를 따라 APK([`docs/nyangson-0.11.37.apk`](docs/nyangson-0.11.37.apk), 버전·SHA-256은 [`docs/MANIFEST.json`](docs/MANIFEST.json))를 받으면 됩니다. 안드로이드 8 이상(minSdk 26) 전용입니다.
+직접 설치하려면 [`docs/install.html`](docs/install.html) 안내를 따라 APK([`docs/nyangson-0.11.38.apk`](docs/nyangson-0.11.38.apk), 버전·SHA-256은 [`docs/MANIFEST.json`](docs/MANIFEST.json))를 받으면 됩니다. 안드로이드 8 이상(minSdk 26) 전용입니다.
 
 ## 구조 — 뇌 / 관제판 / 손 / 신경
 
@@ -206,7 +206,7 @@ API 요약 (자세한 내용은 [`relay/README.md`](relay/README.md)):
 
 - **자체 업데이트·앱 버전 자동 확인**: Muse가 신경 쓰지 않아도 최신으로 붙습니다. 릴레이는 부팅 20초 뒤와 6시간마다 MANIFEST를 확인해 더 새 버전·같은 프로토콜 메이저·SHA-256 검증·실행 검사 통과·작업 큐가 비었을 때만 백업 후 스스로 교체·재시작합니다(실패하면 옛 파일 그대로, `RELAY_AUTOUPDATE=0`으로 끔). 냥손은 업데이트 후 실행·앱 열기·메인 화면 [▶ 냥손 활성화 · 관제에 알리기] 터치·접근성 켜짐/꺼짐 때 `POST /hello` 광고 패킷을 스스로 보내고, 관제 상태 카드는 열 때와 보이는 동안 30초마다 공간 백엔드가 관리자 토큰으로 로컬 릴레이(127.0.0.1)를 조회한 상태(공개 health 직접 조회 금지) `device_summary`+MANIFEST를 다시 읽어 지금 값을 보여주며, 보고된 실제 설치 앱 버전을 MANIFEST `apk_version`과 자동 대조해 옛것일 때만 다운로드 버튼을 펼칩니다(설치 확인은 본인). 공개 프록시 허용목록에는 `POST /hello`(기기 토큰)와 `GET /identity`(신원 증명, 토큰 없음)를 열고 `pair/new`·`status`는 열지 않습니다. 폰은 토큰을 보내기 전에 GET /identity 신원 증명(HMAC)을 확인해 터널 주소가 재활용된 가짜 릴레이에 토큰을 주지 않고, 랑데부 비콘은 v3(페어링별 비밀 분리, relay_data와 별도 0600 비밀 파일)만 받는다. 공개 프록시 허용목록에 GET /identity(토큰 없음)도 연다. 비밀 파일(relay_data.json.secrets.json)은 백업·VM 복구 시 relay_data와 함께 챙긴다. 조회 실패 시 옛 기록값을 현재값처럼 표시하지 않고 제목을 반드시 '○ 확인 실패 · 폰이름'으로 바꾸며("온라인" 단어 금지), 버전 ✓를 전부 제거하고 버전·온라인은 흐리게, 점은 회색으로, '마지막 기록 시각 · 지금 확인 실패'를 주황 경고 칩으로 분리 표시합니다. 자동 업데이트가 없는 옛 릴레이(0.10.3 이하)는 `bootstrap_relay.py`(고정 출처 다운로드 후 서명 검증된 MANIFEST bootstrap_sha256와 SHA-256 일치 시에만 실행, 실패 시 실행 금지) 실행으로 끌어올리며, 설치·업데이트 완료는 health `relay_version`이 MANIFEST와 일치하고 랑데부 비콘이 현재 공개 주소로 송출됐을 때만 선언합니다.
 - **관제 메뉴 안내는 필요할 때만 업데이트합니다.** 공간 갱신 안내는 `space_version`이 다를 때만 띄웁니다. APK나 릴레이만 바뀌었으면 기존 공간은 그대로 둡니다. 안내가 실제로 바뀐 경우에만 설계도의 "기존 공간 갱신 절차" 복사 문구를 자기 Muse에게 보내 갱신하고, 갱신 뒤 공간 안내 버전을 상태 카드에 표시합니다.
-- **속도 규칙 동기화**: 공간 작업 규칙에 `search`/`tap_best`/`scroll_find_tap`/`wait_package`, batch observe=diff+expect 신호, 결과·체크포인트 롱폴링(`?timeout=10`/`?timeout=5`)을 박아, 손·릴레이 속도판을 공간이 실제로 쓰게 합니다.
+- **속도 규칙 동기화**: 공간 작업 규칙에 `search`/`tap_best`/`scroll_find_tap`/`scroll_find`/`scroll_find_toggle`/`wait_package`, batch observe=diff+expect 신호, 결과·체크포인트 롱폴링(`?timeout=10`/`?timeout=5`)을 박아, 손·릴레이 속도판을 공간이 실제로 쓰게 합니다.
 
 ## 버전 분리 — 바뀐 것만 올린다
 
@@ -239,8 +239,8 @@ Gradle 없이 수동 빌드합니다. JDK와 Android SDK(build-tools, platforms)
 ```bash
 cd android
 ./build.sh
-# 출력: ../dist/nyangson-0.11.37.apk
-#       ../docs/nyangson-0.11.37.apk 복사 (GitHub Pages에서 바로 받게)
+# 출력: ../dist/nyangson-0.11.38.apk
+#       ../docs/nyangson-0.11.38.apk 복사 (GitHub Pages에서 바로 받게)
 #       ../docs/MANIFEST.json sha256 갱신
 ```
 
@@ -253,12 +253,12 @@ cd android
 배포본을 설치하기 전에 최소한 아래를 대조합니다.
 
 ```bash
-python3 tools/verify_apk.py docs/nyangson-0.11.37.apk --manifest docs/MANIFEST.json
+python3 tools/verify_apk.py docs/nyangson-0.11.38.apk --manifest docs/MANIFEST.json
 # 소스를 다시 빌드했다면 배포본과 내용 해시 비교(서명 파일·zip 타임스탬프 제외)
-python3 tools/verify_apk.py docs/nyangson-0.11.37.apk --manifest docs/MANIFEST.json --compare dist/nyangson-0.11.37.apk
-apksigner verify --print-certs docs/nyangson-0.11.37.apk
-aapt2 dump badging docs/nyangson-0.11.37.apk
-aapt2 dump permissions docs/nyangson-0.11.37.apk
+python3 tools/verify_apk.py docs/nyangson-0.11.38.apk --manifest docs/MANIFEST.json --compare dist/nyangson-0.11.38.apk
+apksigner verify --print-certs docs/nyangson-0.11.38.apk
+aapt2 dump badging docs/nyangson-0.11.38.apk
+aapt2 dump permissions docs/nyangson-0.11.38.apk
 ```
 
 MANIFEST 서명 공개키 지문(별도 게시): RSA-3072, 공개키 DER SHA256 `25528c1463c93d5620cc378aa59ec54338780c44fd97060206018412a1dcdb1e`. 설치 페이지에도 같은 지문이 게시돼 있습니다. 해시만으로는 같은 출처에서 MANIFEST와 APK가 함께 변조된 경우를 막지 못하므로, 먼저 MANIFEST 서명을 이 지문의 공개키로 검증하고 그다음 해시를 대조하세요.
@@ -280,7 +280,7 @@ MANIFEST 서명 공개키 지문(별도 게시): RSA-3072, 공개키 DER SHA256 
 
 관제 공간/Muse는 기억이나 옛 프롬프트로 기능을 추측하지 않는다. 작업 전
 관리자 토큰으로 로컬 릴레이(127.0.0.1)를 조회하면 `capabilities`에(공개 health에는 상세 없음) 실제 제공 기능이 전부 들어 있다:
-화면 액션(snapshot 모드·screenshot 캡쳐·tap·type 직접입력·search 한큐·tap_best/scroll_find_tap
+화면 액션(snapshot 모드·screenshot 캡쳐·tap·type 직접입력·search 한큐·tap_best/scroll_find_tap/scroll_find/scroll_find_toggle
 두 번째 큐·scroll·wait_text/wait_package 이벤트 대기·back/home·open_app·deep_link·
 batch 최대 50단계), 시스템 액션(wifi/bluetooth/dnd/volume/brightness/flashlight/
 youtube_play/notify/screen_off), 루틴(routine_create/list/delete/set_enabled/run+checkpoint),
@@ -288,7 +288,7 @@ youtube_play/notify/screen_off), 루틴(routine_create/list/delete/set_enabled/r
 외부 주소 adbd 연결·iOS 미지원. 캡쳐·소리 재생/듣기는 눈귀손 액션, page2 부스터는 아래 절).
 
 속도 규칙도 카탈로그 `speed_rules_for_muse`에 있다: 단계마다 snapshot 왕복 금지,
-batch 한큐+observe=diff+expect 신호, 검색 search, 후보 tap_best/scroll_find_tap,
+batch 한큐+observe=diff+expect 신호, 검색 search, 후보 tap_best/scroll_find_tap/scroll_find/scroll_find_toggle,
 고정 sleep 대신 이벤트 대기, 결과·체크포인트 롱폴링, 실패 지점부터 재개,
 elapsed_ms로 구간 확인. 공간 상태 카드에는 [기능 확인]으로 관리자 토큰 로컬 조회 capabilities를
 읽어 그룹별 액션 목록을 펼쳐 보여줄 수 있게 한다(평소엔 한 줄, 미사용 UI 무점유).
@@ -336,9 +336,16 @@ elapsed_ms로 구간 확인. 공간 상태 카드에는 [기능 확인]으로 �
   ④ snapshot 모드: full/compact/touchable/diff/summary, 우선순위 절단
   (포커스·입력·클릭·하단 버튼이 살아남음), touchable 목록(라벨·역할·좌표),
   generation/screen_hash/captured_at 동봉. 낡은 generation 탭은 거부한다.
-  ⑤ 두 번째 큐: tap_best/scroll_find_tap이 폰 안에서 후보를 점수 매겨
+  ⑤ 두 번째 큐: tap_best/scroll_find_tap/scroll_find/scroll_find_toggle이 폰 안에서 후보를 점수 매겨
   바로 누른다(편집칸·헤더·위험 라벨 제외, 전체 토큰·가격·평점·면적 가산).
-  스크롤 탐색도 폰 안에서 끝내고 화면이 안 바뀌면 멈춘다.
+  스크롤 탐색도 폰 안에서 끝낸다: 찾을 단어를 한 번 지정하면
+  scroll_find_tap(찾으면 탭)/scroll_find(탭 없이 화면 가운데 세우기)/
+  scroll_find_toggle(행 스위치 겨냥, state=on/off로 맞추고 검증,
+  이미 원하는 상태면 안 누름)이 기본 60·상한 120회 스크롤하며 찾고,
+  화면 서명이 안 바뀌면 끝 도달로 멈춰 반대 방향도 탐색한다(양방향 기본).
+  뇌가 스크롤-체크를 반복하지 않는다. 앱+질의별 위치(방향·스크롤 횟수)를
+  폰이 기억해 다음엔 그 근처까지 빠르게 감으므로 연습할수록 빨라진다
+  (memory=false로 끔, 양쪽 끝까지 없으면 낡은 기억 삭제).
   ⑥ 검색 한큐: search 액션이 잔제를 교체 입력으로 지우고(재클릭 없음)
   IME 엔터/검색 버튼으로 제출까지 한 호출에서 끝낸다. 같은 입력칸 연속
   입력은 노드 캐시를 재사용한다.

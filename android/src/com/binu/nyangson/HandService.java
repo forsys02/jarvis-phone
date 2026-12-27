@@ -1913,7 +1913,19 @@ public class HandService extends AccessibilityService {
         return out;
     }
 
-    JSONObject tapBest(String query) throws Exception {
+    private static final class Found {
+        AccessibilityNodeInfo node;
+        String label = "";
+        Rect bounds;
+        int score;
+    }
+
+    /**
+     * 후보 탐색 공통부. rowMode=false는 tapBest 기존 규칙(넓은 카드·가격
+     * 신호 포함), true는 설정 목록 행 규칙(라벨 정확 일치 우대, 짧은
+     * 라벨 우대)이다. 못 찾으면 null, 위험/민감/자기 화면은 예외.
+     */
+    private Found findCandidate(String query, boolean rowMode) throws Exception {
         if (query == null || query.trim().isEmpty()) {
             throw new IllegalArgumentException("query required");
         }
@@ -1934,26 +1946,32 @@ public class HandService extends AccessibilityService {
         try {
             Rect rootBounds = new Rect();
             root.getBoundsInScreen(rootBounds);
-            int headerCut = rootBounds.top + Math.max(80, rootBounds.height() / 10);
-            AccessibilityNodeInfo best = null;
-            String bestLabel = "";
-            Rect bestBounds = null;
-            int bestScore = Integer.MIN_VALUE;
+            int headerCut = rootBounds.top + Math.max(80,
+                    rootBounds.height() / (rowMode ? 12 : 10));
+            Found best = null;
             ArrayDeque<AccessibilityNodeInfo> queue = new ArrayDeque<>();
             queue.add(AccessibilityNodeInfo.obtain(root));
-            while (!queue.isEmpty()) {
+            int visited = 0;
+            while (!queue.isEmpty() && visited < 3000) {
                 AccessibilityNodeInfo n = queue.poll();
+                visited++;
                 Rect b = new Rect();
                 n.getBoundsInScreen(b);
                 String text = n.isPassword() ? "" : str(n.getText());
                 String desc = str(n.getContentDescription());
                 String label = text.isEmpty() ? desc : text;
+                boolean labelHit = text.contains(key) || desc.contains(key);
+                // 설정 목록 행은 라벨 노드 자체가 좁다(wrap_content).
+                // 라벨이 맞으면 좁아도 후보로 받고, bounds는 클릭 가능한
+                // 행 조상으로 넓힌다. 카드 모드 가격 신호 후보만 넓은
+                // 노드로 제한한다.
                 boolean candidate = !n.isPassword() && !isEditable(n) && n.isEnabled()
-                        && b.width() > rootBounds.width() / 4 && b.height() > 0
+                        && n.isVisibleToUser()
+                        && b.width() > 40 && b.height() > 0
+                        && (labelHit || b.width() > rootBounds.width() / 4)
                         && b.top >= headerCut
-                        && (text.contains(key) || desc.contains(key)
-                                || (hasPriceSignal(text + " " + desc)
-                                        && anyToken(text + " " + desc, tokens)))
+                        && (labelHit || (!rowMode && hasPriceSignal(text + " " + desc)
+                                && anyToken(text + " " + desc, tokens)))
                         && !isDangerous(label) && !isDangerous(desc)
                         && tapDangerLabel(n, true) == null;
                 if (candidate) {
@@ -1963,19 +1981,29 @@ public class HandService extends AccessibilityService {
                         if (!text.contains(t) && !desc.contains(t)) all = false;
                     }
                     if (all) score += 40;
-                    if (text.equals(query.trim()) || desc.equals(query.trim())) score += 30;
+                    boolean exact = text.equals(query.trim())
+                            || desc.equals(query.trim());
+                    if (exact) score += rowMode ? 80 : 30;
+                    if (rowMode) {
+                        // 행 라벨이 질의와 가까울수록 우대: 설명 문장 속
+                        // 언급보다 항목 이름 자체를 잡는다.
+                        score -= Math.min(40, Math.abs(label.length()
+                                - query.trim().length()));
+                    }
                     if (hasPriceSignal(text + " " + desc)) score += 15;
                     if ((text + desc).contains("★") || (text + desc).contains("리뷰")
                             || (text + desc).contains("평점")) score += 8;
                     if (n.isClickable()) score += 20;
+                    if (n.isCheckable()) score += 10;
                     score += (int) Math.min(20, (long) b.width() * b.height() / 100_000L);
                     score -= Math.max(0, b.top - headerCut) / 60; // 위쪽 결과 우선
-                    if (score > bestScore) {
-                        if (best != null) best.recycle();
-                        best = AccessibilityNodeInfo.obtain(n);
-                        bestLabel = label;
-                        bestBounds = new Rect(b);
-                        bestScore = score;
+                    if (best == null || score > best.score) {
+                        if (best != null) best.node.recycle();
+                        best = new Found();
+                        best.node = AccessibilityNodeInfo.obtain(n);
+                        best.label = label;
+                        best.bounds = rowBoundsOf(n, b, rootBounds);
+                        best.score = score;
                     }
                 }
                 for (int i = 0; i < n.getChildCount(); i++) {
@@ -1984,35 +2012,73 @@ public class HandService extends AccessibilityService {
                 }
                 n.recycle();
             }
-            if (best == null) throw new IllegalStateException("not_found: " + key);
-            if (isConfirmationLabel(bestLabel)) {
-                String context = confirmationDangerContext(root);
-                if (context != null) {
-                    best.recycle();
-                    throw new SecurityException(
-                            "danger_guard_confirmation_context: " + context);
-                }
-            }
-            String method = clickNodeOrAncestor(best);
-            best.recycle();
-            boolean clicked = method != null;
-            if (!clicked) {
-                clicked = dispatchTap(bestBounds.centerX(), bestBounds.centerY());
-                method = "gesture";
-            }
-            if (!clicked) throw new IllegalStateException("tap_failed: " + query);
-            JSONObject out = new JSONObject();
-            out.put("tapped_text", maskSensitive(bestLabel));
-            out.put("x", bestBounds.centerX());
-            out.put("y", bestBounds.centerY());
-            out.put("score", bestScore);
-            out.put("method", method);
-            out.put("generation", generation.get());
-            out.put("ok", true);
-            return out;
+            while (!queue.isEmpty()) queue.poll().recycle();
+            return best;
         } finally {
             root.recycle();
         }
+    }
+
+    /** 라벨 노드의 행 bounds: 클릭 가능한 넓은 조상이 있으면 그걸 쓴다. */
+    private Rect rowBoundsOf(AccessibilityNodeInfo node, Rect own,
+                             Rect rootBounds) {
+        AccessibilityNodeInfo cur = node.getParent();
+        for (int depth = 0; depth < 4 && cur != null; depth++) {
+            Rect b = new Rect();
+            cur.getBoundsInScreen(b);
+            if (cur.isClickable() && b.width() > rootBounds.width() / 2
+                    && b.height() > 0 && b.height() < rootBounds.height() / 3
+                    && b.top <= own.top && b.bottom >= own.bottom) {
+                cur.recycle();
+                return b;
+            }
+            AccessibilityNodeInfo parent = cur.getParent();
+            cur.recycle();
+            cur = parent;
+        }
+        if (cur != null) cur.recycle();
+        return new Rect(own);
+    }
+
+    JSONObject tapBest(String query) throws Exception {
+        Found best = findCandidate(query, false);
+        if (best == null) {
+            String[] tokens = query.trim().split("\\s+");
+            String key = tokens[0];
+            for (String t : tokens) if (t.length() > key.length()) key = t;
+            throw new IllegalStateException("not_found: " + key);
+        }
+        return tapFound(best, query);
+    }
+
+    private JSONObject tapFound(Found best, String query) throws Exception {
+        if (isConfirmationLabel(best.label)) {
+            AccessibilityNodeInfo root = getRootInActiveWindow();
+            String context = root == null ? null : confirmationDangerContext(root);
+            if (root != null) root.recycle();
+            if (context != null) {
+                best.node.recycle();
+                throw new SecurityException(
+                        "danger_guard_confirmation_context: " + context);
+            }
+        }
+        String method = clickNodeOrAncestor(best.node);
+        best.node.recycle();
+        boolean clicked = method != null;
+        if (!clicked) {
+            clicked = dispatchTap(best.bounds.centerX(), best.bounds.centerY());
+            method = "gesture";
+        }
+        if (!clicked) throw new IllegalStateException("tap_failed: " + query);
+        JSONObject out = new JSONObject();
+        out.put("tapped_text", maskSensitive(best.label));
+        out.put("x", best.bounds.centerX());
+        out.put("y", best.bounds.centerY());
+        out.put("score", best.score);
+        out.put("method", method);
+        out.put("generation", generation.get());
+        out.put("ok", true);
+        return out;
     }
 
     private static boolean hasPriceSignal(String s) {
@@ -2024,36 +2090,473 @@ public class HandService extends AccessibilityService {
         return false;
     }
 
+    /** 끝 도달 감지용 화면 서명: 보이는 라벨+위치 해시. */
+    private int screenSignature() {
+        AccessibilityNodeInfo root = getRootInActiveWindow();
+        if (root == null) return 0;
+        StringBuilder sb = new StringBuilder();
+        ArrayDeque<AccessibilityNodeInfo> queue = new ArrayDeque<>();
+        queue.add(root);
+        int visited = 0;
+        while (!queue.isEmpty() && visited < 800) {
+            AccessibilityNodeInfo n = queue.poll();
+            visited++;
+            if (n.isVisibleToUser() && !n.isPassword()) {
+                String label = str(n.getText());
+                if (label.isEmpty()) label = str(n.getContentDescription());
+                if (!label.isEmpty()) {
+                    Rect b = new Rect();
+                    n.getBoundsInScreen(b);
+                    sb.append(label).append('@').append(b.top)
+                            .append(',').append(b.left).append(';');
+                }
+            }
+            for (int i = 0; i < n.getChildCount(); i++) {
+                AccessibilityNodeInfo child = n.getChild(i);
+                if (child != null) queue.add(child);
+            }
+            n.recycle();
+        }
+        while (!queue.isEmpty()) queue.poll().recycle();
+        return sb.toString().hashCode();
+    }
+
+    // ---- 스크롤 위치 기억 (연습으로 빨라지기) ---------------------------
+    // 앱+질의별로 "어느 방향으로 몇 번 스크롤하면 나오는지"를 기억한다.
+    // 다음 실행은 기억한 횟수-1까지 빠르게 감으며(짧은 안정화 대기)
+    // 매 단계 후보를 확인하므로 지나치지 않고, 실제 횟수로 기억을
+    // 다듬는다(EMA). 양쪽 끝까지 가도 없으면 낡은 기억을 지운다.
+    private static final String SCROLL_MEMORY_PREFS = "nyangson_scroll_memory";
+    private static final int SCROLL_MEMORY_MAX = 200;
+
+    private JSONObject scrollMemoryLoad(String pkg, String query) {
+        try {
+            String raw = getSharedPreferences(SCROLL_MEMORY_PREFS, MODE_PRIVATE)
+                    .getString("entries_json", "{}");
+            JSONObject all = new JSONObject(raw);
+            return all.optJSONObject(scrollMemoryKey(pkg, query));
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private static String scrollMemoryKey(String pkg, String query) {
+        return (pkg == null ? "" : pkg) + "|"
+                + query.trim().toLowerCase(Locale.ROOT);
+    }
+
+    private void scrollMemorySave(String pkg, String query, String direction,
+                                  int scrolls, String label) {
+        try {
+            android.content.SharedPreferences prefs =
+                    getSharedPreferences(SCROLL_MEMORY_PREFS, MODE_PRIVATE);
+            JSONObject all = new JSONObject(prefs.getString("entries_json", "{}"));
+            String key = scrollMemoryKey(pkg, query);
+            JSONObject old = all.optJSONObject(key);
+            int learned = scrolls;
+            int hits = 1;
+            if (old != null) {
+                learned = (int) Math.round(old.optInt("scrolls", scrolls) * 0.5
+                        + scrolls * 0.5);
+                hits = old.optInt("hits", 0) + 1;
+            }
+            JSONObject entry = new JSONObject();
+            entry.put("direction", direction);
+            entry.put("scrolls", learned);
+            entry.put("hits", hits);
+            entry.put("label", maskSensitive(label));
+            entry.put("ts", System.currentTimeMillis());
+            all.put(key, entry);
+            if (all.length() > SCROLL_MEMORY_MAX) {
+                // 가장 오래된 항목부터 정리
+                java.util.List<String> keys = new ArrayList<>();
+                java.util.Iterator<String> it = all.keys();
+                while (it.hasNext()) keys.add(it.next());
+                Collections.sort(keys, (a, b) -> Long.compare(
+                        all.optJSONObject(a) == null ? 0
+                                : all.optJSONObject(a).optLong("ts", 0),
+                        all.optJSONObject(b) == null ? 0
+                                : all.optJSONObject(b).optLong("ts", 0)));
+                for (int i = 0; i < keys.size() - SCROLL_MEMORY_MAX; i++) {
+                    all.remove(keys.get(i));
+                }
+            }
+            prefs.edit().putString("entries_json", all.toString()).apply();
+        } catch (Exception ignored) {}
+    }
+
+    private void scrollMemoryForget(String pkg, String query) {
+        try {
+            android.content.SharedPreferences prefs =
+                    getSharedPreferences(SCROLL_MEMORY_PREFS, MODE_PRIVATE);
+            JSONObject all = new JSONObject(prefs.getString("entries_json", "{}"));
+            if (all.remove(scrollMemoryKey(pkg, query)) != null) {
+                prefs.edit().putString("entries_json", all.toString()).apply();
+            }
+        } catch (Exception ignored) {}
+    }
+
+    private static String oppositeDirection(String dir) {
+        if ("down".equals(dir)) return "up";
+        if ("up".equals(dir)) return "down";
+        if ("right".equals(dir)) return "left";
+        return "right";
+    }
+
     /**
-     * 스크롤 탐색을 폰 안에서 끝낸다: 후보 점수 탭 시도 → 없으면 스크롤 →
-     * 이벤트로 화면 변화 확인 → 재시도. Muse 왕복 없이 최대 maxScrolls회.
-     * 화면이 더 안 바뀌면(끝 도달) 즉시 멈춘다. 실패해도 재탭하지 않는다.
+     * 스크롤 탐색을 폰 안에서 끝낸다. 찾을 단어를 한 번 지정하면
+     * 후보 확인→스크롤을 폰이 반복하고 뇌는 왕복하지 않는다.
+     * mode=tap: 찾으면 탭(기존 scroll_find_tap).
+     * mode=locate: 탭 없이 화면 가운데로 세워만 둔다(사람이 바로 켤 수 있게).
+     * mode=toggle: 행의 스위치 자체를 겨냥해 desiredState(on/off/빈값=반전)
+     *   로 맞추고 상태 변화를 검증한다. 이미 원하는 상태면 누르지 않는다.
+     * bothWays면 한쪽 끝(화면 서명 불변) 도달 후 반대 방향도 탐색한다.
+     * 위치 기억이 있으면 그 방향·횟수를 먼저 빠르게 감는다.
      */
-    JSONObject scrollFindTap(String query, int maxScrolls, String direction)
-            throws Exception {
-        int cap = Math.max(0, Math.min(maxScrolls, 20));
+    JSONObject scrollFind(String query, int maxScrolls, String direction,
+                          String mode, boolean bothWays, String desiredState,
+                          boolean useMemory) throws Exception {
+        int cap = Math.max(0, Math.min(maxScrolls, 120));
         String dir = direction == null || direction.trim().isEmpty()
-                ? "down" : direction.trim();
+                ? "down" : direction.trim().toLowerCase(Locale.ROOT);
+        if (!dir.equals("down") && !dir.equals("up")
+                && !dir.equals("left") && !dir.equals("right")) {
+            throw new IllegalArgumentException("bad_direction: " + direction);
+        }
+        String md = mode == null || mode.trim().isEmpty()
+                ? "tap" : mode.trim().toLowerCase(Locale.ROOT);
+        if (!md.equals("tap") && !md.equals("locate") && !md.equals("toggle")) {
+            throw new IllegalArgumentException("bad_mode: " + mode);
+        }
+        String want = desiredState == null ? ""
+                : desiredState.trim().toLowerCase(Locale.ROOT);
+        if (!want.isEmpty() && !want.equals("on") && !want.equals("off")) {
+            throw new IllegalArgumentException("bad_state: " + desiredState);
+        }
+        if (query == null || query.trim().isEmpty()) {
+            throw new IllegalArgumentException("query required");
+        }
+        if (isDangerous(query)) throw new SecurityException("danger_guard: " + query);
+        String pkg = currentPackage();
+        JSONObject memory = useMemory ? scrollMemoryLoad(pkg, query) : null;
+        String primary = dir;
+        int memoryScrolls = -1;
+        int memoryHits = 0;
+        if (memory != null) {
+            String memDir = memory.optString("direction", dir);
+            if (bothWays || memDir.equals(dir)) {
+                primary = memDir;
+                memoryScrolls = memory.optInt("scrolls", -1);
+                memoryHits = memory.optInt("hits", 0);
+            } else {
+                memory = null;
+            }
+        }
+        java.util.List<String> phases = new ArrayList<>();
+        phases.add(primary);
+        if (bothWays) phases.add(oppositeDirection(primary));
         long started = System.currentTimeMillis();
-        for (int attempt = 0; attempt <= cap; attempt++) {
-            try {
-                JSONObject tapped = tapBest(query);
-                tapped.put("scrolls", attempt);
-                tapped.put("elapsed_ms", System.currentTimeMillis() - started);
-                return tapped;
-            } catch (IllegalStateException e) {
-                if (e.getMessage() == null || !e.getMessage().startsWith("not_found")) {
+        int scrollsTotal = 0;
+        boolean endReached = false;
+        for (int phase = 0; phase < phases.size(); phase++) {
+            String phaseDir = phases.get(phase);
+            int phaseScrolls = 0;
+            int fastUntil = (phase == 0 && memoryScrolls > 0)
+                    ? memoryScrolls - 1 : 0;
+            while (true) {
+                Found found = findCandidate(query, !"tap".equals(md));
+                if (found != null) {
+                    JSONObject out = handleScrollFound(found, query, md, want);
+                    out.put("mode", md);
+                    out.put("query", query.trim());
+                    out.put("scrolls", scrollsTotal);
+                    out.put("direction_used", phaseDir);
+                    out.put("end_reached", endReached);
+                    out.put("memory_used", memory != null);
+                    if (memoryScrolls >= 0) {
+                        out.put("memory_scrolls", memoryScrolls);
+                        out.put("memory_hits", memoryHits);
+                    }
+                    out.put("elapsed_ms", System.currentTimeMillis() - started);
+                    if (useMemory) {
+                        scrollMemorySave(pkg, query, phaseDir, phaseScrolls,
+                                out.optString("found_text",
+                                        out.optString("tapped_text", "")));
+                        out.put("learned_scrolls", phaseScrolls);
+                    }
+                    return out;
+                }
+                if (scrollsTotal >= cap) break;
+                int sigBefore = screenSignature();
+                long genBefore = generation.get();
+                boolean fast = phaseScrolls < fastUntil;
+                try {
+                    // 중첩 스크롤에서는 노드 스크롤이 목록을 못 움직이는
+                    // 경우가 있어(설정 앱 목록 실측) 스와이프를 먼저 쓴다.
+                    // 안 움직이면 아래에서 검증 노드 스크롤로 재시도한다.
+                    swipeScroll(phaseDir, fast);
+                } catch (IllegalStateException e) {
+                    if (e.getMessage() != null
+                            && e.getMessage().startsWith("scroll_failed")) {
+                        endReached = true;
+                        break;
+                    }
                     throw e;
                 }
-                if (attempt == cap) break;
+                scrollsTotal++;
+                phaseScrolls++;
+                awaitQuiet(genBefore, fast ? 140 : 700, fast ? 15 : 60);
+                if (screenSignature() == sigBefore) {
+                    // 애니메이션 지연 오판 방지: 한 번 더 기다려 확인한다.
+                    awaitQuiet(generation.get(), 300, 40);
+                    if (screenSignature() == sigBefore) {
+                        // 안 움직였으면 스와이프 한 번 더(끝 도달 오판 방지).
+                        // 노드 스크롤 재시도는 페이지 점프로 항목을
+                        // 건너뛸 수 있어 쓰지 않는다.
+                        try {
+                            long gen2 = generation.get();
+                            swipeScroll(phaseDir, false);
+                            awaitQuiet(gen2, 500, 50);
+                        } catch (IllegalStateException e) {
+                            if (e.getMessage() != null && e.getMessage()
+                                    .startsWith("scroll_failed")) {
+                                endReached = true;
+                                break;
+                            }
+                            throw e;
+                        }
+                    }
+                    if (screenSignature() == sigBefore) {
+                        endReached = true;
+                        break;
+                    }
+                }
             }
-            long before = generation.get();
-            scroll(dir, "");
-            // 고정 대기 금지: 스크롤 이벤트가 오면 바로, 안 오면 짧게 끊는다.
-            awaitQuiet(before, 700, 60);
+            if (scrollsTotal >= cap) break;
         }
-        throw new IllegalStateException("scroll_find_not_found: " + query
-                + " (scrolls=" + cap + ")");
+        if (useMemory && endReached) scrollMemoryForget(pkg, query);
+        throw new IllegalStateException("scroll_find_not_found: " + query.trim()
+                + " (scrolls=" + scrollsTotal + ", end_reached=" + endReached
+                + ", directions=" + phases + ")");
+    }
+
+    /** 스크롤 찾기 전용 스와이프 스크롤. 중첩 목록에서도 실제로 움직인다. */
+    private void swipeScroll(String dir, boolean fast) throws Exception {
+        android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+        int cx = dm.widthPixels / 2, cy = dm.heightPixels / 2;
+        // 이동 거리 0.48화면: 착지 화면이 겹쳐 항목을 건너뛰지 않는다.
+        // 페이지 단위 노드 스크롤은 착지 사이 항목을 놓칠 수 있다(실측).
+        int dx = (int) (dm.widthPixels * 0.24);
+        int dy = (int) (dm.heightPixels * 0.24);
+        int x1 = cx, y1 = cy, x2 = cx, y2 = cy;
+        if ("down".equals(dir)) { y1 = cy + dy; y2 = cy - dy; }
+        else if ("up".equals(dir)) { y1 = cy - dy; y2 = cy + dy; }
+        else if ("right".equals(dir)) { x1 = cx + dx; x2 = cx - dx; }
+        else { x1 = cx - dx; x2 = cx + dx; }
+        if (!dispatchSwipe(x1, y1, x2, y2, fast ? 120 : 200)) {
+            throw new IllegalStateException("scroll_failed: " + dir);
+        }
+    }
+
+    JSONObject scrollFindTap(String query, int maxScrolls, String direction)
+            throws Exception {
+        return scrollFind(query, maxScrolls, direction, "tap", true, "", true);
+    }
+
+    private JSONObject handleScrollFound(Found found, String query, String mode,
+                                         String want) throws Exception {
+        if ("tap".equals(mode)) {
+            JSONObject out = tapFound(found, query);
+            out.put("found_text", out.optString("tapped_text", ""));
+            return out;
+        }
+        if ("locate".equals(mode)) return locateFound(found, query);
+        return toggleFound(found, query, want);
+    }
+
+    /** 탭 없이 항목을 화면 가운데 밴드로 세운다. */
+    private JSONObject locateFound(Found found, String query) throws Exception {
+        android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+        int screenH = dm.heightPixels;
+        int centerY = found.bounds.centerY();
+        boolean centered = centerY > screenH * 0.3 && centerY < screenH * 0.7;
+        boolean adjusted = false;
+        if (!centered && screenH > 0) {
+            int dy = centerY - screenH / 2;
+            dy = Math.max(-screenH * 2 / 5, Math.min(screenH * 2 / 5, dy));
+            if (Math.abs(dy) > screenH / 10) {
+                int cx = dm.widthPixels / 2;
+                int cy = screenH / 2;
+                long genBefore = generation.get();
+                // 콘텐츠를 -dy만큼 움직여 항목 중심을 화면 중심으로.
+                if (dispatchSwipe(cx, cy + dy / 2, cx, cy - dy / 2)) {
+                    adjusted = true;
+                    awaitQuiet(genBefore, 700, 60);
+                    Found again = findCandidate(query, true);
+                    if (again != null) {
+                        found.node.recycle();
+                        found = again;
+                        centerY = found.bounds.centerY();
+                        centered = centerY > screenH * 0.3
+                                && centerY < screenH * 0.7;
+                    }
+                }
+            }
+        }
+        JSONObject out = new JSONObject();
+        out.put("ok", true);
+        out.put("found_text", maskSensitive(found.label));
+        out.put("x", found.bounds.centerX());
+        out.put("y", found.bounds.centerY());
+        out.put("bounds", found.bounds.left + "," + found.bounds.top + ","
+                + found.bounds.right + "," + found.bounds.bottom);
+        out.put("score", found.score);
+        out.put("centered", centered);
+        out.put("adjusted", adjusted);
+        out.put("tapped", false);
+        out.put("generation", generation.get());
+        found.node.recycle();
+        return out;
+    }
+
+    /** 행과 같은 높이 밴드의 checkable 스위치를 찾는다. 호출자 recycle. */
+    private AccessibilityNodeInfo findRowSwitch(Rect rowBounds) {
+        AccessibilityNodeInfo root = getRootInActiveWindow();
+        if (root == null) return null;
+        Rect rootBounds = new Rect();
+        root.getBoundsInScreen(rootBounds);
+        int band = Math.max(rowBounds.height(), 80);
+        AccessibilityNodeInfo best = null;
+        Rect bestBounds = null;
+        long bestCost = Long.MAX_VALUE;
+        ArrayDeque<AccessibilityNodeInfo> queue = new ArrayDeque<>();
+        queue.add(root);
+        int visited = 0;
+        while (!queue.isEmpty() && visited < 3000) {
+            AccessibilityNodeInfo n = queue.poll();
+            visited++;
+            Rect b = new Rect();
+            n.getBoundsInScreen(b);
+            if (n.isCheckable() && n.isEnabled() && n.isVisibleToUser()
+                    && !n.isPassword()
+                    && b.width() > 0 && b.width() < rootBounds.width() * 3 / 5
+                    && Math.abs(b.centerY() - rowBounds.centerY()) <= band) {
+                String cls = str(n.getClassName());
+                long cost = Math.abs(b.centerY() - rowBounds.centerY()) * 4L
+                        - b.centerX() / 10L
+                        - (cls.contains("Switch") || cls.contains("Toggle")
+                                ? 200 : 0);
+                if (cost < bestCost) {
+                    if (best != null) best.recycle();
+                    best = AccessibilityNodeInfo.obtain(n);
+                    bestBounds = new Rect(b);
+                    bestCost = cost;
+                }
+            }
+            for (int i = 0; i < n.getChildCount(); i++) {
+                AccessibilityNodeInfo child = n.getChild(i);
+                if (child != null) queue.add(child);
+            }
+            n.recycle();
+        }
+        while (!queue.isEmpty()) queue.poll().recycle();
+        return best;
+    }
+
+    /** 행 스위치 자체를 겨냥해 원하는 상태로 맞추고 검증한다. */
+    private JSONObject toggleFound(Found found, String query, String want)
+            throws Exception {
+        String label = found.label;
+        Rect rowBounds = new Rect(found.bounds);
+        AccessibilityNodeInfo sw = found.node.isCheckable()
+                ? AccessibilityNodeInfo.obtain(found.node)
+                : findRowSwitch(rowBounds);
+        found.node.recycle();
+        if (sw == null) {
+            throw new IllegalStateException("toggle_not_found: " + query.trim()
+                    + " (row=" + maskSensitive(label) + ")");
+        }
+        Rect swBounds = new Rect();
+        sw.getBoundsInScreen(swBounds);
+        boolean before = sw.isChecked();
+        boolean target = want.isEmpty() ? !before : "on".equals(want);
+        JSONObject out = new JSONObject();
+        out.put("found_text", maskSensitive(label));
+        out.put("x", swBounds.centerX());
+        out.put("y", swBounds.centerY());
+        out.put("switch_bounds", swBounds.left + "," + swBounds.top + ","
+                + swBounds.right + "," + swBounds.bottom);
+        out.put("state_before", before ? "on" : "off");
+        out.put("state_wanted", target ? "on" : "off");
+        if (before == target) {
+            sw.recycle();
+            out.put("ok", true);
+            out.put("changed", false);
+            out.put("verified", true);
+            out.put("state_after", before ? "on" : "off");
+            out.put("generation", generation.get());
+            return out;
+        }
+        String danger = tapDangerLabel(sw, true);
+        if (danger != null) {
+            sw.recycle();
+            throw new SecurityException("danger_guard: " + danger);
+        }
+        long genBefore = generation.get();
+        boolean clicked = sw.isClickable()
+                && sw.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+        String method = clicked ? "invoke" : null;
+        sw.recycle();
+        if (!clicked) {
+            String verdict = coordinateVerdict(swBounds.centerX(),
+                    swBounds.centerY());
+            if (verdict != null && verdict.startsWith("danger:")) {
+                throw new SecurityException(
+                        "danger_guard: " + verdict.substring(7));
+            }
+            clicked = dispatchTap(swBounds.centerX(), swBounds.centerY());
+            method = "gesture";
+        }
+        if (!clicked) {
+            throw new IllegalStateException("toggle_tap_failed: " + query.trim());
+        }
+        awaitQuiet(genBefore, 900, 60);
+        // 상태 검증: 같은 행 스위치를 다시 읽는다. 블루투스처럼 켜지는 데
+        // 시간이 걸리는 스위치는 반영까지 최대 2.5초 기다린다.
+        // 확인 못 하면 거짓 성공 금지.
+        Boolean after = null;
+        long verifyDeadline = System.currentTimeMillis() + 2500;
+        while (true) {
+            Found again = findCandidate(query, true);
+            after = null;
+            if (again != null) {
+                AccessibilityNodeInfo sw2 = again.node.isCheckable()
+                        ? AccessibilityNodeInfo.obtain(again.node)
+                        : findRowSwitch(again.bounds);
+                again.node.recycle();
+                if (sw2 != null) {
+                    after = sw2.isChecked();
+                    sw2.recycle();
+                }
+            }
+            if (after != null && after == target) break;
+            if (System.currentTimeMillis() >= verifyDeadline) break;
+            awaitQuiet(generation.get(), 300, 40);
+        }
+        out.put("method", method);
+        out.put("changed", true);
+        if (after == null || after != target) {
+            throw new IllegalStateException("toggle_state_not_reached: "
+                    + query.trim() + " (before=" + (before ? "on" : "off")
+                    + ", wanted=" + (target ? "on" : "off")
+                    + ", after=" + (after == null ? "unknown"
+                            : after ? "on" : "off") + ")");
+        }
+        out.put("ok", true);
+        out.put("verified", true);
+        out.put("state_after", after ? "on" : "off");
+        out.put("generation", generation.get());
+        return out;
     }
 
     /**
@@ -2537,6 +3040,16 @@ public class HandService extends AccessibilityService {
 
     /** direction: down/up/left/right. 스크롤 가능한 노드 액션 우선, 안 되면 스와이프 제스처. */
     JSONObject scroll(String direction, String target) throws Exception {
+        return scrollInternal(direction, target, true);
+    }
+
+    /**
+     * verify=false면 후보 노드 스크롤 후 움직임 검증 대기를 생략한다
+     * (위치 기억 빠른 감기용). 안 움직인 경우의 판정은 호출자가
+     * 화면 서명으로 하고, 필요하면 verify=true로 한 번 재시도한다.
+     */
+    JSONObject scrollInternal(String direction, String target,
+                              boolean verify) throws Exception {
         String dir = direction == null ? "down" : direction.trim().toLowerCase(Locale.ROOT);
         if (!dir.equals("down") && !dir.equals("up")
                 && !dir.equals("left") && !dir.equals("right")) {
@@ -2548,20 +3061,37 @@ public class HandService extends AccessibilityService {
         }
         AccessibilityNodeInfo root = getRootInActiveWindow();
         if (root == null) throw new IllegalStateException("no_active_window");
-        AccessibilityNodeInfo node = findScrollable(root, target == null ? "" : target.trim());
+        java.util.List<AccessibilityNodeInfo> nodes =
+                findScrollables(root, target == null ? "" : target.trim());
+        root.recycle();
         Rect bounds = null;
-        boolean acted = false;
-        if (node != null) {
-            bounds = new Rect();
-            node.getBoundsInScreen(bounds);
-            acted = node.performAction(forward
+        String method = null;
+        // 중첩 스크롤(바깥 ScrollView+안쪽 RecyclerView 등)에서는 가장 큰
+        // 노드가 실제로는 목록을 안 움직일 수 있다. 후보를 차례로 시도해
+        // 화면 서명이 실제로 바뀌는 노드를 쓴다.
+        int sigBefore = screenSignature();
+        for (AccessibilityNodeInfo node : nodes) {
+            Rect b = new Rect();
+            node.getBoundsInScreen(b);
+            if (bounds == null) bounds = b;
+            long genBefore = generation.get();
+            boolean acted = node.performAction(forward
                     ? AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
                     : AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD);
             node.recycle();
+            if (!acted) continue;
+            if (!verify) {
+                method = "node_fast";
+                break;
+            }
+            awaitQuiet(genBefore, 350, 30);
+            if (screenSignature() != sigBefore) {
+                method = "node";
+                break;
+            }
+            // 안 움직였다: 다음 후보(안쪽 목록)를 시도한다.
         }
-        root.recycle();
-        String method = "node";
-        if (!acted) {
+        if (method == null) {
             // 노드 스크롤이 안 먹는 WebView/캔버스 폴백: 화면 중앙 스와이프.
             Rect area = bounds;
             if (area == null || area.width() <= 0) {
@@ -2575,35 +3105,51 @@ public class HandService extends AccessibilityService {
             else if (dir.equals("up")) { y1 = cy - dy; y2 = cy + dy; }
             else if (dir.equals("right")) { x1 = cx + dx; x2 = cx - dx; }
             else { x1 = cx - dx; x2 = cx + dx; }
-            acted = dispatchSwipe(x1, y1, x2, y2);
-            method = "swipe";
+            long genBefore = generation.get();
+            if (!dispatchSwipe(x1, y1, x2, y2)) {
+                throw new IllegalStateException("scroll_failed: " + dir);
+            }
+            awaitQuiet(genBefore, 350, 30);
+            method = screenSignature() != sigBefore ? "swipe" : "swipe_no_move";
         }
-        if (!acted) throw new IllegalStateException("scroll_failed: " + dir);
         JSONObject out = new JSONObject();
         out.put("ok", true);
         out.put("direction", dir);
         out.put("method", method);
+        out.put("moved", !"swipe_no_move".equals(method));
         return out;
     }
 
-    private AccessibilityNodeInfo findScrollable(AccessibilityNodeInfo root, String target) {
+    /**
+     * 스크롤 후보 목록: 목록형(Recycler/List/Grid)을 먼저, 그다음 면적
+     * 큰 순. target 지정 시 라벨 일치 노드만. 반환 노드는 호출자 recycle.
+     */
+    private java.util.List<AccessibilityNodeInfo> findScrollables(
+            AccessibilityNodeInfo root, String target) {
+        java.util.List<AccessibilityNodeInfo> out = new ArrayList<>();
+        java.util.List<Long> areas = new ArrayList<>();
         ArrayDeque<AccessibilityNodeInfo> queue = new ArrayDeque<>();
         queue.add(AccessibilityNodeInfo.obtain(root));
-        AccessibilityNodeInfo best = null;
-        long bestArea = -1;
-        while (!queue.isEmpty()) {
+        int visited = 0;
+        while (!queue.isEmpty() && visited < 3000) {
             AccessibilityNodeInfo n = queue.poll();
+            visited++;
             Rect b = new Rect();
             n.getBoundsInScreen(b);
             if (n.isScrollable() && n.isEnabled() && b.width() > 0 && b.height() > 0) {
                 String label = str(n.getText()) + " " + str(n.getContentDescription());
-                boolean hit = target.isEmpty() || label.contains(target);
-                long area = (long) b.width() * b.height();
-                // target 지정 시 일치 노드, 아니면 가장 큰 스크롤 영역.
-                if (hit && (target.isEmpty() ? area > bestArea : best == null)) {
-                    if (best != null) best.recycle();
-                    best = AccessibilityNodeInfo.obtain(n);
-                    bestArea = area;
+                if (target.isEmpty() || label.contains(target)) {
+                    String cls = str(n.getClassName());
+                    long area = (long) b.width() * b.height();
+                    // 목록형 컨테이너 우대: 중첩 구조에서 실제 목록 쪽.
+                    if (cls.contains("RecyclerView") || cls.contains("ListView")
+                            || cls.contains("GridView")) {
+                        area += 1L << 42;
+                    }
+                    int pos = 0;
+                    while (pos < areas.size() && areas.get(pos) > area) pos++;
+                    areas.add(pos, area);
+                    out.add(pos, AccessibilityNodeInfo.obtain(n));
                 }
             }
             for (int i = 0; i < n.getChildCount(); i++) {
@@ -2612,15 +3158,23 @@ public class HandService extends AccessibilityService {
             }
             n.recycle();
         }
-        return best;
+        while (!queue.isEmpty()) queue.poll().recycle();
+        while (out.size() > 3) out.remove(out.size() - 1).recycle();
+        return out;
     }
 
     private boolean dispatchSwipe(int x1, int y1, int x2, int y2) throws Exception {
+        return dispatchSwipe(x1, y1, x2, y2, 250);
+    }
+
+    private boolean dispatchSwipe(int x1, int y1, int x2, int y2,
+                                  long durationMs) throws Exception {
         Path path = new Path();
         path.moveTo(x1, y1);
         path.lineTo(x2, y2);
         GestureDescription gesture = new GestureDescription.Builder()
-                .addStroke(new GestureDescription.StrokeDescription(path, 0, 250))
+                .addStroke(new GestureDescription.StrokeDescription(
+                        path, 0, Math.max(50, durationMs)))
                 .build();
         final CountDownLatch latch = new CountDownLatch(1);
         final boolean[] ok = {false};

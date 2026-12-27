@@ -211,7 +211,7 @@ class RelayTest(unittest.TestCase):
             self.relay.admin_token = None
         self.assertEqual(status, 200)
         self.assertTrue(body["ok"])
-        self.assertEqual(body["version"], "0.10.80")
+        self.assertEqual(body["version"], "0.10.81")
         self.assertEqual(body["blueprint_version"], "0.10.75")
         self.assertEqual(body["space_prompt_version"], "0.10.75")
         self.assertTrue(body["update_manifest_url"].endswith("/MANIFEST.json"))
@@ -847,6 +847,17 @@ class RelayTest(unittest.TestCase):
             {"action": "tap_best", "payload": {"query": "소불고기 700g"}},
             {"action": "scroll_find_tap",
              "payload": {"query": "소불고기", "max_scrolls": 8}},
+            # 긴 목록 스크롤 찾기: 상한 120·양방향·위치 기억·모드/상태
+            {"action": "scroll_find_tap",
+             "payload": {"query": "Tailscale", "max_scrolls": 120,
+                         "both_ways": True, "memory": True}},
+            {"action": "scroll_find",
+             "payload": {"query": "Tailscale"}},
+            {"action": "scroll_find_toggle",
+             "payload": {"query": "Tailscale", "state": "on"}},
+            {"action": "batch", "payload": {"steps": [
+                {"action": "scroll_find_toggle",
+                 "payload": {"query": "냥손", "state": "off"}}]}},
             {"action": "wait_package", "payload": {"package": "com.example.app"}},
             {"action": "snapshot", "payload": {"mode": "diff"}},
             {"action": "snapshot", "payload": {"mode": "touchable"}},
@@ -897,7 +908,13 @@ class RelayTest(unittest.TestCase):
                                               "label": "비밀번호"}}, 403),
             ({"action": "tap_best", "payload": {"query": "구매하기"}}, 403),
             ({"action": "scroll_find_tap",
-              "payload": {"query": "x", "max_scrolls": 99}}, 400),
+              "payload": {"query": "x", "max_scrolls": 121}}, 400),
+            ({"action": "scroll_find",
+              "payload": {"query": "x", "mode": "bogus"}}, 400),
+            ({"action": "scroll_find_toggle",
+              "payload": {"query": "x", "state": "maybe"}}, 400),
+            ({"action": "scroll_find_toggle",
+              "payload": {"query": "구매하기", "state": "on"}}, 403),
             ({"action": "snapshot", "payload": {"mode": "raw"}}, 400),
             ({"action": "wait_package", "payload": {"package": "nope"}}, 400),
             ({"action": "media_play", "observe": "null"}, 400),
