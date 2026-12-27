@@ -112,6 +112,20 @@ final class JobExecutor {
                         stepPayload.put("step_id", stepId);
                     }
                 }
+                // 중간진입 서명 정식 위치는 단계 최상위다. 릴레이가
+                // payload로 정규화하지만, 옛 릴레이/직접 제출도 받게
+                // 최상위 fallback을 둔다.
+                if (!stepPayload.has("when_package")) {
+                    String whenPkg = optStringOrEmpty(item, "when_package");
+                    if (!whenPkg.isEmpty()) {
+                        stepPayload.put("when_package", whenPkg);
+                    }
+                }
+                if (!stepPayload.has("when_text")
+                        && item.has("when_text")
+                        && !item.isNull("when_text")) {
+                    stepPayload.put("when_text", item.get("when_text"));
+                }
                 steps.put(stepFor(stepAction, stepPayload));
             }
             if (snapshots > 2) throw new IllegalArgumentException("batch_too_many_snapshots");
@@ -154,11 +168,21 @@ final class JobExecutor {
         if ("program_run".equals(action)) {
             job.put("program_id", payload.optString("program_id", "program"));
             job.put("routine_id", "program:" + payload.optString("program_id", "program"));
+            // resume_auto/start_at_step 정식 위치는 program 루트,
+            // 릴레이가 task payload로 정규화한다. payload에 없으면
+            // program 루트를 fallback으로 본다.
+            JSONObject progObj = payload.optJSONObject("program");
             if (payload.has("start_at_step") && !payload.isNull("start_at_step")) {
                 job.put("start_at_step", payload.get("start_at_step"));
+            } else if (progObj != null && progObj.has("start_at_step")
+                    && !progObj.isNull("start_at_step")) {
+                job.put("start_at_step", progObj.get("start_at_step"));
             }
             if (payload.has("resume_auto") && !payload.isNull("resume_auto")) {
                 job.put("resume_auto", payload.optBoolean("resume_auto", false));
+            } else if (progObj != null && progObj.has("resume_auto")
+                    && !progObj.isNull("resume_auto")) {
+                job.put("resume_auto", progObj.optBoolean("resume_auto", false));
             }
         }
         return job;

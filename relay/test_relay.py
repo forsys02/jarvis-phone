@@ -211,7 +211,7 @@ class RelayTest(unittest.TestCase):
             self.relay.admin_token = None
         self.assertEqual(status, 200)
         self.assertTrue(body["ok"])
-        self.assertEqual(body["version"], "0.10.78")
+        self.assertEqual(body["version"], "0.10.79")
         self.assertEqual(body["blueprint_version"], "0.10.75")
         self.assertEqual(body["space_prompt_version"], "0.10.75")
         self.assertTrue(body["update_manifest_url"].endswith("/MANIFEST.json"))
@@ -2291,6 +2291,58 @@ class UnknownActionForwardingTest(unittest.TestCase):
                                     {"action": "tap", "payload": {
                                         "label": "w"}}]}]}}]}]}}]})
         self.assertEqual(err, "expect_branches_nested_forbidden")
+
+    def test_resume_fields_position_unified(self):
+        # 스크립트 정식 위치: when_*는 단계 최상위(sec()),
+        # resume_auto/start_at_step은 program 루트(emit_program).
+        # 릴레이가 payload만 봐서 버리던 버그 회귀 방지.
+        prog = {"format": "nyangson-program/1", "id": "p1",
+                "resume_auto": True, "start_at_step": "form",
+                "steps": [
+                    {"action": "open_app", "step_id": "open_app",
+                     "payload": {"package": "kr.co.azsmart.apartner"}},
+                    {"action": "tap", "step_id": "form",
+                     "when_package": "kr.co.azsmart.apartner",
+                     "when_text": ["입차예정일", "출차예정일"],
+                     "payload": {"label": "예약하기"}},
+                    {"action": "tap", "step_id": "old",
+                     "payload": {"label": "확인",
+                                 "when_package": "kr.co.azsmart.apartner",
+                                 "when_text": "완료되었습니다"}},
+                ]}
+        compiled, err = relay_mod.compile_program(prog)
+        self.assertIsNone(err)
+        self.assertIs(compiled["resume_auto"], True)
+        self.assertEqual(compiled["start_at_step"], "form")
+        st = compiled["steps"][1]
+        self.assertEqual(st["when_package"], "kr.co.azsmart.apartner")
+        self.assertEqual(st["when_text"], ["입차예정일", "출차예정일"])
+        self.assertEqual(st["payload"]["when_text"],
+                         ["입차예정일", "출차예정일"])
+        # payload 옛 형태도 fallback으로 정규화된다.
+        self.assertEqual(compiled["steps"][2]["payload"]["when_text"],
+                         ["완료되었습니다"])
+        self.assertEqual(compiled["steps"][2]["when_text"],
+                         ["완료되었습니다"])
+        # program 루트 값만으로 program_run 검증 통과.
+        self.assertIsNone(self.check("program_run", {"program": prog}))
+        # 잘못된 루트 값은 거부.
+        bad = dict(prog, resume_auto="yes")
+        _c, err = relay_mod.compile_program(bad)
+        self.assertEqual(err, "bad_resume_auto")
+        bad = dict(prog, start_at_step="nope")
+        _c, err = relay_mod.compile_program(bad)
+        self.assertEqual(err, "bad_start_at_step")
+        # XML 속성 형태도 같은 위치로 정규화된다.
+        compiled, err = relay_mod.compile_program(
+            '<program id="p1" resume_auto="true" start_at_step="form">'
+            '<step action="tap" step_id="form" label="예약하기" '
+            'when_package="kr.co.azsmart.apartner" '
+            'when_text="입차예정일|출차예정일"/></program>')
+        self.assertIsNone(err)
+        self.assertIs(compiled["resume_auto"], True)
+        self.assertEqual(compiled["steps"][0]["payload"]["when_text"],
+                         ["입차예정일", "출차예정일"])
 
     def test_routine_storage_stays_known_only(self):
         routine = {"id": "r1", "name": "x",

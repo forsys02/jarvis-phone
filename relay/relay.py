@@ -132,7 +132,7 @@ class _NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
 
-VERSION = "0.10.78"
+VERSION = "0.10.79"
 BLUEPRINT_VERSION = "0.10.75"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
 SPACE_VERSION = BLUEPRINT_VERSION  # 같은 값의 별칭
 PROTOCOL_VERSION = "1.0"  # APK-릴레이 규약. 메이저가 다르면 호환 불가
@@ -1031,12 +1031,24 @@ def compile_program(raw, max_steps=PROGRAM_MAX_STEPS, _depth=0):
                     step["on_error"] = attrs.pop("on_error")
                 if "step_id" in attrs:
                     step["step_id"] = attrs.pop("step_id")
+                # 중간진입 서명은 단계 최상위가 정식 위치다(payload도 허용).
+                if "when_package" in attrs:
+                    step["when_package"] = attrs.pop("when_package")
+                if "when_text" in attrs:
+                    step["when_text"] = attrs.pop("when_text")
                 step["payload"] = {k: _xml_scalar(v) for k, v in attrs.items()}
                 steps.append(step)
             program = {"id": root.attrib.get("id", ""),
                        "name": root.attrib.get("name", ""),
                        "on_error": root.attrib.get("on_error", "checkpoint"),
                        "steps": steps}
+            # resume_auto/start_at_step 정식 위치는 program 루트다.
+            if "resume_auto" in root.attrib:
+                program["resume_auto"] = _xml_scalar(
+                    root.attrib["resume_auto"])
+            if "start_at_step" in root.attrib:
+                program["start_at_step"] = _xml_scalar(
+                    root.attrib["start_at_step"])
         else:
             return None, "program_unknown_format"
     elif isinstance(raw, dict):
@@ -1133,12 +1145,16 @@ def compile_program(raw, max_steps=PROGRAM_MAX_STEPS, _depth=0):
                 return None, "duplicate_step_id"
             seen_step_ids.add(step_id)
             payload["step_id"] = step_id
-        when_pkg = str(payload.get("when_package", "") or "").strip()
+        # 서명 위치 통일: 단계 최상위(sec()가 다는 곳)를 먼저 보고,
+        # payload에 실려 온 옛 형태도 fallback으로 받는다. 정규화 결과는
+        # payload(폰 stepFor가 읽는 곳)와 단계 최상위 양쪽에 싣는다.
+        when_pkg = str(st.get("when_package",
+                              payload.get("when_package", "")) or "").strip()
         if when_pkg:
             if len(when_pkg) > 128 or not re.fullmatch(r"[A-Za-z0-9._-]+", when_pkg):
                 return None, "bad_when_package"
             payload["when_package"] = when_pkg
-        raw_when_text = payload.get("when_text")
+        raw_when_text = st.get("when_text", payload.get("when_text"))
         if raw_when_text is not None:
             if isinstance(raw_when_text, str):
                 w_texts = [t.strip() for t in raw_when_text.split("|") if t.strip()]
@@ -1153,10 +1169,46 @@ def compile_program(raw, max_steps=PROGRAM_MAX_STEPS, _depth=0):
                  "on_error": on_error}
         if step_id:
             entry["step_id"] = step_id
+        if when_pkg:
+            entry["when_package"] = when_pkg
+        if payload.get("when_text"):
+            entry["when_text"] = payload["when_text"]
         out_steps.append(entry)
-    return {"format": PROGRAM_FORMAT, "id": pid,
-            "name": str(program.get("name", ""))[:100],
-            "on_error": default_on_error, "steps": out_steps}, None
+    compiled = {"format": PROGRAM_FORMAT, "id": pid,
+                "name": str(program.get("name", ""))[:100],
+                "on_error": default_on_error, "steps": out_steps}
+    # resume_auto/start_at_step 위치 통일: program 루트가 정식 위치.
+    # 컴파일 결과에도 보존해야 task payload로 정규화해 폰까지 간다
+    # (예전엔 여기서 버려져 스크립트 resume_auto가 무효였다).
+    if _depth == 0:
+        resume_auto = program.get("resume_auto")
+        if resume_auto is not None:
+            if not isinstance(resume_auto, bool):
+                return None, "bad_resume_auto"
+            compiled["resume_auto"] = resume_auto
+        start_at = program.get("start_at_step")
+        if start_at is not None:
+            if isinstance(start_at, bool):
+                return None, "bad_start_at_step"
+            if isinstance(start_at, int):
+                if not 0 <= start_at < len(out_steps):
+                    return None, "bad_start_at_step"
+            elif isinstance(start_at, str):
+                sv = start_at.strip()
+                if not sv or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", sv):
+                    return None, "bad_start_at_step"
+                if sv.isdigit():
+                    start_at = int(sv)
+                    if not 0 <= start_at < len(out_steps):
+                        return None, "bad_start_at_step"
+                elif sv not in seen_step_ids:
+                    return None, "bad_start_at_step"
+                else:
+                    start_at = sv
+            else:
+                return None, "bad_start_at_step"
+            compiled["start_at_step"] = start_at
+    return compiled, None
 
 
 BLOCKED_SCHEMES = {"file", "content", "intent", "javascript", "data", "blob", "about"}
@@ -2466,11 +2518,17 @@ class Relay:
             compiled, err = compile_program(payload.get("program"))
             if err:
                 return err
-            if "resume_auto" in payload and payload["resume_auto"] is not None:
-                if not isinstance(payload["resume_auto"], bool):
-                    return "bad_resume_auto"
-            if "start_at_step" in payload and payload["start_at_step"] is not None:
-                start_val = payload["start_at_step"]
+            # 위치 통일: program 루트가 정식, task payload는 옛 형태
+            # fallback(있으면 payload 우선). compile_program이 루트
+            # 값을 이미 검증·보존했으므로 여기선 유효값만 본다.
+            eff_resume = payload.get("resume_auto",
+                                     compiled.get("resume_auto"))
+            if eff_resume is not None and not isinstance(eff_resume, bool):
+                return "bad_resume_auto"
+            eff_start = payload.get("start_at_step",
+                                    compiled.get("start_at_step"))
+            if eff_start is not None:
+                start_val = eff_start
                 if isinstance(start_val, bool):
                     return "bad_start_at_step"
                 if isinstance(start_val, int):
@@ -2648,10 +2706,16 @@ class Relay:
             new_payload = {"program": compiled, "steps": compiled["steps"],
                            "program_id": compiled["id"],
                            "observe": payload.get("observe", "none")}
-            if payload.get("start_at_step") is not None:
-                new_payload["start_at_step"] = payload["start_at_step"]
-            if isinstance(payload.get("resume_auto"), bool):
-                new_payload["resume_auto"] = payload["resume_auto"]
+            # 폰은 task payload 위치에서 읽는다. program 루트 정식
+            # 위치 값을 여기로 정규화해 싣는다(payload 명시가 우선).
+            eff_start = payload.get("start_at_step",
+                                    compiled.get("start_at_step"))
+            if eff_start is not None:
+                new_payload["start_at_step"] = eff_start
+            eff_resume = payload.get("resume_auto",
+                                     compiled.get("resume_auto"))
+            if isinstance(eff_resume, bool):
+                new_payload["resume_auto"] = eff_resume
             payload = new_payload
         if not danger and action == "routine_create":
             routine = (payload.get("routine") or {})
