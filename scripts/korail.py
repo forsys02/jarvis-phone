@@ -25,7 +25,9 @@ def build(frm=None, to=None, lookup=False):
     # 멈추게 둔다(예상 밖 화면에서 뇌 판단). 조회만 expect로 굳혔다.
     if lookup:
         steps.append(tap_expect("열차 조회", ["전체 열차", "출발 빠른 순"],
-                                timeout_ms=20000))
+                                timeout_ms=20000, step_id="lookup",
+                                when_package="com.korail.talk",
+                                when_text=["출발역", "도착역", "열차 조회"]))
     return steps
 
 def main():
@@ -37,5 +39,6 @@ def main():
     single_flight("korail")
     emit_program("korail", "코레일톡 열차 조회 (expect)",
                  build(a.frm, a.to, a.lookup),
-                 "조회 결과만 보고 멈춤, 예매·결제 금지. 역 변경은 미연습")
+                 "조회 결과만 보고 멈춤, 예매·결제 금지. 역 변경은 미연습",
+                 args=a)
 if __name__ == "__main__": main()

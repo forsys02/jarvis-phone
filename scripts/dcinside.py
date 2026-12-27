@@ -12,9 +12,14 @@ def build(gallery=None):
                          branches=popup_branches("디시인사이드"))]
     if gallery:
         steps.append(tap_expect("갤러리 & 통합검색",
-                                ["검색", "최근 검색"], timeout_ms=12000))
+                                ["검색", "최근 검색"], timeout_ms=12000,
+                                step_id="search_open",
+                                when_package="com.dcinside.app.android",
+                                when_text=["디시인사이드", "갤러리 & 통합검색"]))
         steps.append(search_expect(gallery, ["디시인사이드"],
-                                   timeout_ms=15000))
+                                   timeout_ms=15000, step_id="search_submit",
+                                   when_package="com.dcinside.app.android",
+                                   when_text=["최근 검색"]))
     return steps
 
 def main():
@@ -23,5 +28,5 @@ def main():
     a = p.parse_args()
     single_flight("dcinside")
     emit_program("dcinside", "디시인사이드 (expect)", build(a.gallery),
-                 "게시물 제목만 읽어 보고, 글쓰기·댓글 금지")
+                 "게시물 제목만 읽어 보고, 글쓰기·댓글 금지", args=a)
 if __name__ == "__main__": main()

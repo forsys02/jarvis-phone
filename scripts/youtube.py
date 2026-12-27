@@ -22,10 +22,17 @@ def build(query=None, tab="홈", package="anddea.youtube"):
          "steps": [tap_expect("다시 알림", ["검색", "Shorts"])]}])]
     if query:
         steps += [tap_expect("검색", ["YouTube 검색", "검색어 입력"],
-                             exact=True),
-                  search_expect(query, ["조회수"], target="YouTube 검색")]
+                             exact=True, step_id="search_open",
+                             when_package=package,
+                             when_text=["Shorts", "구독"]),
+                  search_expect(query, ["조회수"], target="YouTube 검색",
+                                step_id="search_submit",
+                                when_package=package,
+                                when_text=["YouTube 검색"])]
     else:
-        steps.append(tap_expect(tab, ["홈", "Shorts", "구독"]))
+        steps.append(tap_expect(tab, ["홈", "Shorts", "구독"],
+                                step_id="tab_open", when_package=package,
+                                when_text=["Shorts", "구독"]))
     return steps
 
 def main():
@@ -37,5 +44,6 @@ def main():
     single_flight("youtube")
     emit_program("youtube", "유튜브 검색 (expect)",
                  build(a.query, a.tab, a.package),
-                 "결과 제목 보고 고른 뒤 재생, 구독·좋아요는 지시 있을 때만")
+                 "결과 제목 보고 고른 뒤 재생, 구독·좋아요는 지시 있을 때만",
+                 args=a)
 if __name__ == "__main__": main()

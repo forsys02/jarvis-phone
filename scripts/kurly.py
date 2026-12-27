@@ -206,7 +206,16 @@ class Kurly:
         return ok
 
 
-def build_program(term, practice=False):
+def _sec(step, step_id, when_text=None):
+    """중간진입 섹션 서명(phase9). 서명은 그 화면에서만 보이는 글자만."""
+    step = dict(step); step["step_id"] = step_id
+    if when_text:
+        step["when_package"] = PKG; step["when_text"] = list(when_text)
+    return step
+
+
+def build_program(term, practice=False, resume_auto=True,
+                  start_at_step=None):
     """눈감고 귀열고 expect program. 실측(2026-12-25 퀀텀6):
     홈 글자 마이컬리/검색, 검색 화면 최근 검색어, 결과 글자 담기.
     검색칸 placeholder는 캠페인 문구로 바뀌어 target 없이 찾는다."""
@@ -216,7 +225,7 @@ def build_program(term, practice=False):
         p.update(kw)
         return {"action": "tap", "payload": p}
     steps = [
-        {"action": "open_app", "payload": {
+        _sec({"action": "open_app", "payload": {
             "package": PKG,
             "expect_texts": ["마이컬리", "최근 검색어", "담기",
                              "auto complete keyword"],
@@ -241,18 +250,28 @@ def build_program(term, practice=False):
                         "expect_absent_text": "최근 검색어",
                         "expect_timeout_ms": 8000}}]},
                 {"text": "오늘 그만 보기",
-                 "steps": [tap("오늘 그만 보기", ["마이컬리"])]}]}},
-        tap("검색", ["최근 검색어", "추천 검색어",
+                 "steps": [tap("오늘 그만 보기", ["마이컬리"])]}]}}, "open_app"),
+        _sec(tap("검색", ["최근 검색어", "추천 검색어",
                      "auto complete keyword", "search icon"]),
-        {"action": "search", "payload": {
+             "search_open", ["마이컬리", "검색"]),
+        _sec({"action": "search", "payload": {
             "value": term, "expect_texts": ["담기"],
             "expect_timeout_ms": 15000}},
+             "search_submit", ["최근 검색어"]),
     ]
     if not practice:
-        steps.append(tap("담기", ["담았어요", "장바구니"], ))
-    return {"format": "nyangson-program/1", "id": "kurly",
-            "name": "컬리 검색/담기 (expect)", "on_error": "checkpoint",
-            "steps": steps}
+        # 결과 화면 서명: 검색어+담기가 같이 보일 때만 합류한다.
+        # 홈 특가 섹션의 담기만으로는 안 맞게 검색어를 함께 요구.
+        steps.append(_sec(tap("담기", ["담았어요", "장바구니"]),
+                          "add_to_cart", [term, "담기"]))
+    program = {"format": "nyangson-program/1", "id": "kurly",
+               "name": "컬리 검색/담기 (expect)", "on_error": "checkpoint",
+               "steps": steps, "resume_auto": bool(resume_auto)}
+    if start_at_step:
+        program["start_at_step"] = (int(start_at_step)
+                                    if str(start_at_step).isdigit()
+                                    else start_at_step)
+    return program
 
 
 def main():
@@ -268,6 +287,9 @@ def main():
                    help="페어링 파일 경로 (환경변수 NYANGSON_PAIR_FILE)")
     p.add_argument("--dry-run", action="store_true",
                    help="실행 없이 계획만 출력")
+    p.add_argument("--no-resume-auto", action="store_true",
+                   help="중간진입 자동 합류 끄기")
+    p.add_argument("--start-at-step", help="명시 중간진입 step_id/번호")
     p.add_argument("--practice", action="store_true",
                    help="검색 결과까지만(담지 않음), expect program 출력")
     a = p.parse_args()
@@ -278,7 +300,10 @@ def main():
         p.error("--qty는 1 이상")
     if a.practice:
         print(json.dumps({"action": "program_run",
-                          "payload": {"program": build_program(terms[0], True),
+                          "payload": {"program": build_program(
+                              terms[0], True,
+                              resume_auto=not a.no_resume_auto,
+                              start_at_step=a.start_at_step),
                                       "observe": "none"}},
                          ensure_ascii=False, indent=2))
         return 0

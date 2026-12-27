@@ -130,21 +130,45 @@ def expect_step(action, expect_texts, expect_mode="any",
 # 주의 실측: expect_mode=all에 expect_branches를 붙이면 분기 글자까지
 # 전부 요구해 영원히 안 맞는다. 분기가 있으면 mode=any로 쓴다.
 
-def prog_step(action, expect_texts=None, expect_timeout_ms=12000, **payload):
+def sec(step, step_id, when_package=None, when_text=None):
+    """단계에 step_id를 달고, 섹션 진입점이면 화면 서명을 단다.
+
+    중간진입(phase9 resume): resume_auto면 폰이 현재 패키지+보이는
+    글자를 1회 수집해 뒤 단계부터 역순으로 when_package+when_text가
+    전부 맞는 가장 늦은 섹션에서 합류한다. 서명은 그 화면에서만
+    보이는 글자로 보수적으로 잡는다(늦은 섹션이 이기므로, 잘못
+    맞으면 필요한 앞 단계를 건너뛴다). 위험/민감 단계에는 서명을
+    달지 않는다(명시 --start-at-step 진입만)."""
+    step = dict(step)
+    step["step_id"] = step_id
+    if when_text:
+        texts = [str(t).strip() for t in when_text if str(t).strip()]
+        if not 1 <= len(texts) <= 8:
+            raise ValueError("when_text 1~8개")
+        if when_package:
+            step["when_package"] = when_package
+        step["when_text"] = texts
+    return step
+
+def prog_step(action, expect_texts=None, expect_timeout_ms=12000,
+              step_id=None, when_package=None, when_text=None, **payload):
     if expect_texts:
         payload["expect_texts"] = list(expect_texts)
         payload["expect_timeout_ms"] = int(expect_timeout_ms)
-    return {"action": action, "payload": payload}
+    s = {"action": action, "payload": payload}
+    return sec(s, step_id, when_package, when_text) if step_id else s
 
 def tap_expect(label, expect_texts, timeout_ms=12000, **kw):
     return prog_step("tap", expect_texts, timeout_ms, label=label, **kw)
 
-def open_expect(package, expect_texts, branches=None, timeout_ms=20000):
+def open_expect(package, expect_texts, branches=None, timeout_ms=20000,
+                step_id="open_app"):
     payload = {"package": package, "expect_texts": list(expect_texts),
                "expect_mode": "any", "expect_timeout_ms": int(timeout_ms)}
     if branches:
         payload["expect_branches"] = branches
-    return {"action": "open_app", "payload": payload}
+    # open_app에는 서명을 달지 않는다: 어느 화면이든 기본 진입점이다.
+    return sec({"action": "open_app", "payload": payload}, step_id)
 
 def popup_branches(home_text):
     """광고/공지 팝업 분기: 오늘 그만 보기 우선, 없으면 닫기."""
@@ -155,22 +179,42 @@ def popup_branches(home_text):
          "steps": [tap_expect("닫기", [home_text], optional=True)]},
     ]
 
-def search_expect(query, expect_texts, target=None, timeout_ms=15000):
+def search_expect(query, expect_texts, target=None, timeout_ms=15000,
+                  step_id=None, when_package=None, when_text=None):
     """검색 한큐: 입력+제출은 APK search 액션(IME 엔터+키보드 엔터 키).
     자동완성 탭 금지, 결과 글자 감지로만 넘어간다."""
     payload = {"value": query, "expect_texts": list(expect_texts),
                "expect_timeout_ms": int(timeout_ms)}
     if target:
         payload["target"] = target
-    return {"action": "search", "payload": payload}
+    s = {"action": "search", "payload": payload}
+    return sec(s, step_id, when_package, when_text) if step_id else s
 
-def emit_program(app_id, name, steps, note=""):
+def emit_program(app_id, name, steps, note="", resume_auto=True,
+                 start_at_step=None, args=None):
+    if args is not None:  # base_parser의 --no-resume-auto/--start-at-step
+        resume_auto = not getattr(args, "no_resume_auto", False)
+        start_at_step = getattr(args, "start_at_step", None)
+    seen = set()
     for s in steps:
         label = str((s.get("payload") or {}).get("label", ""))
         if any(d in label for d in DANGER_LABELS):
             raise ValueError(f"danger label in program: {label}")
+        sid = s.get("step_id")
+        if sid:
+            if sid in seen:
+                raise ValueError(f"duplicate step_id: {sid}")
+            seen.add(sid)
+    if start_at_step and not str(start_at_step).isdigit() \
+            and start_at_step not in seen:
+        raise ValueError(f"unknown start_at_step: {start_at_step}")
     program = {"format": "nyangson-program/1", "id": app_id,
-               "name": name, "on_error": "checkpoint", "steps": steps}
+               "name": name, "on_error": "checkpoint", "steps": steps,
+               "resume_auto": bool(resume_auto)}
+    if start_at_step:
+        program["start_at_step"] = (int(start_at_step)
+                                    if str(start_at_step).isdigit()
+                                    else start_at_step)
     print(json.dumps({"action": "program_run",
                       "payload": {"program": program, "observe": "none"},
                       "note": note}, ensure_ascii=False, indent=2))
@@ -228,4 +272,8 @@ def base_parser(app):
     p.add_argument("--dry-run", action="store_true", default=True)
     p.add_argument("--home-at-end", action="store_true",
                    help="완료 시점에만 홈 키")
+    p.add_argument("--no-resume-auto", action="store_true",
+                   help="중간진입 자동 합류 끄기(처음부터 실행)")
+    p.add_argument("--start-at-step",
+                   help="명시 중간진입: step_id 또는 단계 번호")
     return p

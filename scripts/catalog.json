@@ -25,7 +25,7 @@
       "page_url": "https://github.com/forsys02/jarvis-phone/blob/main/scripts/coupang.py",
       "usage": "python3 coupang.py --query '<검색어>'",
       "safety": "담기까지만, 결제 금지",
-      "sha256": "999256b4e472298ccd937d77b4400942b865afb2f3f66c7657c870ab206d19bf"
+      "sha256": "6b89b5a26e0567f0fd6248d450e07fb9be5716d9432d5fb6dcb9e0f577613608"
     },
     {
       "id": "coupang-cart-template",
@@ -58,7 +58,7 @@
       "page_url": "https://github.com/forsys02/jarvis-phone/blob/main/scripts/dcinside.py",
       "usage": "python3 dcinside.py [--gallery '<갤러리 이름>']",
       "safety": "갤러리 검색·읽기까지만, 글쓰기·댓글 금지, 갤러리 이름은 인자",
-      "sha256": "c2a1d99c3e386d9153b7e68467384e9a05372b51a53b37373e59b1f0167a4a21"
+      "sha256": "92465d6f9d69004b10c7e9fbef73430b03d67d2bb86a692c5f0a2628cddd6313"
     },
     {
       "id": "diagnose",
@@ -157,7 +157,7 @@
       "page_url": "https://github.com/forsys02/jarvis-phone/blob/main/scripts/korail.py",
       "usage": "python3 korail.py [--from-station '<출발역>'] [--to-station '<도착역>'] [--lookup]",
       "safety": "열차 조회까지만, 예매·결제 금지, 역 이름은 인자, 위치 권한은 앱 사용 중에만 허용",
-      "sha256": "0e6107b79ff0ab6f6eaf311736a11df33476b4ffa3a60c0cd7be080c554e1e75"
+      "sha256": "842a1b4a7bb4f7ee3022a68fcc3e6684c4a89ac73c7b1afff0971de57669e209"
     },
     {
       "id": "kurly",
@@ -168,7 +168,7 @@
       "page_url": "https://github.com/forsys02/jarvis-phone/blob/main/scripts/kurly.py",
       "usage": "python3 kurly.py '<검색어>' ['<검색어2>' ...] [--qty 1] (릴레이 주소·페어링 파일은 --relay-url/--pair-file 인자 또는 NYANGSON_RELAY_URL/NYANGSON_PAIR_FILE 환경변수)",
       "safety": "담기까지만, 결제·주문 금지. 자동완성 탭 금지(검색 아이콘으로 결과 확인), 담았어요 문구 검증, 개인 값 하드코딩 없음",
-      "sha256": "e4e856e9e52c3607621a9347941a97716986fe518286ea4cf107ab66f183c21e"
+      "sha256": "545d7b35d9d5c0d72d4b2ba798f2390a09214eb9fc6c3e708d0a0e40659be6c8"
     },
     {
       "id": "muse",
@@ -223,7 +223,7 @@
       "page_url": "https://github.com/forsys02/jarvis-phone/blob/main/scripts/one_cue_core.py",
       "usage": "앱별 py가 import",
       "safety": "결제·삭제·발행 라벨 batch 거부",
-      "sha256": "d6035ecb7cc30a5815dd057591c91cf4fa69662049fbc7a09d536dc948f1d86f"
+      "sha256": "bed3977314fc32411435478da0dae048a830120d5c61dbb67908a024d8c85bf8"
     },
     {
       "id": "samsung_music",
@@ -245,7 +245,7 @@
       "page_url": "https://github.com/forsys02/jarvis-phone/blob/main/scripts/sbrowser.py",
       "usage": "python3 sbrowser.py [--url '<주소>'] [--read-aloud]",
       "safety": "주소 열기·읽어주기까지만, 주소는 인자",
-      "sha256": "d1131730daf9971242e43447839bccb86cf7b3e7445df9ca19391a8df4a58ed7"
+      "sha256": "2f0289c00e800a0785ccbe22186f774f596d0b8033add40d5a9236890021a566"
     },
     {
       "id": "settings",
@@ -267,7 +267,7 @@
       "page_url": "https://github.com/forsys02/jarvis-phone/blob/main/scripts/slrclub.py",
       "usage": "python3 slrclub.py [--board '<게시판 이름>']",
       "safety": "게시판 열기·읽기까지만, 글쓰기·댓글 금지, 게시판 이름은 인자",
-      "sha256": "2ed8f73a87fbc56687cb3ab6c3f7cce937acadcaa192075e03d29de1eb44169c"
+      "sha256": "80b0391cb04a2eaa62868464c09e38694cbe018590c274db12f53ca881ae3fde"
     },
     {
       "id": "smoke_check",
@@ -278,7 +278,7 @@
       "page_url": "https://github.com/forsys02/jarvis-phone/blob/main/scripts/smoke_check.py",
       "usage": "python3 smoke_check.py [--only coupang,kurly] [--query '<검색어>']",
       "safety": "시나리오 10개 안전한 지점까지만, 담기·구매·결제·삭제·비밀번호 없음, 아파트너 목록 확인만",
-      "sha256": "e8921f1797027861c92e4a583dd8cacb0c7a79278451c06e44fb6112cd4142e4"
+      "sha256": "7328da750a06b2a1a70857eb38a835675ae6db4e146322370ee9e3720d981ddc"
     },
     {
       "id": "spotify",
@@ -311,7 +311,7 @@
       "page_url": "https://github.com/forsys02/jarvis-phone/blob/main/scripts/youtube.py",
       "usage": "python3 youtube.py [--query '<검색어>'] [--tab 홈|Shorts|구독|알림]",
       "safety": "검색 엔터 결과 확인·재생까지만, 검색어는 인자",
-      "sha256": "8809339a78a53d183a8444d602a5d6c46404901704f9964a2d20d0468e2b65ce"
+      "sha256": "266783d63d073900309efa5b9858729a224db5dd46c006c805d7b870c9a5a94b"
     }
   ]
 }

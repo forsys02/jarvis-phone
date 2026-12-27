@@ -23,7 +23,8 @@ from one_cue_core import open_expect, popup_branches, tap_expect
 
 def program(app_id, name, steps):
     return {"format": "nyangson-program/1", "id": app_id, "name": name,
-            "on_error": "checkpoint", "steps": steps}
+            "on_error": "checkpoint", "steps": steps,
+            "resume_auto": True}
 
 
 def apartner_list_steps():
@@ -31,7 +32,10 @@ def apartner_list_steps():
     return [
         open_expect("kr.co.azsmart.apartner", ["방문차량"],
                     branches=popup_branches("방문차량")),
-        tap_expect("방문차량", ["방문예약내역", "방문차량 예약하기"]),
+        tap_expect("방문차량", ["방문예약내역", "방문차량 예약하기"],
+                   step_id="goto_list",
+                   when_package="kr.co.azsmart.apartner",
+                   when_text=["방문차량"]),
     ]
 
 

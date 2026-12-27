@@ -14,13 +14,20 @@ def build(query, practice=False):
     steps = [
         open_expect("com.coupang.mobile", ["검색", "마이쿠팡"],
                     branches=popup_branches("검색")),
-        tap_expect("검색", ["검색어 입력"]),
-        search_expect(query, ["쿠팡 랭킹순"], target="검색어 입력"),
+        tap_expect("검색", ["검색어 입력"], step_id="search_open",
+                   when_package="com.coupang.mobile",
+                   when_text=["마이쿠팡", "검색"]),
+        search_expect(query, ["쿠팡 랭킹순"], target="검색어 입력",
+                      step_id="search_submit",
+                      when_package="com.coupang.mobile",
+                      when_text=["검색어 입력"]),
     ]
     if not practice:
         steps.append(tap_expect("장바구니 담기",
                                 ["장바구니에 담겼", "담겼어요", "장바구니 가기"],
-                                timeout_ms=15000))
+                                timeout_ms=15000, step_id="add_to_cart",
+                                when_package="com.coupang.mobile",
+                                when_text=["쿠팡 랭킹순", query]))
     return steps
 
 def main():
@@ -32,5 +39,6 @@ def main():
     single_flight("coupang")
     emit_program("coupang", "쿠팡 검색/담기 (expect)",
                  build(a.query, a.practice),
-                 "담김 문구 감지 후 종료, 결제 금지. 와우 전용 상품 주의")
+                 "담김 문구 감지 후 종료, 결제 금지. 와우 전용 상품 주의",
+                 args=a)
 if __name__ == "__main__": main()
