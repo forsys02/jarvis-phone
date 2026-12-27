@@ -149,8 +149,7 @@ final class ActionMenu {
         if ((t.pw || HandService.isDangerous(t.label))
                 && Security.confirmSensitiveEnabled(ctx)) {
             boolean ok = Security.confirmSensitive(
-                    ctx, Collections.singletonList("menu_tap"),
-                    t.pw ? "***" : t.label, "menu_tap");
+                    ctx, Collections.singletonList("menu_tap"), "menu_tap");
             if (!ok) {
                 Security.audit(ctx, "menu_tap", "rejected", null, "user_denied");
                 return new JSONObject().put("ok", false).put("error", "confirm_denied");
@@ -172,7 +171,7 @@ final class ActionMenu {
 
         if (t.pw && Security.confirmSensitiveEnabled(ctx)) {
             boolean ok = Security.confirmSensitive(
-                    ctx, Collections.singletonList("menu_type"), "***", "menu_type");
+                    ctx, Collections.singletonList("menu_type"), "menu_type");
             if (!ok) {
                 Security.audit(ctx, "menu_type", "rejected", null, "pw_denied");
                 return new JSONObject().put("ok", false).put("error", "confirm_denied");

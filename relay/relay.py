@@ -755,6 +755,7 @@ MEDIA_ACTIONS = ("media_play_pause", "media_play", "media_pause",
                  "media_volume_up", "media_volume_down",
                  "media_volume_mute", "media_shuffle_all")
 ALLOWED_ACTIONS = {"snapshot", "tap", "type", "search", "tap_best",
+                   "menu_tap", "menu_type", "menu_seq",
                    "scroll_find_tap", "scroll", "wait",
                    "wait_text", "wait_package", "back", "home", "open_app",
                    "deep_link", "batch", "exception_resolve", "file_list", "file_read", "file_write",
@@ -807,7 +808,7 @@ CAPABILITIES = {
     "keepalive_cron": {"id": "nyangson-keepalive", "runtime": "Muse 런타임 예약 작업(OS crontab 아님, tunnel_supervisor.py install-cron으로 대신 불가)", "interval": "1m", "body": "냥손 keepalive: python3 ~/.config/nyangson/keepalive.py 한 줄만 실행한다. 종료 코드 0이면 조용히 끝내고, 1이면 reason 한 줄만 보고한다. 매분 다운로드·해시 검증·관리자 토큰 조회 금지. keepalive.py가 없으면 고정 출처에서 keepalive.py·bootstrap_relay.py를 ~/.config/nyangson/에 내려받아 서명 MANIFEST keepalive_sha256·bootstrap_sha256 일치 시에만 두고 다시 실행한다.", "gate": "설치·업데이트·공간 갱신 완료 게이트: 크론 목록에서 id·1분·enabled와 가벼운 본문(keepalive.py 한 줄)을 값으로 확인하기 전 완료 선언 금지. 없거나 꺼져 있거나 본문이 무거우면 즉시 설치/교체한다."},
     "how_to_use": "작업 전 관리자 토큰 Bearer로 GET /health의 capabilities와 script_catalog(GitHub 스크립트/스킬 카탈로그)를 먼저 체크한다. 이미 있는 스크립트는 파일로 받지 말고 카탈로그 raw 링크로 내려받아 sha256 검증 후 쓰고, 여기 없는 새 폰 액션도 릴레이 업데이트 없이 그대로 제출할 수 있다(릴레이는 모르는 일반 액션을 폰으로 넘기고 APK가 최종 검증한다). 단 file_/adb_/routine_/booster_ 예약 네임스페이스의 새 액션과 루틴 저장 단계는 릴레이가 아는 액션만 받는다. 한 작업은 batch 한큐로 완결하고 결과는 GET /tasks/{id}?timeout=10 롱폴링으로 받는다.",
     "screen": {
-        "snapshot": {"payload": {"mode": "diff|compact|touchable|summary|full (기본 full, 관제 기본은 diff/compact)"},
+        "snapshot": {"payload": {"mode": "menu|diff|compact|touchable|summary|full (기본 full, 관제 기본은 diff/compact)"},
                      "returns": "화면 구조·라벨·클릭 영역·generation·screen_hash·captured_at, 비밀번호 마스킹, 최대 200노드 우선순위 절단",
                      "note": "접근성 구조 분석. 이미지 캡쳐는 screenshot 액션(눈귀손)"},
         "tap": {"payload": {"label": "정확한 라벨 우선", "exact": True, "x/y": "좌표는 최후수단",
@@ -2299,7 +2300,7 @@ class Relay:
                 return "bad_package"
         elif action == "snapshot":
             if str(payload.get("mode", "full")) not in (
-                    "full", "compact", "touchable", "diff", "summary"):
+                    "full", "compact", "touchable", "diff", "summary", "menu"):
                 return "bad_snapshot_mode"
         elif action == "scroll":
             if str(payload.get("direction", "down")).lower() not in (
