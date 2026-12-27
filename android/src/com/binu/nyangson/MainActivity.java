@@ -18,6 +18,7 @@ import android.os.Looper;
 import android.os.PowerManager;
 import android.provider.Settings;
 import android.text.InputType;
+import android.text.method.PasswordTransformationMethod;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -1054,6 +1055,10 @@ public class MainActivity extends Activity {
         pwInput.setTextSize(16);
         pwInput.setInputType(InputType.TYPE_CLASS_TEXT
                 | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        // 마스킹 강제: inputType만으로는 평문이 보인 실측이 있어
+        // 변환 방식을 명시한다(P0, 2026-12-27).
+        pwInput.setTransformationMethod(
+                PasswordTransformationMethod.getInstance());
         pwInput.setSingleLine(true);
         GradientDrawable inputBg = new GradientDrawable();
         inputBg.setColor(Color.rgb(250, 247, 241));

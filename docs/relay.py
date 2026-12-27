@@ -4067,14 +4067,18 @@ function manage(action,msg){
   bridge(action).then(function(r){
     // 실제 결과 기준으로만 성공 표시(거짓 성공 금지).
     if(action==="rendezvous_publish"){
-      if(r&&r.published>0)el.textContent="비콘 재송출 완료 ✅ "+r.published+"건"+
-        (r.failed?" · 실패 "+r.failed+"건":"");
+      if(r&&r.published>0&&!r.failed)
+        el.textContent="비콘 재송출 완료 ✅ "+r.published+"건";
+      else if(r&&r.published>0)
+        el.textContent="비콘 일부만 재송출됐어요: "+r.published+
+          "건 성공 · 실패 "+r.failed+"건";
       else el.textContent="비콘 재송출 안 됐어요: "+
         ((r&&(r.error||("published 0"+(r.failed?" · 실패 "+r.failed+"건":""))))||"결과 없음");
     }else if(action==="pairs_cleanup"){
       el.textContent=(r&&r.ok)?("옛 페어링 정리 완료 ✅ "+(r.deleted||0)+"건 삭제")
         :"정리 실패: "+((r&&r.error)||"결과 없음");
-    }else el.textContent=(r&&r.ok===false)?"실패: "+(r.error||""):msg;
+    }else if(r&&r.ok===true)el.textContent=msg;
+    else el.textContent="실패: "+((r&&r.error)||"결과 없음");
     refresh();})
     .catch(function(e){el.textContent="실패: "+e.message;});
 }
