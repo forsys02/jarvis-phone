@@ -132,7 +132,7 @@ class _NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
 
-VERSION = "0.10.69"
+VERSION = "0.10.70"
 BLUEPRINT_VERSION = "0.10.75"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
 SPACE_VERSION = BLUEPRINT_VERSION  # 같은 값의 별칭
 PROTOCOL_VERSION = "1.0"  # APK-릴레이 규약. 메이저가 다르면 호환 불가
@@ -4161,7 +4161,8 @@ def _proxy_candidates(proxy_file=None, etc_path="/etc/environment"):
 
 def _fetch_bytes(url, max_bytes, timeout=15):
     # 리다이렉트 금지: MANIFEST/릴레이 파일은 지정 주소에서만 받는다.
-    req = Request(url, headers={"User-Agent": "nyangson-relay-autoupdate"})
+    req = Request(url, headers={"User-Agent": "nyangson-relay-autoupdate",
+                         "Accept-Encoding": "identity"})
     try:
         opener = build_opener(_NoRedirect())
         with opener.open(req, timeout=timeout) as resp:
@@ -4175,7 +4176,8 @@ def _fetch_bytes(url, max_bytes, timeout=15):
             try:
                 opener = build_opener(ProxyHandler(proxies), _NoRedirect())
                 req = Request(url, headers={
-                    "User-Agent": "nyangson-relay-autoupdate"})
+                    "User-Agent": "nyangson-relay-autoupdate",
+                    "Accept-Encoding": "identity"})
                 with opener.open(req, timeout=timeout) as resp:
                     data = resp.read(max_bytes + 1)
                 break
@@ -4196,12 +4198,23 @@ def _fetch_manifest_json(fetch, manifest_url, attempts=3):
     페이지를 한 번 섞어 주면 그대로 죽었다. gzip이면 풀고, JSON이
     아니면 캐시 우회 쿼리로 다시 받는다. 서명 검증은 호출자 몫이라
     재시도해도 안전 규칙은 그대로다."""
+    # 척척이 재실측(0.10.69): char 7322 = signed_payload_b64 값 시작점.
+    # 그 뒤 어디서 잘려도 "Unterminated string char 7322"가 된다.
+    # 프록시가 gzip을 풀면서 Content-Length(압축 길이)를 안 고치면
+    # 본문이 압축 길이만큼만 와서 정확히 이렇게 잘린다. 그래서
+    # _fetch_bytes는 Accept-Encoding: identity로 변환 자체를 막고,
+    # 그래도 잘리면 공식 Pages의 raw 미러로 폴백한다(서명 검증이
+    # 호출자 게이트라 미러를 써도 안전 규칙은 그대로다).
+    urls = [manifest_url]
+    if "forsys02.github.io/jarvis-phone/" in manifest_url:
+        urls.append("https://raw.githubusercontent.com/forsys02/"
+                    "jarvis-phone/main/docs/MANIFEST.json")
     last = None
-    for i in range(attempts):
-        url = manifest_url
-        if i:
+    for i in range(max(attempts, len(urls) + 1)):
+        url = urls[min(i, len(urls) - 1)] if i < 2 else urls[-1]
+        if i == 1 and len(urls) == 1:
             sep = "&" if "?" in url else "?"
-            url = url + sep + "nyangson_retry=" + str(i)
+            url = url + sep + "nyangson_retry=1"
         try:
             raw = fetch(url, 256 * 1024)
             if raw[:2] == b"\x1f\x8b":
@@ -4212,7 +4225,7 @@ def _fetch_manifest_json(fetch, manifest_url, attempts=3):
             return json.loads(text)
         except Exception as exc:
             last = exc
-            if i + 1 < attempts:
+            if i + 1 < max(attempts, len(urls) + 1):
                 time.sleep(0.4 * (i + 1))
     raise last
 

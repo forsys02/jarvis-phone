@@ -211,7 +211,7 @@ class RelayTest(unittest.TestCase):
             self.relay.admin_token = None
         self.assertEqual(status, 200)
         self.assertTrue(body["ok"])
-        self.assertEqual(body["version"], "0.10.69")
+        self.assertEqual(body["version"], "0.10.70")
         self.assertEqual(body["blueprint_version"], "0.10.75")
         self.assertEqual(body["space_prompt_version"], "0.10.75")
         self.assertTrue(body["update_manifest_url"].endswith("/MANIFEST.json"))
@@ -2543,6 +2543,23 @@ class SecurityP0Test(unittest.TestCase):
         self.assertEqual(out["relay_version"], "9.9.9")
         self.assertEqual(len(calls), 2)
         self.assertIn("nyangson_retry=1", calls[1])
+
+    def test_manifest_truncated_falls_back_to_raw_mirror(self):
+        # 척척이 재실측: char 7322(signed_payload_b64 시작)에서 잘린
+        # 본문이 반복되면 raw 미러로 폴백해야 한다.
+        good = json.dumps({"relay_version": "9.9.9"}).encode()
+        truncated = b'{"signed_payload_b64": "eyJ' + b"A" * 8000
+        calls = []
+
+        def truncating(url, max_bytes):
+            calls.append(url)
+            return good if "raw.githubusercontent.com" in url else truncated
+
+        out = relay_mod._fetch_manifest_json(
+            truncating,
+            "https://forsys02.github.io/jarvis-phone/MANIFEST.json")
+        self.assertEqual(out["relay_version"], "9.9.9")
+        self.assertIn("raw.githubusercontent.com", calls[-1])
 
     def test_shell_allowlist_matches_relay(self):
         # 껍데기 하단 버튼(quick_*)이 껍데기 허용목록에 없어 죽던 문제.
