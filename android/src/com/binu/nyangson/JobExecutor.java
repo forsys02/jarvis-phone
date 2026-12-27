@@ -251,6 +251,28 @@ final class JobExecutor {
                 step.put("target", target);
                 break;
             }
+            case "pick_and_tap": {
+                String sort = payload.optString("sort", "score").trim().toLowerCase(java.util.Locale.ROOT);
+                if (!sort.equals("score") && !sort.equals("lowest_price")
+                        && !sort.equals("highest_price") && !sort.equals("first")) {
+                    throw new IllegalArgumentException("bad_pick_sort: " + sort);
+                }
+                String targetBtn = payload.optString("target_button", "").trim();
+                if (!targetBtn.isEmpty() && HandService.isDangerous(targetBtn)) {
+                    throw new SecurityException("danger_guard: " + targetBtn);
+                }
+                step.put("action", action);
+                step.put("sort", sort);
+                if (!targetBtn.isEmpty()) step.put("target_button", targetBtn);
+                step.put("dry_run", payload.optBoolean("dry_run", false));
+                JSONArray reqKw = payload.optJSONArray("require_keywords");
+                if (reqKw != null) step.put("require_keywords", reqKw);
+                JSONArray excKw = payload.optJSONArray("exclude");
+                if (excKw != null) step.put("exclude", excKw);
+                JSONArray prefKw = payload.optJSONArray("prefer");
+                if (prefKw != null) step.put("prefer", prefKw);
+                break;
+            }
             case "tap_best": case "scroll_find_tap": {
                 String query = firstNonEmpty(payload, "query", "label", "text", "target");
                 if (query.isEmpty()) throw new IllegalArgumentException("tap_best_needs_query");
@@ -612,6 +634,12 @@ final class JobExecutor {
                     throw new IllegalArgumentException("bad_on_timeout");
                 }
                 step.put("on_timeout", onTimeout);
+                String cpMode = payload.optString("checkpoint_mode", "diff").trim().toLowerCase(java.util.Locale.ROOT);
+                if (!cpMode.equals("diff") && !cpMode.equals("menu")
+                        && !cpMode.equals("compact") && !cpMode.equals("full")) {
+                    throw new IllegalArgumentException("bad_checkpoint_mode");
+                }
+                step.put("checkpoint_mode", cpMode);
                 break;
             }
             default:
@@ -1291,7 +1319,7 @@ final class JobExecutor {
                 switch (action) {
                     case "screenshot":
                     case "tap_text": case "tap_xy": case "type_text":
-                    case "search_text": case "tap_best":
+                    case "search_text": case "tap_best": case "pick_and_tap":
                     case "scroll_find_tap": case "scroll":
                     case "wait_text":
                         throw new SecurityException("blocked_sensitive_app");
@@ -1527,6 +1555,8 @@ final class JobExecutor {
             case "search_text":
                 return hand.searchText(step.optString("value", ""),
                         step.optString("target", ""));
+            case "pick_and_tap":
+                return hand.pickAndTap(step);
             case "tap_best":
                 return hand.tapBest(step.optString("query", ""));
             case "scroll_find_tap":
@@ -1610,10 +1640,30 @@ final class JobExecutor {
         // (snapshot은 요약/마스킹·민감 앱 차단이 적용된 것만 올라간다).
         RelayClient client = new RelayClient(Config.relayUrl(ctx), Config.deviceToken(ctx),
                 Config.pairId(ctx), Config.appVersion(ctx));
-        // 예외에서만 화면을 올린다. diff라 바뀐 부분 중심으로 가볍다.
-        JSONObject snapshot = hand == null ? null : (InstallMode.active(ctx)
-                ? installModeSnapshot(ctx, hand, false)
-                : hand.snapshot("diff", 0));
+        // 예외에서만 화면을 올린다.
+        // 기본(diff)은 기존 호환성을 유지하면서 action_menu(page_brief+번호 메뉴)를 함께 싣고,
+        // checkpoint_mode="menu"일 때는 가벼운 page_brief+번호 메뉴만 보내 토큰·지연을 줄인다.
+        String cpMode = step.optString("checkpoint_mode", "diff");
+        JSONObject snapshot;
+        if (hand == null) {
+            snapshot = null;
+        } else if (InstallMode.active(ctx)) {
+            snapshot = installModeSnapshot(ctx, hand, false);
+        } else if ("menu".equals(cpMode)) {
+            snapshot = ActionMenu.build(hand);
+        } else {
+            snapshot = hand.snapshot(cpMode, 0);
+            try {
+                JSONObject menu = ActionMenu.build(hand);
+                snapshot.put("action_menu", menu);
+                if (!snapshot.has("page_brief") && menu.has("page_brief")) {
+                    snapshot.put("page_brief", menu.optJSONObject("page_brief"));
+                }
+            } catch (Exception ignored) {
+                // 메뉴 첨부 실패가 기존 checkpoint 에스컬레이션을 막지 않게 둔다.
+            }
+        }
+        out.put("checkpoint_mode", cpMode);
         String cpId = client.postCheckpoint(routineId, question, snapshot);
         out.put("checkpoint_id", cpId);
         long deadline = System.currentTimeMillis() + timeoutSec * 1000L;

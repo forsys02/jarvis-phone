@@ -1624,6 +1624,292 @@ public class HandService extends AccessibilityService {
      * 가격/평점/리뷰 신호·클릭 가능·카드 면적·위쪽 위치를 가산한다.
      * 제목이 가려진(- - -) 상품도 desc의 옵션/가격 신호로 잡힌다.
      */
+    private static final Pattern PRICE_KRW = Pattern.compile(
+            "(?:₩|KRW\\s*)?([0-9]{1,3}(?:,[0-9]{3})+|[0-9]{3,})\\s*원");
+    private static final Pattern PRICE_PREFIX_KRW = Pattern.compile(
+            "(?:₩|KRW\\s*)([0-9]{1,3}(?:,[0-9]{3})+|[0-9]{3,})");
+    private static final Pattern PRICE_USD = Pattern.compile(
+            "(?:\\$|USD\\s*)([0-9]{1,3}(?:,[0-9]{3})*(?:\\.[0-9]{1,2})?|[0-9]+(?:\\.[0-9]{1,2})?)");
+
+    private static boolean matchesGenericToken(String textLower, String kw) {
+        if (textLower == null || kw == null) return false;
+        String k = kw.trim().toLowerCase(Locale.ROOT);
+        if (k.isEmpty()) return false;
+        boolean ascii = k.matches("[a-z0-9_\\- ]+");
+        if (ascii) {
+            return Pattern.compile("\\b" + Pattern.quote(k) + "\\b",
+                    Pattern.CASE_INSENSITIVE).matcher(textLower).find();
+        }
+        return textLower.contains(k);
+    }
+
+    private static Double parsePriceValue(String text) {
+        if (text == null || text.isEmpty()) return null;
+        java.util.regex.Matcher m = PRICE_KRW.matcher(text);
+        if (m.find()) {
+            try { return Double.parseDouble(m.group(1).replace(",", "")); }
+            catch (Exception ignored) {}
+        }
+        m = PRICE_PREFIX_KRW.matcher(text);
+        if (m.find()) {
+            try { return Double.parseDouble(m.group(1).replace(",", "")); }
+            catch (Exception ignored) {}
+        }
+        m = PRICE_USD.matcher(text);
+        if (m.find()) {
+            try { return Double.parseDouble(m.group(1).replace(",", "")); }
+            catch (Exception ignored) {}
+        }
+        return null;
+    }
+
+    private static void collectSafeCardText(AccessibilityNodeInfo node,
+                                            StringBuilder sb,
+                                            boolean[] hasPassword,
+                                            boolean[] hasClickable,
+                                            int depth) {
+        if (node == null || depth > 6) return;
+        if (node.isPassword()) {
+            hasPassword[0] = true;
+            return;
+        }
+        if (node.isClickable()) hasClickable[0] = true;
+        String t = str(node.getText());
+        if (!t.isEmpty()) sb.append(t).append(' ');
+        String d = str(node.getContentDescription());
+        if (!d.isEmpty() && !d.equals(t)) sb.append(d).append(' ');
+        for (int i = 0; i < node.getChildCount(); i++) {
+            AccessibilityNodeInfo c = node.getChild(i);
+            if (c != null) {
+                collectSafeCardText(c, sb, hasPassword, hasClickable, depth + 1);
+                c.recycle();
+            }
+        }
+    }
+
+    private static AccessibilityNodeInfo findButtonInCard(AccessibilityNodeInfo card,
+                                                          String targetButton,
+                                                          int depth) {
+        if (card == null || depth > 6 || targetButton == null || targetButton.isEmpty()) {
+            return null;
+        }
+        if (card.isPassword()) return null;
+        String t = str(card.getText());
+        String d = str(card.getContentDescription());
+        String label = !t.isEmpty() ? t : d;
+        if (card.isClickable() && card.isEnabled() && !label.isEmpty()
+                && matchesGenericToken(label.toLowerCase(Locale.ROOT), targetButton)) {
+            return AccessibilityNodeInfo.obtain(card);
+        }
+        for (int i = 0; i < card.getChildCount(); i++) {
+            AccessibilityNodeInfo c = card.getChild(i);
+            if (c != null) {
+                AccessibilityNodeInfo hit = findButtonInCard(c, targetButton, depth + 1);
+                c.recycle();
+                if (hit != null) return hit;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * 범용 카드/행 선택 및 탭(pick_and_tap).
+     * 특정 앱/뷰 ID 하드코딩 없이 반복 카드 컨테이너를 점수화하고,
+     * require_keywords/exclude/prefer/sort/target_button/dry_run을 처리한다.
+     * 일치 카드가 없거나 가격 정렬이 불가능하면 억지로 누르지 않고 예외를 던져
+     * on_error: checkpoint로 복귀시킨다.
+     */
+    JSONObject pickAndTap(JSONObject step) throws Exception {
+        if (sensitiveForeground()) {
+            throw new SecurityException("blocked_sensitive_app");
+        }
+        JSONArray reqArr = step.optJSONArray("require_keywords");
+        JSONArray excArr = step.optJSONArray("exclude");
+        JSONArray prefArr = step.optJSONArray("prefer");
+        String sortMode = step.optString("sort", "score").trim().toLowerCase(Locale.ROOT);
+        String targetButton = step.optString("target_button", "").trim();
+        boolean dryRun = step.optBoolean("dry_run", false);
+
+        if (!targetButton.isEmpty() && isDangerous(targetButton)) {
+            throw new SecurityException("danger_guard: " + targetButton);
+        }
+
+        AccessibilityNodeInfo root = getRootInActiveWindow();
+        if (root == null) throw new IllegalStateException("no_active_window");
+
+        android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+        int sw = dm != null && dm.widthPixels > 0 ? dm.widthPixels : 1080;
+        int sh = dm != null && dm.heightPixels > 0 ? dm.heightPixels : 2400;
+
+        List<JSONObject> cands = new ArrayList<>();
+        List<Integer> scores = new ArrayList<>();
+        List<Double> prices = new ArrayList<>();
+        List<Integer> tops = new ArrayList<>();
+        List<Integer> depths = new ArrayList<>();
+
+        ArrayDeque<AccessibilityNodeInfo> q = new ArrayDeque<>();
+        ArrayDeque<Integer> dq = new ArrayDeque<>();
+        q.add(root);
+        dq.add(0);
+        Rect b = new Rect();
+        try {
+            while (!q.isEmpty()) {
+                AccessibilityNodeInfo n = q.poll();
+                int depth = dq.poll();
+                n.getBoundsInScreen(b);
+                boolean sized = b.width() >= 160 && b.height() >= 48
+                        && !(b.width() > sw * 0.92f && b.height() > sh * 0.85f)
+                        && b.bottom > 0 && b.top < sh && b.right > 0 && b.left < sw;
+                if (sized && !n.isPassword()) {
+                    StringBuilder sb = new StringBuilder();
+                    boolean[] hasPw = new boolean[1];
+                    boolean[] hasClick = new boolean[1];
+                    hasClick[0] = n.isClickable();
+                    collectSafeCardText(n, sb, hasPw, hasClick, 0);
+                    String cardText = sb.toString().trim();
+                    if (!hasPw[0] && hasClick[0] && !cardText.isEmpty()
+                            && cardText.length() >= 2 && cardText.length() <= 600) {
+                        String low = cardText.toLowerCase(Locale.ROOT);
+                        boolean ok = true;
+                        if (reqArr != null) {
+                            for (int i = 0; i < reqArr.length(); i++) {
+                                String rk = reqArr.optString(i, "").trim();
+                                if (!rk.isEmpty() && !matchesGenericToken(low, rk)) {
+                                    ok = false;
+                                    break;
+                                }
+                            }
+                        }
+                        if (ok && excArr != null) {
+                            for (int i = 0; i < excArr.length(); i++) {
+                                String ek = excArr.optString(i, "").trim();
+                                if (!ek.isEmpty() && matchesGenericToken(low, ek)) {
+                                    ok = false;
+                                    break;
+                                }
+                            }
+                        }
+                        if (ok) {
+                            int score = 10;
+                            if (prefArr != null) {
+                                for (int i = 0; i < prefArr.length(); i++) {
+                                    String pk = prefArr.optString(i, "").trim();
+                                    if (!pk.isEmpty() && matchesGenericToken(low, pk)) {
+                                        score += 25;
+                                    }
+                                }
+                            }
+                            Double price = parsePriceValue(cardText);
+                            if (price != null) score += 5;
+                            int tx = b.centerX();
+                            int ty = b.centerY();
+                            String btnLabel = "";
+                            boolean btnMissing = false;
+                            if (!targetButton.isEmpty()) {
+                                AccessibilityNodeInfo btn = findButtonInCard(n, targetButton, 0);
+                                if (btn == null) {
+                                    btnMissing = true;
+                                } else {
+                                    Rect bb = new Rect();
+                                    btn.getBoundsInScreen(bb);
+                                    tx = bb.centerX();
+                                    ty = bb.centerY();
+                                    btnLabel = !str(btn.getText()).isEmpty()
+                                            ? str(btn.getText()) : str(btn.getContentDescription());
+                                    btn.recycle();
+                                    score += 15;
+                                }
+                            }
+                            if (!btnMissing && (!("lowest_price".equals(sortMode)
+                                    || "highest_price".equals(sortMode)) || price != null)) {
+                                JSONObject rec = new JSONObject();
+                                rec.put("text", maskSensitive(truncate(cardText, 120)));
+                                rec.put("score", score);
+                                if (price != null) rec.put("price", price);
+                                rec.put("tap_x", tx);
+                                rec.put("tap_y", ty);
+                                if (!btnLabel.isEmpty()) rec.put("button", btnLabel);
+                                cands.add(rec);
+                                scores.add(score);
+                                prices.add(price);
+                                tops.add(b.top);
+                                depths.add(depth);
+                            }
+                        }
+                    }
+                }
+                for (int i = 0; i < n.getChildCount(); i++) {
+                    AccessibilityNodeInfo c = n.getChild(i);
+                    if (c != null) {
+                        q.add(c);
+                        dq.add(depth + 1);
+                    }
+                }
+                n.recycle();
+            }
+        } finally {
+            while (!q.isEmpty()) {
+                try { q.poll().recycle(); } catch (Exception ignored) {}
+            }
+        }
+
+        if (cands.isEmpty()) {
+            if ("lowest_price".equals(sortMode) || "highest_price".equals(sortMode)) {
+                throw new IllegalStateException("no_priced_matching_card");
+            }
+            throw new IllegalStateException("no_matching_card");
+        }
+
+        List<Integer> order = new ArrayList<>();
+        for (int i = 0; i < cands.size(); i++) order.add(i);
+        Collections.sort(order, new Comparator<Integer>() {
+            @Override public int compare(Integer a, Integer b2) {
+                if ("lowest_price".equals(sortMode)) {
+                    int c = Double.compare(prices.get(a), prices.get(b2));
+                    if (c != 0) return c;
+                } else if ("highest_price".equals(sortMode)) {
+                    int c = Double.compare(prices.get(b2), prices.get(a));
+                    if (c != 0) return c;
+                } else if ("first".equals(sortMode)) {
+                    int c = Integer.compare(tops.get(a), tops.get(b2));
+                    if (c != 0) return c;
+                } else {
+                    int c = Integer.compare(scores.get(b2), scores.get(a));
+                    if (c != 0) return c;
+                }
+                // 동률이면 더 안쪽(구체적인) 카드 컨테이너 우선
+                return Integer.compare(depths.get(b2), depths.get(a));
+            }
+        });
+
+        JSONObject picked = cands.get(order.get(0));
+        int tx = picked.optInt("tap_x", -1);
+        int ty = picked.optInt("tap_y", -1);
+        String btnText = picked.optString("button", "");
+        if (!btnText.isEmpty() && isDangerous(btnText)) {
+            throw new SecurityException("danger_guard: " + btnText);
+        }
+        String verdict = coordinateVerdict(tx, ty);
+        if (verdict != null && verdict.startsWith("danger:")) {
+            throw new SecurityException("danger_guard: "
+                    + verdict.substring("danger:".length()));
+        }
+
+        JSONObject out = new JSONObject();
+        out.put("ok", true);
+        out.put("dry_run", dryRun);
+        out.put("sort", sortMode);
+        out.put("candidate_count", cands.size());
+        out.put("picked", picked);
+        if (!dryRun) {
+            long genBefore = generation();
+            JSONObject tapRes = tapXy(tx, ty, "unknown".equals(verdict));
+            awaitQuiet(genBefore, 600, 40);
+            out.put("tap", tapRes);
+        }
+        return out;
+    }
+
     JSONObject tapBest(String query) throws Exception {
         if (query == null || query.trim().isEmpty()) {
             throw new IllegalArgumentException("query required");

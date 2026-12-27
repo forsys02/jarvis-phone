@@ -754,7 +754,7 @@ MEDIA_ACTIONS = ("media_play_pause", "media_play", "media_pause",
                  "media_fast_forward", "media_rewind",
                  "media_volume_up", "media_volume_down",
                  "media_volume_mute", "media_shuffle_all")
-ALLOWED_ACTIONS = {"snapshot", "tap", "type", "search", "tap_best",
+ALLOWED_ACTIONS = {"snapshot", "tap", "type", "search", "tap_best", "pick_and_tap",
                    "menu_tap", "menu_type", "menu_seq",
                    "scroll_find_tap", "scroll", "wait",
                    "wait_text", "wait_package", "back", "home", "open_app",
