@@ -194,6 +194,16 @@ fn rotate_token() -> String {
             let _ = fs::write(&path, v.to_string());
         }
     }
+    // relay.json 자동 기록: 토큰은 exe가 직접 심는다. 사용자는 수정하지 않는다.
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            let f = dir.join("relay.json");
+            let mut v: Value = fs::read_to_string(&f).ok()
+                .and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(json!({}));
+            v["token"] = json!(token);
+            let _ = fs::write(&f, v.to_string());
+        }
+    }
     token
 }
 
