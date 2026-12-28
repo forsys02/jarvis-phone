@@ -1,6 +1,6 @@
 [package]
 name = "pc-nyangson"
-version = "0.4.7"
+version = "0.4.8"
 edition = "2021"
 
 [dependencies]
@@ -9,6 +9,9 @@ tiny_http = "0.12"
 sha2 = "0.10"
 getrandom = "0.2"
 ureq = { version = "2", features = ["json", "tls"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-pemfile = "2"
+rcgen = "0.13"
 
 [features]
 default = ["tray"]
