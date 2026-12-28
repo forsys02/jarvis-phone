@@ -4669,7 +4669,7 @@ box-shadow:0 8px 22px var(--accent-glow),inset 0 1px 0 rgba(255,255,255,.45)}
 <div class="row" style="margin-top:8px"><button class="primary" id="pcTokenRegister" type="button">토큰 등록</button><button id="pcTokenVerify" type="button">등록 확인</button><button id="pcTokenClear" type="button">등록 지우기</button></div>
 <div class="muted" id="pcTokenMsg" style="margin-top:8px"></div>
 <div style="margin-top:14px"><b>AI 정독 매뉴얼 파일 (PC 경로)</b>
-<div class="muted" style="margin-top:6px">AI가 최초 접근 시 반드시 읽어야 하는 PC의 특정 파일을 지정해요. 비워두면 exe 내장 매뉴얼을 써요.</div>
+<div class="muted" style="margin-top:6px">AI가 최초 접근 시 반드시 읽어야 하는 PC의 특정 파일을 지정해요. 기본값은 c:\\agents.md예요. 파일이 없으면 무시하고 exe 내장 매뉴얼을 쓰며, 경로는 바꿀 수 있어요.</div>
 <input id="manualPath" type="text" placeholder="예: c:\\agents.md" style="width:100%;margin-top:8px;padding:10px;border-radius:12px;box-sizing:border-box">
 <div class="row" style="margin-top:8px"><button class="primary" id="manualPathSave" type="button">매뉴얼 파일 지정</button></div>
 <div class="muted" id="manualPathMsg" style="margin-top:8px"></div></div></div>
