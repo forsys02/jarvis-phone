@@ -5684,15 +5684,18 @@ def make_handler(relay: Relay, local_control=False):
                 self.send_header("Cache-Control", "no-cache")
                 self.end_headers()
                 try:
+                    beats = 0
                     while True:
                         PC_LAST_SEEN[0] = time.time()
                         if PC_QUEUE:
                             task = PC_QUEUE.pop(0)
                             self.wfile.write(("data: " + json.dumps(task) + "\n\n").encode())
-                        else:
+                            self.wfile.flush()
+                        elif beats % 100 == 0:
                             self.wfile.write(b": heartbeat\n\n")
-                        self.wfile.flush()
-                        time.sleep(0.2 if PC_QUEUE else 5)
+                            self.wfile.flush()
+                        beats += 1
+                        time.sleep(0.05)
                 except (BrokenPipeError, ConnectionResetError):
                     pass
                 return
