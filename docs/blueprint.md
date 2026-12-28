@@ -776,3 +776,9 @@ BouncyCastle 1.81 중 AES-GCM/HKDF/SHA256/Base64 부분만 쓴다. 빌드 시
 - 토큰 인증, 모바일은 PC에 기생해 중계받는다.
 - 클라우드플레어 터널은 뮤즈 VM 프록시에 막힘 실측.
 - 테일스케일은 폴백.
+
+### 구현 (2026-12-29, 냥손PC 0.4.7)
+- 직접 모드는 명시 설정으로만 켠다: config `direct_enabled`/`upnp_enabled`/`mobile_relay_enabled` 또는 환경변수 `PC_NYANGSON_DIRECT=1` 등. 자동으로 켜지지 않으며, 켜면 출발지 바인딩 대신 Bearer 토큰 해시 대조가 인증을 담당한다.
+- UPnP: SSDP 탐색(IGD v2/v1, WANIPConnection) → 장치 설명 XML에서 controlURL 추출 → SOAP AddPortMapping(TCP, lease 3600초) → GetSpecificPortMappingEntry로 내부 클라이언트 일치 검증 → GetExternalIPAddress. 검증 통과 시에만 `upnp.state=mapped, verified=true`. 30분마다 갱신, 실패 시 60초 백오프와 `state=failed`+오류 기록. 상태는 `get_status.upnp`로 실측 보고.
+- 모바일 기생 중계 기초: PC가 큐를 들고 `POST /mobile/tasks`(PC 토큰), `GET /mobile/tasks/next`(모바일 토큰), `POST /mobile/tasks/{id}/result`(모바일 토큰), `GET /mobile/tasks/{id}`(PC 토큰). 모바일 토큰은 별도 해시(`mobile_token_sha256` config 또는 `PC_NYANGSON_MOBILE_TOKEN` 환경변수)로만 검증하고 평문 저장하지 않는다. 큐는 메모리, 10분 만료, `get_status.mobile`에 queued/last_seen.
+- 남은 일: 폰 APK가 PC 직접 주소로 붙는 경로, 관제판 직접 모드 토글, 외부망 실측(공유기 UPnP 허용 여부 포함).
