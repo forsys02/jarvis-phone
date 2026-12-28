@@ -4730,8 +4730,10 @@ function render(st){
   lastState=st;renderDeviceOptions(st);
   var online=st.online_devices||0,ds=st.device_summary||{};
   document.getElementById("dot").className="dot"+(online?" on":"");
+  var onlineNames=(ds.devices||[]).filter(function(d){return d.online;})
+    .map(function(d){return d.device||"폰";});
   document.getElementById("title").textContent=online?
-    ("● 온라인"+(ds.busy?" · 작업 중":"")):"○ 오프라인";
+    ("● 온라인 · "+onlineNames.join(", ")+(ds.busy?" · 작업 중":"")):"○ 오프라인";
   document.getElementById("versions").textContent=
     "냥손mobile 앱 "+(ds.apk_version||"?")+" · 릴레이 "+(st.relay_version||"?")+
     " · 관제 UI "+((st.control_ui||{}).ui_version||st.relay_version||"?")+
@@ -4755,7 +4757,7 @@ function render(st){
   document.getElementById("addr").textContent=
     (st.public_url?(((st.public_url_mismatch||st.public_url_stale)?
       "기록주소(확인 필요) ":"현재주소 ")+st.public_url+" · "):"")+
-    "온라인 "+online+"/페어링 "+(st.paired_devices||0)+
+    "온라인 "+online+(onlineNames.length?" ("+onlineNames.join(", ")+")":"")+"/페어링 "+(st.paired_devices||0)+
     (st.pending_pairs?(" · 대기 "+st.pending_pairs):"");
   if(pair&&st.last_pair_claimed_at&&
      st.last_pair_claimed_at>=pair.issued_at)clearPair("연결됐어요 ✅");
