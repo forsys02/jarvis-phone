@@ -112,6 +112,9 @@ bootstrap·keepalive 기본 후보(프로세스 없을 때 찾는 순서, 두 �
 | Python 3·openssl·curl·git | VM 기본 도구 확인 | 릴레이·bootstrap·MANIFEST 서명 검증·진단 실행 |
 | WOL 헬퍼 | `~/.config/nyangson/wol.py`, 대상 정보는 `~/.config/nyangson/wol-targets.json`(600) | 폰 냥손 `wol_wake`로 PC 깨우기. MAC 값은 출력·공유 금지, 패킷 수와 PC 복귀 시간만 보고 |
 
+
+빌드 한 줄과 키 보존: JDK 17 이상과 Android SDK build-tools를 준비하고 `cd android && bash build.sh --booster`로 빌드한다. 릴리스 키스토어는 `~/.config/nyangson/nyangson-release.keystore`(600), 비밀번호 파일은 같은 폴더에 600으로 두고 값은 출력하지 않는다. 키가 없으면 자기 키를 새로 만들고, 만든 즉시 외부 백업 위치를 정해 백업 여부를 값으로 보고한다. 빌드 산출물 해시는 설치 전 대조하고, 도구 설치는 `adb version` 등 버전 출력 값으로 검증한다. PC는 `pc-nyangson/app`에서 빌드하며 소스 버전과 실행 exe 버전을 분리해 보고한다.
+
 원칙: APK·exe 바이너리는 내부 배포이므로 GitHub 저장소에 올리지 않는다. GitHub에는 소스 코드와 설계도만 반영한다. 서명키·토큰·MAC·프록시 자격 같은 비밀 값은 설계도·저장소·보고에 적지 않고 경로와 존재 여부만 기록한다. 도구가 없으면 설치부터 하고, 설치가 막히면 막힌 지점과 오류를 값으로 보고한다. 전용 액션이 없다는 이유로 멈추지 말고 ADB·테일스케일·기본 액션 조합으로 먼저 시도한다.
 
 ## 소스 복제 설치 (2026-12-25)
