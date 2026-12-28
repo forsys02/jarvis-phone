@@ -715,11 +715,21 @@ static SEEN_IDS: std::sync::Mutex<Option<std::collections::HashSet<String>>> = s
 fn relay_poll_loop(cfg: Config) {
     // 모바일처럼 릴레이에 붙는다: PC가 먼저 나가서 명령을 받아온다.
     // 같은 네트워크가 아니어도 되고, PC 포트를 열지 않는다.
-    let relay = match std::env::var("PC_NYANGSON_RELAY_URL") {
-        Ok(v) if !v.trim().is_empty() => v.trim().trim_end_matches('/').to_string(),
-        _ => return,
-    };
-    let token = std::env::var("PC_NYANGSON_RELAY_TOKEN").unwrap_or_default();
+    // exe 옆 relay.json {"url": "...", "token": "..."} 또는 환경변수.
+    let file_cfg: Value = std::env::current_exe().ok()
+        .and_then(|e| e.parent().map(|d| d.join("relay.json")))
+        .and_then(|f| std::fs::read_to_string(f).ok())
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or(json!({}));
+    let relay = std::env::var("PC_NYANGSON_RELAY_URL").ok()
+        .filter(|v| !v.trim().is_empty())
+        .or_else(|| file_cfg.get("url").and_then(|v| v.as_str()).map(|s| s.to_string()))
+        .map(|v| v.trim().trim_end_matches('/').to_string());
+    let relay = match relay { Some(r) if !r.is_empty() => r, _ => return };
+    let token = std::env::var("PC_NYANGSON_RELAY_TOKEN").ok()
+        .filter(|v| !v.is_empty())
+        .or_else(|| file_cfg.get("token").and_then(|v| v.as_str()).map(|s| s.to_string()))
+        .unwrap_or_default();
     if token.is_empty() { return; }
     println!("[pc-nyangson] relay poll: {}", relay);
     loop {
