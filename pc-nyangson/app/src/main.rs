@@ -594,25 +594,55 @@ fn serve(cfg: Config) {
     }
 }
 
+/// 트레이 토글 라벨: 체크 표시와 함께 켜짐/꺼짐을 글자로도 보여준다.
+/// 체크 표시만으로는 켜진 건지 꺼진 건지 헷갈린다는 지적 반영.
+fn toggle_label(name: &str, on: bool) -> String {
+    if on { format!("{} — ● 켜짐", name) } else { format!("{} — ○ 꺼짐", name) }
+}
+
+#[cfg(all(windows, feature = "tray"))]
+fn autostart_enabled() -> bool {
+    ps("Get-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run' -Name NyangSonPC -ErrorAction SilentlyContinue | Select-Object -ExpandProperty NyangSonPC")
+        .map(|v| v["stdout"].as_str().unwrap_or("").trim().len() > 0).unwrap_or(false)
+}
+
 #[cfg(all(windows, feature = "tray"))]
 fn tray_and_serve(cfg: Config) {
-    use tray_icon::menu::{Menu, MenuEvent, MenuItem};
+    use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem};
     use tray_icon::{Icon, TrayIconBuilder};
     use winit::event_loop::{ControlFlow, EventLoop};
 
+    let owner_only = cfg.owner_only;
     std::thread::spawn(move || serve(cfg));
     let event_loop = EventLoop::new().expect("event loop");
     let menu = Menu::new();
-    let pause_item = MenuItem::new("일시정지/재개", true, None);
-    let lan_item = MenuItem::new("로컬 LAN 허용 켜기/끄기", true, None);
-    let write_item = MenuItem::new("쓰기 도구 허용 켜기/끄기", true, None);
-    let auto_item = MenuItem::new("부팅 시 자동 실행 켜기/끄기", true, None);
+    // 맨 위 상태 줄(누를 수 없음): 지금 실행 중인지 일시정지인지 바로 보인다.
+    let status_item = MenuItem::new(
+        format!("냥손PC {} · 실행 중", env!("CARGO_PKG_VERSION")), false, None);
+    let pause_item = CheckMenuItem::new(
+        toggle_label("일시정지", PAUSED.load(Ordering::Relaxed)),
+        true, PAUSED.load(Ordering::Relaxed), None);
+    // 소유자 전용 바인딩 중에는 LAN을 열 수 없으니 잠김으로 표시하고 비활성화한다.
+    let lan_on = ALLOW_LAN.load(Ordering::Relaxed);
+    let lan_item = CheckMenuItem::new(
+        if owner_only { "로컬 LAN 허용 — 🔒 잠김 (소유자 전용 바인딩)".to_string() }
+        else { toggle_label("로컬 LAN 허용", lan_on) },
+        !owner_only, lan_on, None);
+    let write_on = ALLOW_WRITE.load(Ordering::Relaxed);
+    let write_item = CheckMenuItem::new(
+        toggle_label("쓰기 도구 허용", write_on), true, write_on, None);
+    let auto_on = autostart_enabled();
+    let auto_item = CheckMenuItem::new(
+        toggle_label("부팅 시 자동 실행", auto_on), true, auto_on, None);
     let token_item = MenuItem::new("토큰 갱신 (옛 토큰 즉시 무효)", true, None);
     let quit_item = MenuItem::new("종료", true, None);
+    let _ = menu.append(&status_item);
+    let _ = menu.append(&PredefinedMenuItem::separator());
     let _ = menu.append(&pause_item);
     let _ = menu.append(&lan_item);
     let _ = menu.append(&write_item);
     let _ = menu.append(&auto_item);
+    let _ = menu.append(&PredefinedMenuItem::separator());
     let _ = menu.append(&token_item);
     let _ = menu.append(&quit_item);
     // 16x16 단색 아이콘 (RGBA)
@@ -637,6 +667,11 @@ fn tray_and_serve(cfg: Config) {
             if ev.id == pause_id {
                 let now_paused = !PAUSED.load(Ordering::Relaxed);
                 PAUSED.store(now_paused, Ordering::Relaxed);
+                pause_item.set_checked(now_paused);
+                pause_item.set_text(toggle_label("일시정지", now_paused));
+                status_item.set_text(format!(
+                    "냥손PC {} · {}", env!("CARGO_PKG_VERSION"),
+                    if now_paused { "⏸ 일시정지 중" } else { "실행 중" }));
                 println!("[pc-nyangson] paused={}", now_paused);
             } else if ev.id == token_id {
                 // 새 토큰은 PC 로컬 파일로만 전달한다. 등록 후 지울 것.
@@ -646,23 +681,33 @@ fn tray_and_serve(cfg: Config) {
                 println!("[pc-nyangson] 토큰 갱신됨. 새 토큰: {} (등록 후 삭제)", path.display());
             } else if ev.id == lan_id {
                 if OWNER_ONLY.load(Ordering::Relaxed) {
+                    // 비활성화라 보통 여기 안 오지만, 표시가 실제와 어긋나지 않게 되돌린다.
+                    lan_item.set_checked(false);
+                    lan_item.set_text("로컬 LAN 허용 — 🔒 잠김 (소유자 전용 바인딩)");
                     println!("[pc-nyangson] 소유자 전용 바인딩 중이라 LAN을 열 수 없어요");
                     return;
                 }
                 let v = !ALLOW_LAN.load(Ordering::Relaxed);
                 ALLOW_LAN.store(v, Ordering::Relaxed);
                 persist_setting("allow_lan", v);
+                lan_item.set_checked(v);
+                lan_item.set_text(toggle_label("로컬 LAN 허용", v));
                 println!("[pc-nyangson] allow_lan={}", v);
             } else if ev.id == write_id {
                 let v = !ALLOW_WRITE.load(Ordering::Relaxed);
                 ALLOW_WRITE.store(v, Ordering::Relaxed);
                 persist_setting("allow_write", v);
+                write_item.set_checked(v);
+                write_item.set_text(toggle_label("쓰기 도구 허용", v));
                 println!("[pc-nyangson] allow_write={}", v);
             } else if ev.id == auto_id {
-                let cur = ps("Get-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run' -Name NyangSonPC -ErrorAction SilentlyContinue | Select-Object -ExpandProperty NyangSonPC")
-                    .map(|v| v["stdout"].as_str().unwrap_or("").trim().len() > 0).unwrap_or(false);
+                let cur = autostart_enabled();
                 let _ = extra_tool("autostart_set", &json!({"enabled": !cur}));
-                println!("[pc-nyangson] autostart={}", !cur);
+                // 표시가 실제와 어긋나지 않게 레지스트리를 다시 읽어 반영한다.
+                let now_on = autostart_enabled();
+                auto_item.set_checked(now_on);
+                auto_item.set_text(toggle_label("부팅 시 자동 실행", now_on));
+                println!("[pc-nyangson] autostart={}", now_on);
             } else if ev.id == quit_id {
                 elwt.exit();
             }
@@ -949,6 +994,12 @@ fn extra_tool(name: &str, args: &Value) -> Result<Value, String> {
 mod tests {
     use super::*;
     fn ip(s: &str) -> std::net::IpAddr { s.parse().unwrap() }
+
+    #[test]
+    fn toggle_label_shows_state() {
+        assert_eq!(toggle_label("쓰기 도구 허용", true), "쓰기 도구 허용 — ● 켜짐");
+        assert_eq!(toggle_label("쓰기 도구 허용", false), "쓰기 도구 허용 — ○ 꺼짐");
+    }
 
     #[test]
     fn bound_peer_only_exact_match() {
