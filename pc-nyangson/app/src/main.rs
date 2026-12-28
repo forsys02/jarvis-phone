@@ -722,13 +722,20 @@ fn relay_poll_loop(cfg: Config) {
     if token.is_empty() { return; }
     println!("[pc-nyangson] relay poll: {}", relay);
     loop {
-        let next = ureq::get(&format!("{}/pc/next", relay))
+        let next = ureq::get(&format!("{}/pc/stream", relay))
             .set("Authorization", &format!("Bearer {}", token))
-            .timeout(std::time::Duration::from_secs(35)).call();
+            .timeout(std::time::Duration::from_secs(3600)).call();
         match next {
             Ok(resp) => {
-                if let Ok(v) = resp.into_json::<Value>() {
-                    if let Some(task) = v.get("task").filter(|t| !t.is_null()) {
+                {
+                    use std::io::BufRead;
+                    let reader = std::io::BufReader::new(resp.into_reader());
+                    for line in reader.lines() {
+                        let line = match line { Ok(l) => l, Err(_) => break };
+                        let Some(data) = line.strip_prefix("data: ") else { continue };
+                        let Ok(task_v) = serde_json::from_str::<Value>(data) else { continue };
+                        let task = &task_v;
+                        {
                         let id = task.get("id").and_then(|x| x.as_str()).unwrap_or("").to_string();
                         let tool = task.get("tool").and_then(|x| x.as_str()).unwrap_or("").to_string();
                         let args = task.get("arguments").cloned().unwrap_or(json!({}));
@@ -746,7 +753,7 @@ fn relay_poll_loop(cfg: Config) {
                         let _ = ureq::post(&format!("{}/pc/result", relay))
                             .set("Authorization", &format!("Bearer {}", token))
                             .send_json(json!({"id": id, "result": result}));
-                        continue;
+                        }
                     }
                 }
                 std::thread::sleep(std::time::Duration::from_secs(2));
