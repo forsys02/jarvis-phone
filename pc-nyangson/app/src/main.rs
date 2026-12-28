@@ -398,6 +398,14 @@ fn create_desktop_shortcut() -> Result<(String, PathBuf), String> {
 
 /// 설정 파일 config.json: {"bind":"0.0.0.0:18790","token_sha256":"...","allow_write":true}
 /// 토큰 평문은 저장하지 않는다. 최초 실행 시 토큰을 생성해 한 번만 출력하고 해시만 남긴다.
+/// config.json 읽기: PowerShell Set-Content -Encoding utf8이 붙이는
+/// BOM이 있으면 serde_json 파싱이 실패해 설정이 초기화(토큰 교체)되므로
+/// BOM을 제거하고 읽는다.
+fn read_config_text() -> String {
+    fs::read_to_string(config_dir().join("config.json"))
+        .unwrap_or_default().trim_start_matches('\u{feff}').to_string()
+}
+
 fn load_config() -> Config {
     let dir = config_dir();
     let _ = fs::create_dir_all(&dir);
@@ -419,7 +427,8 @@ fn load_config() -> Config {
     let mut mobile_token_sha256 = std::env::var("PC_NYANGSON_MOBILE_TOKEN")
         .ok().filter(|v| !v.is_empty()).map(|v| sha256_hex(&v)).unwrap_or_default();
     if let Ok(text) = fs::read_to_string(&path) {
-        if let Ok(v) = serde_json::from_str::<Value>(&text) {
+        let text = text.trim_start_matches('\u{feff}');
+        if let Ok(v) = serde_json::from_str::<Value>(text) {
             if let Some(b) = v.get("bind").and_then(|x| x.as_str()) { bind = b.into(); }
             if let Some(w) = v.get("allow_write").and_then(|x| x.as_bool()) { allow_write = w; }
             if let Some(m) = v.get("network_mode").and_then(|x| x.as_str()) {
@@ -957,7 +966,7 @@ fn https_serve(cfg: Config) {
     // 클라이언트 인증서(척척이 전용)를 가진 출발지만 TLS가 성립한다.
     // 토큰만으로는 외부에서 통과할 수 없다.
     let client_ca = std::env::var("PC_NYANGSON_TLS_CLIENT_CA").ok().or_else(|| {
-        let cfg_text = fs::read_to_string(config_dir().join("config.json")).unwrap_or_default();
+        let cfg_text = read_config_text();
         let cfg_v: Value = serde_json::from_str(&cfg_text).unwrap_or(json!({}));
         cfg_v.get("tls_client_ca_path").and_then(|v| v.as_str()).map(|v| v.to_string())
     });
@@ -1012,7 +1021,7 @@ fn hmac_sha256_hex(key: &str, msg: &str) -> String {
 fn origin_ok(header: &str, body: &str) -> bool {
     // 출발지 바인딩: 척척이만 아는 origin secret으로 서명한 요청만 통과.
     // 프록시가 클라이언트 인증서를 전달하지 못해 서명 헤더로 바인딩한다.
-    let cfg_text = fs::read_to_string(config_dir().join("config.json")).unwrap_or_default();
+    let cfg_text = read_config_text();
     let cfg_v: Value = serde_json::from_str(&cfg_text).unwrap_or(json!({}));
     let Some(secret) = cfg_v.get("origin_secret").and_then(|v| v.as_str()).filter(|v| !v.is_empty()) else { return false };
     let Some((ts, sig)) = header.split_once(':') else { return false };
