@@ -4618,17 +4618,28 @@ function downloadPersonalizedApk(){
   });
 }
 document.getElementById("apkPersonalized").onclick=downloadPersonalizedApk;
+function fallbackCopy(text){
+  var ta=document.createElement("textarea");ta.value=text;ta.readOnly=true;
+  ta.style.position="fixed";ta.style.top="0";ta.style.left="0";
+  ta.style.opacity="0";ta.style.fontSize="16px";
+  document.body.appendChild(ta);
+  try{ta.focus();ta.select();ta.setSelectionRange(0,ta.value.length);
+    return document.execCommand("copy")===true;}
+  catch(e){return false;}finally{ta.remove();}
+}
 function copyText(text,btn){
-  function done(){var o=btn.textContent;btn.textContent="✓ 복사됐어요";
-    setTimeout(function(){btn.textContent=o;},1500);}
+  var original=btn.dataset.label||btn.textContent;btn.dataset.label=original;
+  if(btn._copyTimer)clearTimeout(btn._copyTimer);
+  function feedback(ok){
+    btn.textContent=ok?"✓ 복사됐어요":"복사 실패 — 길게 눌러 복사해 주세요";
+    btn._copyTimer=setTimeout(function(){btn.textContent=original;},2200);
+  }
+  // Clipboard API가 있어도 웹뷰 권한으로 거부될 수 있어 클릭 흐름의 동기 fallback을 먼저 쓴다.
+  if(fallbackCopy(text)){feedback(true);return;}
   if(navigator.clipboard&&navigator.clipboard.writeText)
-    navigator.clipboard.writeText(text).then(done).catch(function(){
-      var o=btn.textContent;btn.textContent="복사 실패 — 길게 눌러 복사해 주세요";
-      setTimeout(function(){btn.textContent=o;},2000);});
-  else{var ta=document.createElement("textarea");ta.value=text;
-    document.body.appendChild(ta);ta.select();
-    try{document.execCommand("copy");done();}catch(e){}
-    ta.remove();}
+    navigator.clipboard.writeText(text).then(function(){feedback(true);})
+      .catch(function(){feedback(false);});
+  else feedback(false);
 }
 document.getElementById("copyInstall").onclick=function(){
   copyText("https://forsys02.github.io/jarvis-phone/",this);};
