@@ -22,7 +22,7 @@ use std::fs::{self, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 static PAUSED: AtomicBool = AtomicBool::new(false);
@@ -31,6 +31,25 @@ static ALLOW_WRITE: AtomicBool = AtomicBool::new(true);
 static OWNER_ONLY: AtomicBool = AtomicBool::new(false);
 /// 현재 토큰 해시. 트레이/CLI 토큰 갱신이 실행 중에도 반영되게 공유한다.
 static TOKEN_HASH: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+/// 다이렉트(8989 직접 HTTPS) 인증 성공 마지막 시각(epoch 초). 0=없음.
+/// 다이렉트는 상시 연결이 아니라 요청 단위라, 최근 성공을 연결로 본다.
+static LAST_DIRECT_OK: AtomicU64 = AtomicU64::new(0);
+/// 다이렉트 최근 성공으로 보는 시간(초). 지나면 릴레이/끊김 표시로 돌아간다.
+const DIRECT_RECENT_SEC: u64 = 600;
+
+/// 트레이 표시 상태: (상태 이름, 아이콘 RGBA, 툴팁 글자).
+/// 우선순위: 다이렉트 최근 성공(파랑) > 릴레이 연결(녹색) > 끊김(주황).
+/// 다이렉트로 붙었는데 주황으로 남던 문제(2026-12-29 지적) 수정.
+fn tray_state(relay_connected: bool, last_direct_ok: u64, now_sec: u64)
+    -> (&'static str, [u8; 4], &'static str) {
+    if last_direct_ok > 0 && now_sec.saturating_sub(last_direct_ok) <= DIRECT_RECENT_SEC {
+        ("direct", [0x2Eu8, 0x86, 0xDE, 0xFF], "냥손PC · 다이렉트 연결됨")
+    } else if relay_connected {
+        ("relay", [0x2Eu8, 0xCC, 0x71, 0xFF], "냥손PC · 릴레이 연결됨")
+    } else {
+        ("disconnected", [0xE8u8, 0x8B, 0x3A, 0xFF], "냥손PC · 끊김")
+    }
+}
 
 #[derive(Clone)]
 struct Config {
@@ -706,6 +725,12 @@ fn call_tool(cfg: &Config, name: &str, args: &Value) -> Result<Value, String> {
             "mobile_relay_enabled": cfg.mobile_relay_enabled,
             "mobile": mobile_status_json(),
             "relay_connected": RELAY_CONNECTED.load(Ordering::Relaxed),
+            "tray_state": tray_state(RELAY_CONNECTED.load(Ordering::Relaxed),
+                LAST_DIRECT_OK.load(Ordering::Relaxed), now()).0,
+            "direct_recent": tray_state(RELAY_CONNECTED.load(Ordering::Relaxed),
+                LAST_DIRECT_OK.load(Ordering::Relaxed), now()).0 == "direct",
+            "last_direct_age_sec": match LAST_DIRECT_OK.load(Ordering::Relaxed) {
+                0 => Value::Null, t => json!(now().saturating_sub(t)) },
             "https_enabled": HTTPS_LISTENING.load(Ordering::Relaxed),
             "https_port": HTTPS_PORT,
         })),
@@ -1094,6 +1119,8 @@ fn https_handle(cfg: Config, tls_cfg: std::sync::Arc<rustls::ServerConfig>,
             audit(&cfg, "auth", &format!("peer={} https_rejected", peer), false);
             (401, "unauthorized".to_string())
         } else {
+            // 다이렉트 인증 성공만 기록한다(health·거부는 연결로 안 침).
+            LAST_DIRECT_OK.store(now(), Ordering::Relaxed);
             let parsed: Value = serde_json::from_str(&body).unwrap_or(json!({}));
             (200, handle_rpc(&cfg, &parsed, &peer).to_string())
         }
@@ -1214,6 +1241,7 @@ fn tray_and_serve(cfg: Config) {
     let status_item = MenuItem::new(
         format!("냥손PC {} · 실행 중", env!("CARGO_PKG_VERSION")), false, None);
     let relay_item = MenuItem::new("릴레이 ○ 끊김", false, None);
+    let direct_item = MenuItem::new("다이렉트 ○ 최근 연결 없음", false, None);
     let pause_item = CheckMenuItem::new(
         toggle_label("일시정지", PAUSED.load(Ordering::Relaxed)),
         true, PAUSED.load(Ordering::Relaxed), None);
@@ -1234,6 +1262,7 @@ fn tray_and_serve(cfg: Config) {
     let quit_item = MenuItem::new("종료", true, None);
     let _ = menu.append(&status_item);
     let _ = menu.append(&relay_item);
+    let _ = menu.append(&direct_item);
     let _ = menu.append(&PredefinedMenuItem::separator());
     let _ = menu.append(&pause_item);
     let _ = menu.append(&lan_item);
@@ -1264,13 +1293,21 @@ fn tray_and_serve(cfg: Config) {
         elwt.set_control_flow(ControlFlow::WaitUntil(
             std::time::Instant::now() + std::time::Duration::from_secs(2)));
         let connected = RELAY_CONNECTED.load(Ordering::Relaxed);
+        let last_direct = LAST_DIRECT_OK.load(Ordering::Relaxed);
+        let (state, color, tooltip) = tray_state(connected, last_direct, now());
         relay_item.set_text(if connected {
             "릴레이 ● 연결됨 (SSE)" } else { "릴레이 ○ 끊김" });
-        let rgba: Vec<u8> = (0..16 * 16).flat_map(|_| if connected {
-            [0x2Eu8, 0xCC, 0x71, 0xFF] } else { [0xE8u8, 0x8B, 0x3A, 0xFF] }).collect();
+        direct_item.set_text(if state == "direct" {
+            format!("다이렉트 ● 연결됨 ({}초 전)", now().saturating_sub(last_direct))
+        } else if last_direct > 0 {
+            format!("다이렉트 ○ 최근 연결 없음 (마지막 {}초 전)",
+                    now().saturating_sub(last_direct))
+        } else { "다이렉트 ○ 최근 연결 없음".to_string() });
+        let rgba: Vec<u8> = (0..16 * 16).flat_map(|_| color).collect();
         if let Ok(icon) = Icon::from_rgba(rgba, 16, 16) {
             let _ = tray.set_icon(Some(icon));
         }
+        let _ = tray.set_tooltip(Some(tooltip));
         if let Ok(ev) = MenuEvent::receiver().try_recv() {
             if ev.id == pause_id {
                 let now_paused = !PAUSED.load(Ordering::Relaxed);
@@ -1871,6 +1908,22 @@ mod tests {
         // 빈 본문·모르는 모드는 정직하게 거부 (거짓 성공 없음)
         assert!(pc_type("", "paste", true).is_err());
         assert!(pc_type("x", "bogus", true).is_err());
+    }
+
+    #[test]
+    fn tray_state_colors_by_path() {
+        // 다이렉트 최근 성공 = 파랑, 릴레이보다 우선
+        let (s, c, t) = tray_state(true, 1000, 1100);
+        assert_eq!(s, "direct"); assert_eq!(c, [0x2E, 0x86, 0xDE, 0xFF]);
+        assert!(t.contains("다이렉트"));
+        // 다이렉트 오래됨 + 릴레이 연결 = 녹색
+        let (s, c, t) = tray_state(true, 1000, 1000 + DIRECT_RECENT_SEC + 1);
+        assert_eq!(s, "relay"); assert_eq!(c, [0x2E, 0xCC, 0x71, 0xFF]);
+        assert!(t.contains("릴레이"));
+        // 둘 다 없음 = 주황 끊김
+        let (s, c, t) = tray_state(false, 0, 5000);
+        assert_eq!(s, "disconnected"); assert_eq!(c, [0xE8, 0x8B, 0x3A, 0xFF]);
+        assert!(t.contains("끊김"));
     }
 
     #[test]
