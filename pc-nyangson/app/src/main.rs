@@ -943,6 +943,30 @@ fn https_serve(cfg: Config) {
     }
 }
 
+fn hmac_sha256_hex(key: &str, msg: &str) -> String {
+    let mut k = key.as_bytes().to_vec();
+    if k.len() > 64 { let h = Sha256::digest(&k); k = h.to_vec(); }
+    k.resize(64, 0);
+    let ipad: Vec<u8> = k.iter().map(|b| b ^ 0x36).collect();
+    let opad: Vec<u8> = k.iter().map(|b| b ^ 0x5c).collect();
+    let mut inner = Sha256::new(); inner.update(&ipad); inner.update(msg.as_bytes());
+    let ih = inner.finalize();
+    let mut outer = Sha256::new(); outer.update(&opad); outer.update(&ih);
+    outer.finalize().iter().map(|b| format!("{:02x}", b)).collect()
+}
+
+fn origin_ok(header: &str, body: &str) -> bool {
+    // 출발지 바인딩: 척척이만 아는 origin secret으로 서명한 요청만 통과.
+    // 프록시가 클라이언트 인증서를 전달하지 못해 서명 헤더로 바인딩한다.
+    let cfg_text = fs::read_to_string(config_dir().join("config.json")).unwrap_or_default();
+    let cfg_v: Value = serde_json::from_str(&cfg_text).unwrap_or(json!({}));
+    let Some(secret) = cfg_v.get("origin_secret").and_then(|v| v.as_str()) else { return true };
+    let Some((ts, sig)) = header.split_once(':') else { return false };
+    let Ok(ts) = ts.parse::<u64>() else { return false };
+    if now().abs_diff(ts) > 300 { return false; }
+    digest_eq(&hmac_sha256_hex(secret, &format!("{}.{}", ts, body)), sig)
+}
+
 fn https_handle(cfg: Config, tls_cfg: std::sync::Arc<rustls::ServerConfig>,
                 tcp: std::net::TcpStream, peer: String) {
     let _ = tcp.set_read_timeout(Some(std::time::Duration::from_secs(30)));
@@ -965,11 +989,13 @@ fn https_handle(cfg: Config, tls_cfg: std::sync::Arc<rustls::ServerConfig>,
     let path = first.split_whitespace().nth(1).unwrap_or("/").to_string();
     let mut content_length = 0usize;
     let mut auth = String::new();
+    let mut origin = String::new();
     for line in lines {
         if let Some((k, v)) = line.split_once(':') {
             match k.trim().to_ascii_lowercase().as_str() {
                 "content-length" => content_length = v.trim().parse().unwrap_or(0),
                 "authorization" => auth = v.trim().to_string(),
+                "x-nyangson-origin" => origin = v.trim().to_string(),
                 _ => {}
             }
         }
@@ -984,7 +1010,10 @@ fn https_handle(cfg: Config, tls_cfg: std::sync::Arc<rustls::ServerConfig>,
     }
     let body = String::from_utf8_lossy(
         &buf[header_end..(header_end + content_length).min(buf.len())]).to_string();
-    let (code, payload) = if path == "/health" {
+    let (code, payload) = if !origin_ok(&origin, &body) {
+        audit(&cfg, "origin", &format!("peer={} origin_forbidden", peer), false);
+        (403, "forbidden: bound origin only".to_string())
+    } else if path == "/health" {
         (200, "{\"ok\":true,\"https\":true}".to_string())
     } else {
         let auth_ok = auth.strip_prefix("Bearer ").map(|t| {
@@ -1002,7 +1031,7 @@ fn https_handle(cfg: Config, tls_cfg: std::sync::Arc<rustls::ServerConfig>,
     };
     let resp = format!(
         "HTTP/1.1 {} {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-        code, if code == 200 { "OK" } else { "Unauthorized" }, payload.len(), payload);
+        code, match code { 200 => "OK", 403 => "Forbidden", _ => "Unauthorized" }, payload.len(), payload);
     let _ = stream.write_all(resp.as_bytes());
     let _ = stream.flush();
     stream.conn.send_close_notify();
