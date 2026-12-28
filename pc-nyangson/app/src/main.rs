@@ -481,12 +481,17 @@ fn health_allowed(ip: &std::net::IpAddr, allow_lan: bool, bound: &[String]) -> b
     ip.is_loopback() || peer_allowed(ip, allow_lan, bound)
 }
 
+const MANUAL_VERSION: &str = "2026-12-28.1";
+const MANUAL: &str = include_str!("../../../docs/nyangson-pc-manual.md");
+const INSTRUCTIONS: &str = "냥손PC에 접속했습니다. 작업 전에 get_manual 도구를 호출해 기초 매뉴얼을 정독하세요. 쓰기 도구 호출에는 ack_manual_version에 매뉴얼 버전을 함께 보내야 하며, 없으면 서버가 거부합니다. 구매·결제·삭제·송금·비밀번호 입력은 자동으로 실행하지 마세요. 결과는 실제 값으로 보고하세요.";
+
 fn tool_list() -> Value {
     let t = |name: &str, desc: &str, props: Value, req: Value| {
         json!({"name": name, "description": desc,
                "inputSchema": {"type": "object", "properties": props, "required": req}})
     };
     json!({"tools": [
+        t("get_manual", "기초 매뉴얼 전문과 manual_version. 작업 전 반드시 먼저 호출", json!({}), json!([])),
         t("get_status", "서버 상태: 버전, 업타임, 권한 등급", json!({}), json!([])),
         t("view_file", "파일 읽기", json!({"file_path": {"type": "string"}}), json!(["file_path"])),
         t("list_dir", "폴더 목록", json!({"dir_path": {"type": "string"}}), json!(["dir_path"])),
@@ -530,18 +535,23 @@ fn call_tool(cfg: &Config, name: &str, args: &Value) -> Result<Value, String> {
     if PAUSED.load(Ordering::Relaxed) {
         return Err("paused: 트레이에서 일시정지 상태".into());
     }
+    if is_write_tool(name)
+        && args.get("ack_manual_version").and_then(|v| v.as_str()) != Some(MANUAL_VERSION) {
+        return Err(format!("manual_ack_required: 먼저 get_manual로 최신 기초 매뉴얼을 확인하고 ack_manual_version={} 을 보내세요", MANUAL_VERSION));
+    }
     if is_write_tool(name) && !ALLOW_WRITE.load(Ordering::Relaxed) {
         return Err("write_disabled: 쓰기 등급 꺼짐".into());
     }
     let s = |k: &str| args.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
     match name {
+        "get_manual" => Ok(json!({"manual_version": MANUAL_VERSION, "manual": MANUAL})),
         "get_status" => Ok(json!({
             "name": "pc-nyangson", "version": env!("CARGO_PKG_VERSION"),
             "uptime_sec": now() - cfg.started, "allow_write": ALLOW_WRITE.load(Ordering::Relaxed),
             "paused": PAUSED.load(Ordering::Relaxed), "allow_lan": ALLOW_LAN.load(Ordering::Relaxed),
             "network_mode": cfg.network_mode,
             "owner_only": cfg.owner_only, "bound_peer_ips": cfg.bound_peer_ips,
-            "bound_label": cfg.bound_label,
+            "bound_label": cfg.bound_label, "manual_version": MANUAL_VERSION,
         })),
         "view_file" => {
             let p = s("file_path");
@@ -631,6 +641,7 @@ fn handle_rpc(cfg: &Config, req: &Value, peer: &str) -> Value {
             "protocolVersion": "2025-03-26",
             "capabilities": {"tools": {}},
             "serverInfo": {"name": "pc-nyangson", "version": env!("CARGO_PKG_VERSION")},
+            "instructions": INSTRUCTIONS,
         }),
         "tools/list" => tool_list(),
         "tools/call" => {
@@ -907,6 +918,10 @@ fn main() {
         let token = rotate_token();
         deliver_token(&token, "갱신된 새");
         println!("[pc-nyangson] 옛 토큰은 무효예요. 서버가 떠 있으면 재시작하세요.");
+        return;
+    }
+    if std::env::args().any(|a| a == "manual" || a == "--manual") {
+        println!("{}", MANUAL);
         return;
     }
     let headless = std::env::args().any(|a| a == "--headless");
