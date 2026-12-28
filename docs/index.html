@@ -107,7 +107,7 @@
   <div class="card">
     <h2>작동 방식 한눈에</h2>
     <img src="how-it-works.png" alt="냥손과 관제센터 작동 방식 다이어그램: 사용자가 Muse에게 말하면 Muse가 계획하고 관제 공간에서 승인받은 뒤 각자 VM의 릴레이를 거쳐 폰의 냥손이 화면 구조를 읽고 탭·입력을 실행하며 결과를 돌려준다" style="width:100%;height:auto;border-radius:12px">
-    <p class="meta">그림 원본: <a href="how-it-works.svg">how-it-works.svg</a></p>
+    <p class="meta">그림 원본: <a href="how-it-works.svg" aria-label="작동 방식 그림">how-it-works.svg</a></p>
   </div>
 
 
@@ -148,7 +148,7 @@
     </ul>
     <h3>소스 위치</h3>
     <ul>
-      <li>저장소: <a href="https://github.com/forsys02/jarvis-phone">github.com/forsys02/jarvis-phone</a></li>
+      <li>저장소: <a href="https://github.com/forsys02/jarvis-phone" aria-label="GitHub 저장소">github.com/forsys02/jarvis-phone</a></li>
       <li>앱 소스: 저장소의 <code>android/</code> · 릴레이 소스: <code>relay/relay.py</code> · 냥손PC 소스: <code>pc-nyangson/</code></li>
       <li>APK 파일: <code>docs/nyangson-0.11.45.apk</code> · 버전·SHA-256 해시: <code>docs/MANIFEST.json</code></li>
       <li><b>MANIFEST 서명 지문(별도 게시):</b> RSA-3072, 공개키 DER SHA256 <code>a9ebd49837083529a2bdaddec3c672ee6917ecac5452f73e147e88eae55c4a72</code>. 해시만으로는 같은 출처에서 MANIFEST와 APK가 함께 변조된 경우를 막지 못하므로, 서명을 이 지문으로 검증한 뒤 해시를 대조하세요. 재현 빌드 검증은 <code>tools/verify_apk.py</code> + 소스 재빌드 해시 비교 절차를 따릅니다.</li>
@@ -203,9 +203,9 @@ E2E도 처음에 말해줘: 작업·결과·snapshot은 페어링 비밀 기반 
   </div>
 
   <div class="card">
-    <a id="installBtn" class="big-btn" href="https://github.com/forsys02/jarvis-phone/issues/5">냥손 설치하기 (소스 빌드 안내)</a><p class="meta">APK·exe 바이너리는 내부 배포입니다. 소스에서 자기 서명키로 빌드하고, 서명키를 반드시 외부 백업하세요. 키를 잃으면 덮어쓰기 업그레이드가 안 됩니다.</p>
+    <a id="installBtn" class="big-btn" href="https://github.com/forsys02/jarvis-phone/issues/5" aria-label="냥손 설치하기 소스 빌드 안내">냥손 설치하기 (소스 빌드 안내)</a><p class="meta">APK·exe 바이너리는 내부 배포입니다. 소스에서 자기 서명키로 빌드하고, 서명키를 반드시 외부 백업하세요. 키를 잃으면 덮어쓰기 업그레이드가 안 됩니다.</p>
     <p class="meta" id="manifestMeta">버전 정보를 불러오는 중…</p>
-    <p class="meta">자세한 단계 안내는 <a href="install.html">설치 안내 페이지</a>를 보세요.</p>
+    <p class="meta">자세한 단계 안내는 <a href="install.html" aria-label="설치 안내">설치 안내 페이지</a>를 보세요.</p>
   </div>
 
   <div class="card">
@@ -316,9 +316,9 @@ Muse가 재생 여부를 판단하는 체크포인트 포함). 구매·결제·�
 
 <details class="card">
     <summary>고급 옵션 — page2 테테연결 (필요한 사람만)</summary>
-    <p>page2 부스터는 <b>기본 APK에 없습니다.</b> 별도 부스터 APK와 별도 opt-in 승인이 필요하고, 핵심 설치 승인에 포함되지 않습니다. 기본 설치(page1)에는 필요 없습니다. Tailscale로 폰·VM·PC를 같은 tailnet에 묶는 고급 부스터예요. page3 PC 자비스 설계는 <a href="page3-pc-jarvis-design.md">page3-pc-jarvis-design.md</a>를 보세요.</p>
+    <p>page2 부스터는 <b>기본 APK에 없습니다.</b> 별도 부스터 APK와 별도 opt-in 승인이 필요하고, 핵심 설치 승인에 포함되지 않습니다. 기본 설치(page1)에는 필요 없습니다. Tailscale로 폰·VM·PC를 같은 tailnet에 묶는 고급 부스터예요. page3 PC 자비스 설계는 <a href="page3-pc-jarvis-design.md" aria-label="PC 자비스 설계도">page3-pc-jarvis-design.md</a>를 보세요.</p>
     <img src="page2-booster.png" alt="page2 고급 부스터 개선점 다이어그램: 필요한 사람만 여는 무선디버깅과 내장 ADB, Tailscale, 버튼 반응 개선, 상태 조회 수정, 안전 게이트, 되돌리기" style="width:100%;height:auto;border-radius:12px">
-    <p class="meta">그림 원본: <a href="page2-booster.svg">page2-booster.svg</a></p>
+    <p class="meta">그림 원본: <a href="page2-booster.svg" aria-label="부스터 설계 그림">page2-booster.svg</a></p>
   </details>
 
 <section class="card" id="creator-invite">
