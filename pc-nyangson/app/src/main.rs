@@ -221,6 +221,62 @@ fn rotate_token() -> String {
     token
 }
 
+/// 바탕화면 바로가기 생성 PowerShell 스크립트(순수 함수 — 테스트 대상).
+/// 바탕화면 경로는 GetFolderPath('Desktop')로 얻어 OneDrive 리디렉션에도
+/// 실제 바탕화면에 만든다. desktop_dir가 있으면 그 폴더를 쓴다(테스트용).
+fn desktop_shortcut_script(target: &Path, desktop_dir: Option<&Path>) -> String {
+    let esc = |p: &Path| p.to_string_lossy().replace('\'', "''");
+    let desktop = match desktop_dir {
+        Some(d) => format!("$desktop = '{}'", esc(d)),
+        None => "$desktop = [Environment]::GetFolderPath('Desktop')".to_string(),
+    };
+    let workdir = target.parent().map(|p| esc(p)).unwrap_or_default();
+    format!(
+        "{}; $lnk = Join-Path $desktop '냥손PC.lnk'; \
+         $ws = New-Object -ComObject WScript.Shell; \
+         $s = $ws.CreateShortcut($lnk); \
+         $s.TargetPath = '{}'; $s.WorkingDirectory = '{}'; \
+         $s.Description = '냥손PC — 트레이 MCP 서버'; \
+         $s.IconLocation = '{},0'; $s.Save(); Write-Output $lnk",
+        desktop, esc(target), workdir, esc(target))
+}
+
+/// 바탕화면에 「냥손PC」 바로가기를 만든다. 반환값은 (바로가기 경로, 대상 exe).
+/// 다운로드 폴더에서 실행한 경우를 대비해, exe를 먼저 안정된 설치 위치
+/// (%LOCALAPPDATA%\pc-nyangson\)로 복사하고 바로가기는 그 복사본을 가리킨다.
+/// 개인화 오버레이도 파일 복사로 그대로 따라간다. 이미 설치 위치에서
+/// 실행 중이면 복사 없이 자기 자신을 가리킨다.
+#[cfg(windows)]
+fn create_desktop_shortcut() -> Result<(String, PathBuf), String> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let mut target = exe.clone();
+    if let Ok(local) = std::env::var("LOCALAPPDATA") {
+        let install_dir = PathBuf::from(local).join("pc-nyangson");
+        let install_exe = install_dir.join("pc-nyangson.exe");
+        if exe != install_exe {
+            fs::create_dir_all(&install_dir).map_err(|e| e.to_string())?;
+            fs::copy(&exe, &install_exe).map_err(|e| e.to_string())?;
+            target = install_exe;
+        }
+    }
+    let desktop_override = std::env::var("PC_NYANGSON_DESKTOP_DIR")
+        .ok().map(PathBuf::from);
+    let out = ps(&desktop_shortcut_script(&target, desktop_override.as_deref()))?;
+    if out["exit_code"].as_i64() != Some(0) {
+        return Err(out["stderr"].as_str().unwrap_or("바로가기 생성 실패").to_string());
+    }
+    let lnk = out["stdout"].as_str().unwrap_or("").trim().to_string();
+    if lnk.is_empty() {
+        return Err("바로가기 경로를 확인하지 못했어요".into());
+    }
+    Ok((lnk, target))
+}
+
+#[cfg(not(windows))]
+fn create_desktop_shortcut() -> Result<(String, PathBuf), String> {
+    Err("바탕화면 바로가기는 Windows 전용".into())
+}
+
 /// 설정 파일 config.json: {"bind":"0.0.0.0:18790","token_sha256":"...","allow_write":true}
 /// 토큰 평문은 저장하지 않는다. 최초 실행 시 토큰을 생성해 한 번만 출력하고 해시만 남긴다.
 fn load_config() -> Config {
@@ -277,7 +333,21 @@ fn load_config() -> Config {
         // 최초 실행: 토큰 생성, 한 번만 표시
         let token = random_token();
         token_sha256 = sha256_hex(&token);
-        let cfg = json!({"bind": bind, "token_sha256": token_sha256, "allow_write": allow_write, "network_mode": network_mode, "allow_lan": allow_lan, "owner_only": owner_only, "bound_peer_ips": bound_peer_ips, "bound_label": bound_label, "activated_at": now()});
+        // 최초 설치 때 바탕화면 바로가기를 바로 만든다. 어디에 다운됐는지
+        // 몰라 못 찾는 일이 없게, 설치 위치 복사본을 가리킨다.
+        // 실패해도 설치 자체는 계속한다(경고만 표시).
+        let (shortcut_path, installed_exe) = match create_desktop_shortcut() {
+            Ok((lnk, target)) => {
+                println!("[pc-nyangson] 바탕화면 바로가기 생성: {} → {}",
+                         lnk, target.display());
+                (lnk, target.to_string_lossy().into_owned())
+            }
+            Err(e) => {
+                eprintln!("[pc-nyangson] 바탕화면 바로가기 생성 실패(설치는 계속): {}", e);
+                (String::new(), String::new())
+            }
+        };
+        let cfg = json!({"bind": bind, "token_sha256": token_sha256, "allow_write": allow_write, "network_mode": network_mode, "allow_lan": allow_lan, "owner_only": owner_only, "bound_peer_ips": bound_peer_ips, "bound_label": bound_label, "activated_at": now(), "desktop_shortcut": shortcut_path, "installed_exe": installed_exe});
         let _ = fs::write(&path, cfg.to_string());
         println!("[pc-nyangson] 최초 실행 토큰 (한 번만 표시): {}", token);
         println!("[pc-nyangson] 이 토큰을 뮤즈 커넥터에 등록하세요. 파일에는 해시만 저장됐습니다.");
@@ -634,6 +704,7 @@ fn tray_and_serve(cfg: Config) {
     let auto_on = autostart_enabled();
     let auto_item = CheckMenuItem::new(
         toggle_label("부팅 시 자동 실행", auto_on), true, auto_on, None);
+    let shortcut_item = MenuItem::new("바탕화면 바로가기 만들기", true, None);
     let token_item = MenuItem::new("토큰 갱신 (옛 토큰 즉시 무효)", true, None);
     let quit_item = MenuItem::new("종료", true, None);
     let _ = menu.append(&status_item);
@@ -642,6 +713,7 @@ fn tray_and_serve(cfg: Config) {
     let _ = menu.append(&lan_item);
     let _ = menu.append(&write_item);
     let _ = menu.append(&auto_item);
+    let _ = menu.append(&shortcut_item);
     let _ = menu.append(&PredefinedMenuItem::separator());
     let _ = menu.append(&token_item);
     let _ = menu.append(&quit_item);
@@ -658,6 +730,7 @@ fn tray_and_serve(cfg: Config) {
     let lan_id = lan_item.id().clone();
     let write_id = write_item.id().clone();
     let auto_id = auto_item.id().clone();
+    let shortcut_id = shortcut_item.id().clone();
     let token_id = token_item.id().clone();
     let quit_id = quit_item.id().clone();
     #[allow(deprecated)]
@@ -673,6 +746,14 @@ fn tray_and_serve(cfg: Config) {
                     "냥손PC {} · {}", env!("CARGO_PKG_VERSION"),
                     if now_paused { "⏸ 일시정지 중" } else { "실행 중" }));
                 println!("[pc-nyangson] paused={}", now_paused);
+            } else if ev.id == shortcut_id {
+                match create_desktop_shortcut() {
+                    Ok((lnk, target)) =>
+                        println!("[pc-nyangson] 바탕화면 바로가기 생성: {} → {}",
+                                 lnk, target.display()),
+                    Err(e) =>
+                        eprintln!("[pc-nyangson] 바탕화면 바로가기 생성 실패: {}", e),
+                }
             } else if ev.id == token_id {
                 // 새 토큰은 PC 로컬 파일로만 전달한다. 등록 후 지울 것.
                 let token = rotate_token();
@@ -716,6 +797,19 @@ fn tray_and_serve(cfg: Config) {
 }
 
 fn main() {
+    if std::env::args().any(|a| a == "--desktop-shortcut") {
+        // 바탕화면 바로가기만 만들고 종료(설정·토큰 건드리지 않음).
+        match create_desktop_shortcut() {
+            Ok((lnk, target)) =>
+                println!("[pc-nyangson] 바탕화면 바로가기 생성: {} → {}",
+                         lnk, target.display()),
+            Err(e) => {
+                eprintln!("[pc-nyangson] 바탕화면 바로가기 생성 실패: {}", e);
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
     let cfg = load_config();
     ALLOW_LAN.store(cfg.allow_lan, Ordering::Relaxed);
     ALLOW_WRITE.store(cfg.allow_write, Ordering::Relaxed);
@@ -999,6 +1093,23 @@ mod tests {
     fn toggle_label_shows_state() {
         assert_eq!(toggle_label("쓰기 도구 허용", true), "쓰기 도구 허용 — ● 켜짐");
         assert_eq!(toggle_label("쓰기 도구 허용", false), "쓰기 도구 허용 — ○ 꺼짐");
+    }
+
+    #[test]
+    fn desktop_shortcut_script_targets_installed_exe() {
+        let target = Path::new("C:\\Users\\a'b\\AppData\\Local\\pc-nyangson\\pc-nyangson.exe");
+        let script = desktop_shortcut_script(target, None);
+        // 실제 바탕화면(OneDrive 리디렉션 포함)을 묻고, 이름은 냥손PC.lnk
+        assert!(script.contains("[Environment]::GetFolderPath('Desktop')"));
+        assert!(script.contains("'냥손PC.lnk'"));
+        // 경로의 작은따옴표는 PowerShell식으로 이스케이프
+        assert!(script.contains("C:\\Users\\a''b\\AppData\\Local\\pc-nyangson\\pc-nyangson.exe"));
+        assert!(script.contains("$s.TargetPath"));
+        assert!(script.contains("$s.Save()"));
+        // 바탕화면 폴더 지정 시 그 폴더를 쓴다
+        let script2 = desktop_shortcut_script(target, Some(Path::new("D:\\Desk")));
+        assert!(script2.contains("$desktop = 'D:\\Desk'"));
+        assert!(!script2.contains("GetFolderPath"));
     }
 
     #[test]
