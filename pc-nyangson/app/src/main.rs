@@ -643,6 +643,8 @@ fn call_tool(cfg: &Config, name: &str, args: &Value) -> Result<Value, String> {
             "mobile_relay_enabled": cfg.mobile_relay_enabled,
             "mobile": mobile_status_json(),
             "relay_connected": RELAY_CONNECTED.load(Ordering::Relaxed),
+            "https_enabled": HTTPS_LISTENING.load(Ordering::Relaxed),
+            "https_port": HTTPS_PORT,
         })),
         "view_file" => {
             let p = s("file_path");
@@ -831,10 +833,149 @@ fn relay_poll_loop(cfg: Config) {
     }
 }
 
+/// HTTPS(TLS) 직접 서버 포트. 뮤즈 VM 프록시는 https만 통과시키므로
+/// MCP 서버처럼 https로 통신한다. 자체 서명 인증서는 최초 실행 시
+/// 자동 생성해 config 폴더에 보관한다(개인키는 출력·공유 금지).
+const HTTPS_PORT: u16 = 8989;
+static HTTPS_LISTENING: AtomicBool = AtomicBool::new(false);
+
+fn tls_cert_pems() -> Result<(String, String), String> {
+    let dir = config_dir();
+    let _ = fs::create_dir_all(&dir);
+    let cert_path = dir.join("tls-cert.pem");
+    let key_path = dir.join("tls-key.pem");
+    if let (Ok(cert), Ok(key)) = (fs::read_to_string(&cert_path), fs::read_to_string(&key_path)) {
+        if cert.contains("BEGIN CERTIFICATE") && key.contains("PRIVATE KEY") {
+            return Ok((cert, key));
+        }
+    }
+    let names = vec![
+        "mcp.byus.net".to_string(), "jarvis.byus.net".to_string(),
+        "localhost".to_string(), "127.0.0.1".to_string(),
+    ];
+    let generated = rcgen::generate_simple_self_signed(names)
+        .map_err(|e| format!("tls_cert_gen: {}", e))?;
+    let cert_pem = generated.cert.pem();
+    let key_pem = generated.key_pair.serialize_pem();
+    fs::write(&cert_path, &cert_pem).map_err(|e| e.to_string())?;
+    fs::write(&key_path, &key_pem).map_err(|e| e.to_string())?;
+    println!("[pc-nyangson] HTTPS 자체 서명 인증서 자동 생성 완료");
+    Ok((cert_pem, key_pem))
+}
+
+fn https_serve(cfg: Config) {
+    if matches!(std::env::var("PC_NYANGSON_HTTPS").as_deref(), Ok("0") | Ok("false") | Ok("off")) {
+        return;
+    }
+    let port: u16 = std::env::var("PC_NYANGSON_HTTPS_PORT").ok()
+        .and_then(|v| v.parse().ok()).unwrap_or(HTTPS_PORT);
+    let (cert_pem, key_pem) = match tls_cert_pems() {
+        Ok(v) => v,
+        Err(e) => { eprintln!("[pc-nyangson] HTTPS 인증서 실패: {}", e); return; }
+    };
+    let certs: Vec<_> = match rustls_pemfile::certs(&mut cert_pem.as_bytes()).collect::<Result<_, _>>() {
+        Ok(v) if !v.is_empty() => v,
+        _ => { eprintln!("[pc-nyangson] HTTPS 인증서 파싱 실패"); return; }
+    };
+    let key = match rustls_pemfile::private_key(&mut key_pem.as_bytes()) {
+        Ok(Some(k)) => k,
+        _ => { eprintln!("[pc-nyangson] HTTPS 개인키 파싱 실패"); return; }
+    };
+    let tls_cfg = match rustls::ServerConfig::builder()
+        .with_no_client_auth().with_single_cert(certs, key) {
+        Ok(v) => std::sync::Arc::new(v),
+        Err(e) => { eprintln!("[pc-nyangson] HTTPS 설정 실패: {}", e); return; }
+    };
+    let listener = match std::net::TcpListener::bind(("0.0.0.0", port)) {
+        Ok(v) => v,
+        Err(e) => { eprintln!("[pc-nyangson] HTTPS {} 포트 열기 실패: {}", port, e); return; }
+    };
+    HTTPS_LISTENING.store(true, Ordering::Relaxed);
+    println!("[pc-nyangson] HTTPS listening on 0.0.0.0:{}", port);
+    for stream in listener.incoming() {
+        let Ok(tcp) = stream else { continue };
+        let peer = tcp.peer_addr().map(|a| a.ip().to_string()).unwrap_or_else(|_| "unknown".into());
+        let cfg2 = cfg.clone();
+        let tls2 = tls_cfg.clone();
+        std::thread::spawn(move || https_handle(cfg2, tls2, tcp, peer));
+    }
+}
+
+fn https_handle(cfg: Config, tls_cfg: std::sync::Arc<rustls::ServerConfig>,
+                tcp: std::net::TcpStream, peer: String) {
+    let _ = tcp.set_read_timeout(Some(std::time::Duration::from_secs(30)));
+    let Ok(conn) = rustls::ServerConnection::new(tls_cfg) else { return };
+    let mut stream = rustls::StreamOwned::new(conn, tcp);
+    let mut buf: Vec<u8> = Vec::new();
+    let mut chunk = [0u8; 8192];
+    let header_end = loop {
+        if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") { break pos + 4; }
+        if buf.len() > 65536 { return; }
+        match stream.read(&mut chunk) {
+            Ok(0) => return,
+            Ok(n) => buf.extend_from_slice(&chunk[..n]),
+            Err(_) => return,
+        }
+    };
+    let head = String::from_utf8_lossy(&buf[..header_end]).to_string();
+    let mut lines = head.lines();
+    let first = lines.next().unwrap_or("");
+    let path = first.split_whitespace().nth(1).unwrap_or("/").to_string();
+    let mut content_length = 0usize;
+    let mut auth = String::new();
+    for line in lines {
+        if let Some((k, v)) = line.split_once(':') {
+            match k.trim().to_ascii_lowercase().as_str() {
+                "content-length" => content_length = v.trim().parse().unwrap_or(0),
+                "authorization" => auth = v.trim().to_string(),
+                _ => {}
+            }
+        }
+    }
+    if content_length > 4_000_000 { return; }
+    while buf.len() - header_end < content_length {
+        match stream.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(n) => buf.extend_from_slice(&chunk[..n]),
+            Err(_) => break,
+        }
+    }
+    let body = String::from_utf8_lossy(
+        &buf[header_end..(header_end + content_length).min(buf.len())]).to_string();
+    let (code, payload) = if path == "/health" {
+        (200, "{\"ok\":true,\"https\":true}".to_string())
+    } else {
+        let auth_ok = auth.strip_prefix("Bearer ").map(|t| {
+            let current = TOKEN_HASH.lock().unwrap().clone()
+                .unwrap_or_else(|| cfg.token_sha256.clone());
+            digest_eq(&sha256_hex(t), &current)
+        }).unwrap_or(false);
+        if !auth_ok {
+            audit(&cfg, "auth", &format!("peer={} https_rejected", peer), false);
+            (401, "unauthorized".to_string())
+        } else {
+            let parsed: Value = serde_json::from_str(&body).unwrap_or(json!({}));
+            (200, handle_rpc(&cfg, &parsed, &peer).to_string())
+        }
+    };
+    let resp = format!(
+        "HTTP/1.1 {} {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        code, if code == 200 { "OK" } else { "Unauthorized" }, payload.len(), payload);
+    let _ = stream.write_all(resp.as_bytes());
+    let _ = stream.flush();
+    stream.conn.send_close_notify();
+    let _ = stream.flush();
+}
+
+
 fn serve(cfg: Config) {
     {
         let relay_cfg = cfg.clone();
         std::thread::spawn(move || relay_poll_loop(relay_cfg));
+    }
+    {
+        let https_cfg = cfg.clone();
+        std::thread::spawn(move || https_serve(https_cfg));
     }
     let host = cfg.bind.rsplit_once(':').map(|(h, _)| h.to_string()).unwrap_or_else(|| "127.0.0.1".into());
     let configured_port: u16 = cfg.bind.rsplit_once(':')
@@ -852,6 +993,7 @@ fn serve(cfg: Config) {
     let (server, addr, port) = bound.expect("후보 포트 전부 사용 불가");
     if cfg.upnp_enabled {
         std::thread::spawn(move || upnp_renew_loop(port));
+        std::thread::spawn(move || upnp_renew_loop(HTTPS_PORT));
     }
     let runtime = json!({"bind": addr, "port": port, "pid": std::process::id(),
                          "port_candidates": PORT_CANDIDATES, "started": cfg.started});
