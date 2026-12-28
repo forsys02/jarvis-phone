@@ -13,6 +13,8 @@ import android.provider.Settings;
 final class Config {
     static final String PREFS = "nyangson";
     static final String KEY_URL = "relay_url";
+    static final String KEY_PC_URL = "pc_url";
+    static final String KEY_PC_TOKEN = "pc_token";
     static final String KEY_DEVICE_TOKEN = "device_token";
     /** 구버전 키. 읽지 않고, 저장 시 지워서 코드가 기기에 남지 않게 한다. */
     static final String KEY_LEGACY_CODE = "pairing_code";
