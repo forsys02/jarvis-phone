@@ -523,12 +523,14 @@ fn tool_list() -> Value {
         t("pc_key", "키 입력 SendKeys (쓰기)", json!({"keys": {"type": "string"}}), json!(["keys"])),
         t("pc_type", "본문 전체 한 번에 입력 (쓰기). mode=paste(기본): 클립보드 복사 후 Ctrl+V 한 번, 이전 클립보드 복원. mode=type: 유니코드 키 이벤트를 한 번의 SendInput으로 전송. PowerShell을 띄우지 않음", json!({"text": {"type": "string"}, "mode": {"type": "string", "enum": ["paste", "type"]}, "restore_clipboard": {"type": "boolean"}}), json!(["text"])),
         t("autostart_set", "로그인 자동시작 켜기/끄기 (쓰기)", json!({"enabled": {"type": "boolean"}}), json!(["enabled"])),
+        t("cua_observe", "CUA 관찰: 스크린샷+창 목록+상태 한 번에 (읽기)", json!({}), json!([])),
+        t("cua_act", "CUA 실행: steps 배열로 pc_click/pc_type/pc_key/wait 순차 실행 (쓰기)", json!({"steps": {"type": "array"}}), json!(["steps"])),
         t("run_command", "명령 실행 (쓰기 등급). Windows는 PowerShell, 그 외 sh", json!({"command": {"type": "string"}, "timeout_sec": {"type": "integer"}}), json!(["command"])),
     ]})
 }
 
 fn is_write_tool(name: &str) -> bool {
-    matches!(name, "write_to_file" | "run_command" | "pc_action" | "file_upload" | "session_start" | "session_input" | "session_close" | "git" | "clipboard_set" | "window_focus" | "app_launch" | "open_url" | "volume_set" | "sleep_pc" | "adb_shell" | "pc_click" | "pc_key" | "pc_type" | "autostart_set")
+    matches!(name, "write_to_file" | "run_command" | "pc_action" | "file_upload" | "session_start" | "session_input" | "session_close" | "git" | "clipboard_set" | "window_focus" | "app_launch" | "open_url" | "volume_set" | "sleep_pc" | "adb_shell" | "pc_click" | "pc_key" | "pc_type" | "autostart_set" | "cua_act")
 }
 
 fn call_tool(cfg: &Config, name: &str, args: &Value) -> Result<Value, String> {
@@ -544,6 +546,37 @@ fn call_tool(cfg: &Config, name: &str, args: &Value) -> Result<Value, String> {
     }
     let s = |k: &str| args.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
     match name {
+        "cua_observe" => Ok(json!({
+            "screenshot": call_tool(cfg, "screenshot", &json!({})).unwrap_or(json!(null)),
+            "windows": call_tool(cfg, "windows_list", &json!({})).unwrap_or(json!(null)),
+            "manual_version": MANUAL_VERSION,
+        })),
+        "cua_act" => {
+            let steps = args.get("steps").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+            if steps.len() > 50 { return Err("cua_act_too_many_steps".into()); }
+            let mut results = Vec::new();
+            for step in &steps {
+                let action = step.get("action").and_then(|v| v.as_str()).unwrap_or("");
+                if action == "wait" {
+                    let ms = step.get("ms").and_then(|v| v.as_u64()).unwrap_or(500).min(10000);
+                    std::thread::sleep(std::time::Duration::from_millis(ms));
+                    results.push(json!({"action": "wait", "ok": true, "ms": ms}));
+                    continue;
+                }
+                if !matches!(action, "pc_click" | "pc_type" | "pc_key") {
+                    return Err(format!("cua_act_bad_action: {}", action));
+                }
+                let mut sub = step.clone();
+                if let Some(obj) = sub.as_object_mut() {
+                    obj.insert("ack_manual_version".into(), json!(MANUAL_VERSION));
+                }
+                match call_tool(cfg, action, &sub) {
+                    Ok(v) => results.push(json!({"action": action, "ok": true, "result": v})),
+                    Err(e) => { results.push(json!({"action": action, "ok": false, "error": e})); break; }
+                }
+            }
+            Ok(json!({"steps": results}))
+        }
         "get_manual" => {
             // 지정 파일(기본 c:\agents.md)이 있으면 그 내용을, 없으면 내장 매뉴얼을 쓴다.
             let path = std::env::var("PC_NYANGSON_MANUAL_PATH")
