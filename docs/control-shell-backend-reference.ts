@@ -72,7 +72,10 @@ const MEDIA_FETCH_TIMEOUT_MS = 6500;
 export function createNyangsonControlBackend(
   deps: NyangsonControlBackendDeps,
 ) {
-  const port = deps.controlPort ?? deps.relayPort ?? 8788;
+  // relayPort(옛 이름, 보통 본 포트 8787)는 무시한다: 관제 액션은
+  // 토큰 없는 전용 포트 8788로만 간다. 8787로 가면 개인화 exe/APK가
+  // privileged 레인에 막혀 무반응이 된다(2026-12-28 척척이 실측).
+  const port = deps.controlPort ?? 8788;
   const fetchFn = deps.fetchFn ?? fetch;
   const now = deps.nowSeconds ?? (() => Date.now() / 1000);
   const configDir = deps.homeDir.replace(/\/$/, "") + "/.config/nyangson";

@@ -303,12 +303,12 @@ class RelayTest(unittest.TestCase):
             self.relay.admin_token = None
         self.assertEqual(status, 200)
         self.assertTrue(body["ok"])
-        self.assertEqual(body["version"], "0.10.85")
-        self.assertEqual(body["blueprint_version"], "0.10.78")
-        self.assertEqual(body["space_prompt_version"], "0.10.78")
+        self.assertEqual(body["version"], "0.10.86")
+        self.assertEqual(body["blueprint_version"], "0.10.79")
+        self.assertEqual(body["space_prompt_version"], "0.10.79")
         self.assertTrue(body["update_manifest_url"].endswith("/MANIFEST.json"))
         cap = body["capabilities"]
-        self.assertEqual(cap["catalog_version"], "0.10.78")
+        self.assertEqual(cap["catalog_version"], "0.10.79")
         for group in ("screen", "system", "routines"):
             self.assertIn(group, cap)
         self.assertIn("search", cap["screen"])
@@ -411,6 +411,20 @@ class RelayTest(unittest.TestCase):
             self.assertLess(ui["html"].index("💻 냥손PC"),
                             ui["html"].index("🐾 공통"))
             self.assertIn("ev.source!==parent", ui["html"])
+            # 척척이 버튼 전수(2026-12-28) 1·3·4·5: PC 핸들러 최상위,
+            # 비콘 force, 대체/바쁨 정직 표시, 중복 ID 템플릿 없음.
+            html = ui["html"]
+            self.assertLess(html.index("function clearPair"),
+                            html.index("function downloadPersonalizedPcExe"))
+            self.assertIn('document.getElementById("pcExePersonalized")'
+                          '.onclick=downloadPersonalizedPcExe;\nvar MEDIA_LABELS', html)
+            self.assertIn("{force:true}", html)
+            self.assertIn("새 명령에 대체돼 실행 안 됐어요", html)
+            self.assertIn("앞 명령 실행 중이라 새 명령은 안 보냈어요", html)
+            self.assertIn("셔플 적용됐어요", html)
+            for dup in ("pairNew", "apkDevice", "apkPersonalized",
+                        "apkDeviceFp", "apkBindPassword", "apkMsg"):
+                self.assertEqual(html.count('id="%s"' % dup), 1, dup)
             # 릴레이 사망 시 keepalive 설치 여부 질문 + 바로 복사 가능한
             # 설치 문구·복사 버튼이 확인 실패 화면에 있어야 한다.
             self.assertIn("keepalive 크론", ui["html"])
@@ -480,6 +494,42 @@ class RelayTest(unittest.TestCase):
             self.assertEqual(status, 403)
         finally:
             server.shutdown()
+
+    def test_rendezvous_publish_force_payload_and_fresh_reason(self):
+        # 버튼 payload {force:true}가 중첩 payload로 와도 강제 재송출되고,
+        # 신선해서 대상 0건이면 사유(error)+skipped를 채운다.
+        created, claimed = self.pair()
+        pair_id = None
+        with self.relay.store.lock:
+            for pid, pair in self.relay.store.data["pairs"].items():
+                if pair.get("device_token_hash"):
+                    pair_id = pid
+                    pair["board_published_at"] = time.time()
+                    pair["board_relay_url"] = "https://cur.lhr.life"
+        old_board = self.relay.board
+        self.relay.board = object()
+        try:
+            with unittest.mock.patch.object(
+                    self.relay, "publish_board_pointer",
+                    return_value={"published": True}) as pub:
+                result, err = self.relay.control_action(
+                    "rendezvous_publish",
+                    {"payload": {"force": False,
+                                 "relay_url": "https://cur.lhr.life"}})
+                self.assertIsNone(err)
+                self.assertEqual(result["published"], 0)
+                self.assertGreaterEqual(result["skipped"], 1)
+                self.assertEqual(result["error"], "already_fresh_use_force")
+                pub.assert_not_called()
+                result, err = self.relay.control_action(
+                    "rendezvous_publish",
+                    {"payload": {"force": True,
+                                 "relay_url": "https://cur.lhr.life"}})
+                self.assertIsNone(err)
+                self.assertGreaterEqual(result["published"], 1)
+                self.assertTrue(result["ok"])
+        finally:
+            self.relay.board = old_board
 
     def test_control_media_buttons_queue_and_report_result(self):
         created, claimed = self.pair()

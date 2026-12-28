@@ -139,8 +139,8 @@ class _NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
 
-VERSION = "0.10.85"
-BLUEPRINT_VERSION = "0.10.78"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
+VERSION = "0.10.86"
+BLUEPRINT_VERSION = "0.10.79"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
 SPACE_VERSION = BLUEPRINT_VERSION  # 같은 값의 별칭
 PROTOCOL_VERSION = "1.0"  # APK-릴레이 규약. 메이저가 다르면 호환 불가
 UPDATE_MANIFEST_URL = os.environ.get(
@@ -1976,14 +1976,20 @@ class Relay:
                     else "public_url_unknown_or_not_https"}
         with self.store.lock:
             targets = []
+            claimed = 0
             for pair in self.store.data["pairs"].values():
                 if not pair.get("device_token_hash"):
                     continue
+                claimed += 1
                 stale = (_now() - (pair.get("board_published_at") or 0)
                          > BOARD_REPUBLISH_AFTER)
                 if force or stale or pair.get("board_relay_url") != public:
                     targets.append(pair["pair_id"])
-        result = {"ok": False, "published": 0, "skipped": 0, "failed": 0}
+        result = {"ok": False, "published": 0,
+                  "skipped": claimed - len(targets), "failed": 0}
+        if not targets:
+            result["error"] = ("no_claimed_pairs" if not claimed
+                               else "already_fresh_use_force")
         for pair_id in targets:
             outcome = self.publish_board_pointer(pair_id, public)
             result["published" if outcome.get("published") else "failed"] += 1
@@ -3878,11 +3884,15 @@ class Relay:
             return self._control_media(action, merged.get("wait_seconds"),
                                        merged)
         if action == "rendezvous_publish":
-            public = (body.get("relay_url")
+            payload = body.get("payload") or {}
+            if not isinstance(payload, dict):
+                payload = {}
+            public = (body.get("relay_url") or payload.get("relay_url")
                       or os.environ.get("RELAY_PUBLIC_URL")
                       or self.store.data.get("public_url") or "")
             return self.publish_all_board(
-                public, force=bool(body.get("force"))), None
+                public, force=bool(body.get("force")
+                                   or payload.get("force"))), None
         return None, (400, "unknown_control_action")
 
     def _control_media(self, action, wait_seconds=None, payload_in=None):
@@ -4248,7 +4258,7 @@ box-shadow:0 8px 22px var(--accent-glow),inset 0 1px 0 rgba(255,255,255,.45)}
 <div class="muted" id="quickMsg" style="margin-top:8px"></div></section>
 <section class="card t-blue"><h2><span class="ic blue">🔗</span>냥손mobile 설치 · 한 번에 연결</h2>
 <div class="muted" style="margin-bottom:10px">새 폰은 키 심어진 APK를 받아 설치하고, 앱에서 접근성을 켠 뒤 자동 연결 확인을 누르면 돼요. 모델+연결 비밀번호로 묶여 딴 폰에 유출돼도 인증되지 않아요.</div>
-<div id="pairArea"><div class="row"><select id="apkDevice" style="max-width:100%;padding:10px;border-radius:12px"></select><button class="primary" id="apkPersonalized" type="button">키 심어진 APK 받기</button><button id="pairNew" type="button">페어링 코드 발급</button></div><input id="apkDeviceFp" placeholder="새 폰이면 냥손 앱 [기기 코드 복사]로 복사한 코드를 붙여넣기 (선택, 더 강함)" style="width:100%;margin-top:8px;padding:10px;border-radius:12px;box-sizing:border-box"><input id="apkBindPassword" type="password" placeholder="연결 비밀번호 정하기 (설치 후 첫 실행에서 입력)" style="width:100%;margin-top:8px;padding:10px;border-radius:12px;box-sizing:border-box"><div class="muted" id="apkMsg" style="margin-top:8px"></div></div>
+<div id="pairArea"></div>
 <div class="muted" style="margin-top:8px">키 심어진 APK는 1시간·1회용이라 공유 금지예요. 페어링 코드 발급은 APK를 바로 못 받을 때 쓰는 폴백이에요.</div>
 </section>
 <div class="section-head"><h2>💻 냥손PC</h2><div class="muted">윈도우 PC를 움직이는 손이에요. 폰 빠른 실행과는 별개로, 자기 Muse가 테일넷으로 PC에 붙어 파일·앱·창·미디어를 다뤄요. 기본은 테일스케일 전용이고, 전용 바인딩을 걸면 정한 기기만 쓸 수 있어요.</div></div>
@@ -4421,6 +4431,7 @@ function clearPair(msg){
   renderDeviceOptions(lastState);
   document.getElementById("pairNew").onclick=issuePair;
   document.getElementById("apkPersonalized").onclick=downloadPersonalizedApk;
+}
 function downloadPersonalizedPcExe(){
   var btn=document.getElementById("pcExePersonalized");btn.disabled=true;
   var msg=document.getElementById("pcMsg");if(msg)msg.textContent="exe 만드는 중…";
@@ -4452,7 +4463,6 @@ function downloadPersonalizedPcExe(){
   });
 }
 document.getElementById("pcExePersonalized").onclick=downloadPersonalizedPcExe;
-}
 var MEDIA_LABELS={media_play_pause:"재생/일시정지",media_play:"재생",
   media_pause:"일시정지",media_next:"다음곡",media_previous:"이전곡",
   media_stop:"정지",media_fast_forward:"빨리감기",media_rewind:"되감기",
@@ -4472,12 +4482,20 @@ function mediaButton(btn){
       var extra="";
       if(step.volume_percent!=null)extra=" · 볼륨 "+step.volume_percent+"%";
       else if(step.music_active_after!=null)
-        extra=step.music_active_after?" · 재생 중":" · 재생 안 함";
+        extra=step.music_active_after?" · 재생 중":
+          (action==="media_shuffle_all"?" · 현재 재생 중은 아니에요":" · 재생 안 함");
       if(step.error||step.verified===false){
         el.textContent="실행 안 됐어요: "+(MEDIA_LABELS[action]||action)+
           " ("+(step.error==="no_active_media_session"?
-            "활성 재생 앱이 없어요":(step.error||"확인 안 됨"))+")";
-      }else el.textContent="실행됐어요 ✅ "+(MEDIA_LABELS[action]||action)+extra;
+            "활성 재생 앱이 없어요":step.error==="superseded_by_newer_quick"?
+            "새 명령에 대체돼 실행 안 됐어요":step.error==="quick_busy"?
+            "앞 명령 실행 중이라 안 보냈어요":(step.error||"확인 안 됨"))+")";
+      }else el.textContent=(action==="media_shuffle_all"?
+        "셔플 적용됐어요 ✅":"실행됐어요 ✅ "+(MEDIA_LABELS[action]||action))+extra;
+    }else if(r.busy||res.error==="quick_busy"){
+      el.textContent="앞 명령 실행 중이라 새 명령은 안 보냈어요 — 앞 결과 확인 중…";
+    }else if(r.status==="expired"&&res.error==="superseded_by_newer_quick"){
+      el.textContent="앞 명령은 새 명령에 대체돼 실행 안 됐어요";
     }else if(r.status==="failed"||r.status==="expired"){
       el.textContent="실패: "+(res.error||r.status);
     }else{
@@ -4516,7 +4534,7 @@ function mediaButton(btn){
   bridge(action,action==="quick_audio_tts"?{text:(document.getElementById("quickTtsText")||{}).value||""}:{},8500).then(function(r){
     if(seq!==mediaSeq)return;
     show(r);
-    if((r.status==="queued"||r.status==="delivered")&&r.task_id){
+    if(r.task_id&&(r.busy||r.status==="queued"||r.status==="delivered")){
       poll(r.task_id);
     }else{release();refresh();}
   }).catch(function(e){
@@ -4561,12 +4579,7 @@ function issuePair(){
     document.getElementById("copyPair").onclick=function(){
       copyText(r.pairing_link,this);};
     tickPair();pairTimer=setInterval(tickPair,1000);refresh();
-  }).catch(function(e){
-    document.getElementById("pairArea").innerHTML=
-      '<div class="warn">발급 실패: '+esc(e.message)+'</div>'+
-      '<button class="primary" id="pairNew" type="button" style="margin-top:8px">다시 발급</button>';
-    document.getElementById("pairNew").onclick=issuePair;
-  });
+  }).catch(function(e){clearPair("발급 실패: "+e.message+" — 다시 발급해 주세요");});
 }
 document.getElementById("pairNew").onclick=issuePair;
 function downloadPersonalizedApk(){
@@ -4609,7 +4622,9 @@ function copyText(text,btn){
   function done(){var o=btn.textContent;btn.textContent="✓ 복사됐어요";
     setTimeout(function(){btn.textContent=o;},1500);}
   if(navigator.clipboard&&navigator.clipboard.writeText)
-    navigator.clipboard.writeText(text).then(done).catch(function(){});
+    navigator.clipboard.writeText(text).then(done).catch(function(){
+      var o=btn.textContent;btn.textContent="복사 실패 — 길게 눌러 복사해 주세요";
+      setTimeout(function(){btn.textContent=o;},2000);});
   else{var ta=document.createElement("textarea");ta.value=text;
     document.body.appendChild(ta);ta.select();
     try{document.execCommand("copy");done();}catch(e){}
@@ -4619,9 +4634,9 @@ document.getElementById("copyInstall").onclick=function(){
   copyText("https://forsys02.github.io/jarvis-phone/",this);};
 document.getElementById("copyInvite").onclick=function(){
   copyText("TGT4YH",this);};
-function manage(action,msg){
+function manage(action,msg,payload){
   var el=document.getElementById("manageMsg");el.textContent="처리 중…";
-  bridge(action).then(function(r){
+  bridge(action,payload||{}).then(function(r){
     // 실제 결과 기준으로만 성공 표시(거짓 성공 금지).
     if(action==="rendezvous_publish"){
       if(r&&r.published>0&&!r.failed)
@@ -4640,9 +4655,10 @@ function manage(action,msg){
     .catch(function(e){el.textContent="실패: "+e.message;});
 }
 document.getElementById("beacon").onclick=function(){
-  manage("rendezvous_publish","비콘 재송출을 요청했어요");};
+  manage("rendezvous_publish","비콘 재송출을 요청했어요",{force:true});};
 document.getElementById("cleanup").onclick=function(){
   manage("pairs_cleanup","옛 페어링 정리를 마쳤어요");};
+clearPair("");
 window.__nyangsonControlReady=true;
 refresh();setInterval(refresh,30000);
 </script></body></html>
