@@ -303,12 +303,12 @@ class RelayTest(unittest.TestCase):
             self.relay.admin_token = None
         self.assertEqual(status, 200)
         self.assertTrue(body["ok"])
-        self.assertEqual(body["version"], "0.10.84")
-        self.assertEqual(body["blueprint_version"], "0.10.77")
-        self.assertEqual(body["space_prompt_version"], "0.10.77")
+        self.assertEqual(body["version"], "0.10.85")
+        self.assertEqual(body["blueprint_version"], "0.10.78")
+        self.assertEqual(body["space_prompt_version"], "0.10.78")
         self.assertTrue(body["update_manifest_url"].endswith("/MANIFEST.json"))
         cap = body["capabilities"]
-        self.assertEqual(cap["catalog_version"], "0.10.77")
+        self.assertEqual(cap["catalog_version"], "0.10.78")
         for group in ("screen", "system", "routines"):
             self.assertIn(group, cap)
         self.assertIn("search", cap["screen"])
@@ -401,6 +401,15 @@ class RelayTest(unittest.TestCase):
             self.assertIn("__nyangsonControlBridge", ui["html"])
             self.assertIn("__nyangsonControlReady", ui["html"])
             self.assertIn("페어링 코드 발급", ui["html"])
+            # 섹션 구분: mobile(빠른 실행·설치) -> PC(설치) -> 공통.
+            for label in ("📱 냥손mobile", "냥손mobile 빠른 실행",
+                          "냥손mobile 설치 · 한 번에 연결",
+                          "💻 냥손PC", "냥손PC 설치", "🐾 공통"):
+                self.assertIn(label, ui["html"])
+            self.assertLess(ui["html"].index("📱 냥손mobile"),
+                            ui["html"].index("💻 냥손PC"))
+            self.assertLess(ui["html"].index("💻 냥손PC"),
+                            ui["html"].index("🐾 공통"))
             self.assertIn("ev.source!==parent", ui["html"])
             # 릴레이 사망 시 keepalive 설치 여부 질문 + 바로 복사 가능한
             # 설치 문구·복사 버튼이 확인 실패 화면에 있어야 한다.

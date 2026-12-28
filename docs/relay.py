@@ -139,8 +139,8 @@ class _NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
 
-VERSION = "0.10.84"
-BLUEPRINT_VERSION = "0.10.77"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
+VERSION = "0.10.85"
+BLUEPRINT_VERSION = "0.10.78"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
 SPACE_VERSION = BLUEPRINT_VERSION  # 같은 값의 별칭
 PROTOCOL_VERSION = "1.0"  # APK-릴레이 규약. 메이저가 다르면 호환 불가
 UPDATE_MANIFEST_URL = os.environ.get(
@@ -4167,6 +4167,9 @@ border-radius:0 4px 4px 0;background:var(--bar,transparent)}
 .hero::before{left:0;right:0;top:0;bottom:auto;width:auto;height:4px;border-radius:0;
 background:linear-gradient(90deg,var(--accent),var(--accent2))}
 .hero #title{font-size:20px;font-weight:800}
+.section-head{margin:8px 2px -4px}
+.section-head h2{font-size:18px;margin:0}
+.section-head .muted{margin-top:3px}
 h1{font-size:21px;margin:0;font-weight:800;
 background:linear-gradient(120deg,var(--accent),var(--accent2));
 -webkit-background-clip:text;background-clip:text;color:transparent}
@@ -4221,8 +4224,11 @@ box-shadow:0 8px 22px var(--accent-glow),inset 0 1px 0 rgba(255,255,255,.45)}
 <div class="spacer"></div><button id="refresh" type="button">새로고침</button></div>
 <div class="muted" id="versions" style="margin-top:8px"></div>
 <div id="alert" style="margin-top:6px"></div>
-<div class="muted" id="addr" style="margin-top:6px"></div></section>
-<section class="card t-orange"><h2><span class="ic orange">⚡</span>빠른 실행</h2>
+<div class="muted" id="addr" style="margin-top:6px"></div>
+<div class="muted" style="margin-top:6px">위 상태는 냥손mobile(폰) 연결 상태예요. 아래는 📱 냥손mobile · 💻 냥손PC · 공통으로 나눠 뒀어요.</div></section>
+<div class="section-head"><h2>📱 냥손mobile</h2><div class="muted">폰을 움직이는 손이에요. Muse가 자기 VM 릴레이로 명령을 보내고, 폰 앱이 접근성으로 눌러요. 명령은 자기 Muse VM에서만 나가고, 토큰이 새도 다른 Muse·외부 출발지는 막혀요.</div></div>
+<section class="card t-orange"><h2><span class="ic orange">⚡</span>냥손mobile 빠른 실행</h2>
+<div class="muted" style="margin-bottom:10px">연결된 폰으로 바로 보내는 미디어·화면·음성 버튼이에요. 실행 결과는 버튼 아래에 값으로 표시돼요.</div>
 <div class="row" id="mediaButtons">
 <button class="quick" type="button" data-media="media_previous">⏮ 이전곡</button>
 <button class="primary quick" id="mediaPlayPause" type="button" data-media="media_play_pause">⏯ 재생/일시정지</button>
@@ -4240,22 +4246,26 @@ box-shadow:0 8px 22px var(--accent-glow),inset 0 1px 0 rgba(255,255,255,.45)}
 <button class="quick" type="button" id="quickAudioTts">🔊 음성 재생</button>
 </div>
 <div class="muted" id="quickMsg" style="margin-top:8px"></div></section>
-<section class="card t-blue"><h2><span class="ic blue">🔗</span>한 번에 연결</h2>
+<section class="card t-blue"><h2><span class="ic blue">🔗</span>냥손mobile 설치 · 한 번에 연결</h2>
+<div class="muted" style="margin-bottom:10px">새 폰은 키 심어진 APK를 받아 설치하고, 앱에서 접근성을 켠 뒤 자동 연결 확인을 누르면 돼요. 모델+연결 비밀번호로 묶여 딴 폰에 유출돼도 인증되지 않아요.</div>
 <div id="pairArea"><div class="row"><select id="apkDevice" style="max-width:100%;padding:10px;border-radius:12px"></select><button class="primary" id="apkPersonalized" type="button">키 심어진 APK 받기</button><button id="pairNew" type="button">페어링 코드 발급</button></div><input id="apkDeviceFp" placeholder="새 폰이면 냥손 앱 [기기 코드 복사]로 복사한 코드를 붙여넣기 (선택, 더 강함)" style="width:100%;margin-top:8px;padding:10px;border-radius:12px;box-sizing:border-box"><input id="apkBindPassword" type="password" placeholder="연결 비밀번호 정하기 (설치 후 첫 실행에서 입력)" style="width:100%;margin-top:8px;padding:10px;border-radius:12px;box-sizing:border-box"><div class="muted" id="apkMsg" style="margin-top:8px"></div></div>
-<div class="muted" style="margin-top:8px">키 심어진 APK를 설치하고 앱을 열면 코드 입력 없이 자동 연결돼요(1시간·1회용, 공유 금지). 코드 발급은 폴백이에요.</div>
+<div class="muted" style="margin-top:8px">키 심어진 APK는 1시간·1회용이라 공유 금지예요. 페어링 코드 발급은 APK를 바로 못 받을 때 쓰는 폴백이에요.</div>
 </section>
+<div class="section-head"><h2>💻 냥손PC</h2><div class="muted">윈도우 PC를 움직이는 손이에요. 폰 빠른 실행과는 별개로, 자기 Muse가 테일넷으로 PC에 붙어 파일·앱·창·미디어를 다뤄요. 기본은 테일스케일 전용이고, 전용 바인딩을 걸면 정한 기기만 쓸 수 있어요.</div></div>
 <section class="card t-blue"><h2><span class="ic blue">💻</span>냥손PC 설치</h2>
-<div class="muted">PC용 손이에요. 비밀번호를 정하면 그 비밀번호가 심어진 exe를 받아요. PC에서 처음 실행할 때 같은 비밀번호를 넣어야 활성화돼요(1시간 안에, 공유 금지).</div>
+<div class="muted">비밀번호를 정하면 그 비밀번호가 심어진 exe를 받아요. PC에서 처음 실행할 때 같은 비밀번호를 넣어야 활성화돼요(1시간 안에, 공유 금지). 처음 설치하면 바탕화면에 냥손PC 바로가기가 생기고, 활성화되면 트레이에 상주해요. 트레이 메뉴에서 일시정지·LAN·쓰기·자동 실행 상태(● 켜짐/○ 꺼짐)를 보고 바꿀 수 있어요.</div>
 <input id="pcBindPassword" type="password" placeholder="설치 비밀번호 정하기 (8자 이상, PC 첫 실행에서 입력)" style="width:100%;margin-top:8px;padding:10px;border-radius:12px;box-sizing:border-box">
 <input id="pcBoundIp" placeholder="전용 바인딩 테일넷 IP (선택, 넣으면 그 기기만 쓸 수 있어요. 예: 100.x.x.x)" style="width:100%;margin-top:8px;padding:10px;border-radius:12px;box-sizing:border-box">
 <div class="row" style="margin-top:8px"><select id="pcNetworkMode" style="padding:10px;border-radius:12px"><option value="tailscale" selected>테일스케일 전용 (기본)</option><option value="lan">LAN 허용</option></select><button class="primary" id="pcExePersonalized" type="button">비밀번호 심어진 냥손PC exe 받기</button></div>
-<div class="muted" id="pcMsg" style="margin-top:8px">기본은 테일스케일 전용이라 같은 테일넷에서만 닿아요. 전용 바인딩 IP를 넣으면 토큰이 새도 그 기기가 아니면 못 써요(루프백·LAN·다른 테일넷 기기 차단). 집 LAN에서 바로 붙여야 할 때만 LAN 허용을 고르세요.</div></section>
-<section class="card t-purple"><h2><span class="ic purple">🛠</span>관리</h2><div class="row">
+<div class="muted" id="pcMsg" style="margin-top:8px">기본은 테일스케일 전용이라 같은 테일넷에서만 닿아요. 전용 바인딩 IP를 넣으면 토큰이 새도 그 기기가 아니면 못 써요(루프백·LAN·다른 테일넷 기기 차단, 바인딩 중엔 LAN 토글 잠김). 집 LAN에서 바로 붙여야 할 때만 LAN 허용을 고르세요. LAN은 평문이라 같은 네트워크에서 엿볼 수 있어요.</div></section>
+<div class="section-head"><h2>🐾 공통</h2><div class="muted">냥손mobile·냥손PC 둘 다에 걸리는 관리와 설치 주소예요.</div></div>
+<section class="card t-purple"><h2><span class="ic purple">🛠</span>관리</h2>
+<div class="muted" style="margin-bottom:10px">랑데부 비콘은 냥손mobile 주소가 바뀌어도 폰이 릴레이를 다시 찾게 하는 광고예요. 옛 페어링 정리는 만료·미사용 연결 기록만 치워요.</div><div class="row">
 <button id="beacon" type="button">랑데부 비콘 재송출</button>
 <button id="cleanup" type="button">옛 페어링 정리</button></div>
 <div class="muted" id="manageMsg" style="margin-top:8px"></div></section>
 <section class="card t-yellow"><h2><span class="ic yellow">🐾</span>설치 주소</h2>
-<div class="muted">친구에게 이 주소를 주고 자기 Muse에게 "설치해줘"라고 하면 돼요 💕</div>
+<div class="muted">친구에게 이 주소를 주고 자기 Muse에게 "설치해줘"라고 하면, 그 사람 자기 VM·자기 폰·자기 PC 기준으로 냥손mobile과 냥손PC를 설치해요 💕 이 관제판의 키·비밀번호는 공유하지 마세요.</div>
 <code>https://forsys02.github.io/jarvis-phone/</code>
 <button id="copyInstall" type="button">설치 주소 복사</button></section>
 <section class="card t-orange"><h2><span class="ic green">🎁</span>제작자 초대코드</h2>
@@ -4331,7 +4341,7 @@ function render(st){
   document.getElementById("title").textContent=online?
     ("● 온라인"+(ds.busy?" · 작업 중":"")):"○ 오프라인";
   document.getElementById("versions").textContent=
-    "앱 "+(ds.apk_version||"?")+" · 릴레이 "+(st.relay_version||"?")+
+    "냥손mobile 앱 "+(ds.apk_version||"?")+" · 릴레이 "+(st.relay_version||"?")+
     " · 관제 UI "+((st.control_ui||{}).ui_version||st.relay_version||"?")+
     " · 프로토콜 "+(st.protocol_version||"?")+
     (st.checked_at?(" · "+new Date(st.checked_at*1000)
