@@ -255,8 +255,13 @@ fn create_desktop_shortcut() -> Result<(String, PathBuf), String> {
         let install_exe = install_dir.join("pc-nyangson.exe");
         if exe != install_exe {
             fs::create_dir_all(&install_dir).map_err(|e| e.to_string())?;
-            fs::copy(&exe, &install_exe).map_err(|e| e.to_string())?;
-            target = install_exe;
+            match fs::copy(&exe, &install_exe) {
+                Ok(_) => target = install_exe,
+                // 설치본이 이미 실행 중이면 덮어쓰기가 잠겨 실패한다.
+                // 그때는 기존 설치본을 그대로 가리켜 바로가기는 만든다.
+                Err(_) if install_exe.exists() => target = install_exe,
+                Err(e) => return Err(e.to_string()),
+            }
         }
     }
     let desktop_override = std::env::var("PC_NYANGSON_DESKTOP_DIR")
