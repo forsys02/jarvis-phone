@@ -756,7 +756,15 @@ fn relay_poll_loop(cfg: Config) {
                         let line = match line { Ok(l) => l, Err(_) => break };
                         let Some(data) = line.strip_prefix("data: ") else { continue };
                         let Ok(task_v) = serde_json::from_str::<Value>(data) else { continue };
-                        let task = &task_v;
+                        let task_v2 = task_v.clone();
+                        let cfg2 = cfg.clone();
+                        let relay2 = relay.clone();
+                        let token2 = token.clone();
+                        std::thread::spawn(move || {
+                        let task = &task_v2;
+                        let cfg = &cfg2;
+                        let relay = &relay2;
+                        let token = &token2;
                         {
                         let id = task.get("id").and_then(|x| x.as_str()).unwrap_or("").to_string();
                         let tool = task.get("tool").and_then(|x| x.as_str()).unwrap_or("").to_string();
@@ -776,6 +784,7 @@ fn relay_poll_loop(cfg: Config) {
                             .set("Authorization", &format!("Bearer {}", token))
                             .send_json(json!({"id": id, "result": result}));
                         }
+                        });
                     }
                 }
                 std::thread::sleep(std::time::Duration::from_secs(2));
@@ -1252,7 +1261,7 @@ fn pc_action(action: &str) -> Result<Value, String> {
 fn screenshot() -> Result<Value, String> {
     let path = std::env::temp_dir().join("nyangsonpc-shot.jpg");
     let script = format!(
-        "Add-Type -AssemblyName System.Windows.Forms,System.Drawing;          $b=[System.Windows.Forms.SystemInformation]::VirtualScreen;          $bmp=New-Object System.Drawing.Bitmap($b.Width,$b.Height);          $g=[System.Drawing.Graphics]::FromImage($bmp);          $g.CopyFromScreen($b.Location,[System.Drawing.Point]::Empty,$b.Size);          $w=1280; $h=[int]($b.Height*$w/$b.Width); $small=New-Object System.Drawing.Bitmap($bmp,$w,$h); $enc=[System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders()|Where-Object{{$_.MimeType -eq 'image/jpeg'}}; $ep=New-Object System.Drawing.Imaging.EncoderParameters(1); $ep.Param[0]=New-Object System.Drawing.Imaging.EncoderParameter([System.Drawing.Imaging.Encoder]::Quality,[long]70); $small.Save('{}',$enc,$ep)",
+        "Add-Type -AssemblyName System.Windows.Forms,System.Drawing;          $b=[System.Windows.Forms.SystemInformation]::VirtualScreen;          $bmp=New-Object System.Drawing.Bitmap($b.Width,$b.Height);          $g=[System.Drawing.Graphics]::FromImage($bmp);          $g.CopyFromScreen($b.Location,[System.Drawing.Point]::Empty,$b.Size);          $w=960; $h=[int]($b.Height*$w/$b.Width); $small=New-Object System.Drawing.Bitmap($bmp,$w,$h); $enc=[System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders()|Where-Object{{$_.MimeType -eq 'image/jpeg'}}; $ep=New-Object System.Drawing.Imaging.EncoderParameters(1); $ep.Param[0]=New-Object System.Drawing.Imaging.EncoderParameter([System.Drawing.Imaging.Encoder]::Quality,[long]55); $small.Save('{}',$enc,$ep)",
         path.display());
     let out = { let mut c = Command::new("powershell"); c.args(["-NoProfile", "-Command", &script]); no_window(&mut c);
         c.output().map_err(|e| e.to_string())? };
@@ -1260,7 +1269,7 @@ fn screenshot() -> Result<Value, String> {
         return Err(String::from_utf8_lossy(&out.stderr).to_string());
     }
     let bytes = fs::read(&path).map_err(|e| e.to_string())?;
-    Ok(json!({"jpeg_base64": base64_encode(&bytes), "bytes": bytes.len(), "width": 1280}))
+    Ok(json!({"jpeg_base64": base64_encode(&bytes), "bytes": bytes.len(), "width": 960}))
 }
 
 #[cfg(not(windows))]
