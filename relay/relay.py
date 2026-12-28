@@ -133,8 +133,8 @@ class _NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
 
-VERSION = "0.10.82"
-BLUEPRINT_VERSION = "0.10.76"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
+VERSION = "0.10.83"
+BLUEPRINT_VERSION = "0.10.77"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
 SPACE_VERSION = BLUEPRINT_VERSION  # 같은 값의 별칭
 PROTOCOL_VERSION = "1.0"  # APK-릴레이 규약. 메이저가 다르면 호환 불가
 UPDATE_MANIFEST_URL = os.environ.get(
@@ -358,11 +358,50 @@ def _strip_pc_overlay(data):
     return data
 
 
+def normalize_bound_peer_ips(value):
+    """소유자 전용 바인딩 출발지 IP 정규화.
+
+    테일넷 주소(IPv4 100.64.0.0/10, IPv6 fd7a:115c:a1e0::/48)만 허용하고
+    최대 4개, 중복 제거. 하나라도 형식이 틀리거나 테일넷 밖이면
+    ValueError — 바인딩을 조용히 약하게 만들지 않는다.
+    """
+    import ipaddress
+    if value is None:
+        return []
+    if isinstance(value, str):
+        value = [x for x in re.split(r"[\s,]+", value.strip()) if x]
+    if not isinstance(value, (list, tuple)):
+        raise ValueError("bad_bound_peer_ips")
+    out = []
+    for item in value:
+        try:
+            ip = ipaddress.ip_address(str(item).strip())
+        except Exception:
+            raise ValueError("bad_bound_peer_ips")
+        if isinstance(ip, ipaddress.IPv4Address):
+            ok = ip in ipaddress.ip_network("100.64.0.0/10")
+        else:
+            ok = ip in ipaddress.ip_network("fd7a:115c:a1e0::/48")
+        if not ok:
+            raise ValueError("bound_peer_not_tailnet")
+        text = str(ip)
+        if text not in out:
+            out.append(text)
+        if len(out) > 4:
+            raise ValueError("too_many_bound_peers")
+    return out
+
+
 def personalize_pc_exe_bytes(data, password, network_mode="tailscale",
-                             ttl_seconds=PC_EXE_TTL, now=None):
+                             ttl_seconds=PC_EXE_TTL, now=None,
+                             bound_peer_ips=None, bound_label=""):
     import struct
     if network_mode not in ("tailscale", "lan"):
         raise ValueError("bad_network_mode")
+    bound = normalize_bound_peer_ips(bound_peer_ips)
+    if bound and network_mode == "lan":
+        # LAN 출발지 신원은 믿을 수 없어 바인딩과 양립 불가
+        raise ValueError("bound_requires_tailscale")
     issued = int(now if now is not None else _now())
     salt = secrets.token_hex(16)
     payload = {
@@ -370,7 +409,10 @@ def personalize_pc_exe_bytes(data, password, network_mode="tailscale",
         "pw_hash": _pc_password_digest(salt, password),
         "iterations": PC_EXE_ITERATIONS,
         "network_mode": network_mode,
-        "allow_lan": network_mode == "lan",
+        "allow_lan": network_mode == "lan" and not bound,
+        "owner_only": bool(bound),
+        "bound_peer_ips": bound,
+        "bound_label": str(bound_label or "")[:64],
         "issued_at": issued, "expires_at": issued + int(ttl_seconds),
     }
     raw = json.dumps(payload, separators=(",", ":")).encode()
@@ -2242,6 +2284,7 @@ class Relay:
 
 
     def pc_exe_personalized(self, bind_password=None, network_mode=None,
+                            bound_peer_ips=None, bound_label="",
                             fetch=None, manifest_url=None, exe_path=None):
         """공식 냥손PC exe에 비밀번호 바인딩+네트워크 설정을 심어 돌려준다.
 
@@ -2256,6 +2299,12 @@ class Relay:
         mode = str(network_mode or "tailscale").strip().lower()
         if mode not in ("tailscale", "lan"):
             return {"ok": False, "error": "bad_network_mode"}
+        try:
+            bound = normalize_bound_peer_ips(bound_peer_ips)
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc)}
+        if bound and mode == "lan":
+            return {"ok": False, "error": "bound_requires_tailscale"}
         version = "latest"
         if exe_path:
             try:
@@ -2293,7 +2342,8 @@ class Relay:
             return {"ok": False, "error": "pc_exe_invalid"}
         try:
             personalized, overlay = personalize_pc_exe_bytes(
-                exe, str(bind_password), mode)
+                exe, str(bind_password), mode,
+                bound_peer_ips=bound, bound_label=bound_label)
         except Exception as exc:
             return {"ok": False,
                     "error": "personalize_failed:" + type(exc).__name__}
@@ -2301,7 +2351,10 @@ class Relay:
                 "filename": "pc-nyangson-%s-personalized.exe" % version,
                 "pc_exe_version": version,
                 "network_mode": mode,
-                "allow_lan": mode == "lan",
+                "allow_lan": mode == "lan" and not bound,
+                "owner_only": bool(bound),
+                "bound_peer_ips": bound,
+                "bound_label": str(bound_label or "")[:64],
                 "expires_at": overlay["expires_at"],
                 "expires_in": max(0, overlay["expires_at"] - _now()),
                 "sha256": hashlib.sha256(personalized).hexdigest(),
@@ -3743,7 +3796,11 @@ class Relay:
                 bind_password=(body.get("bind_password")
                                or payload.get("bind_password")),
                 network_mode=(body.get("network_mode")
-                              or payload.get("network_mode"))), None
+                              or payload.get("network_mode")),
+                bound_peer_ips=(body.get("bound_peer_ips")
+                                or payload.get("bound_peer_ips")),
+                bound_label=(body.get("bound_label")
+                             or payload.get("bound_label") or "")), None
         if action == "pairs_cleanup":
             return self.pairs_cleanup(), None
         if action == "autoupdate_check":
@@ -4144,8 +4201,9 @@ box-shadow:0 8px 22px var(--accent-glow),inset 0 1px 0 rgba(255,255,255,.45)}
 <section class="card t-blue"><h2><span class="ic blue">💻</span>냥손PC 설치</h2>
 <div class="muted">PC용 손이에요. 비밀번호를 정하면 그 비밀번호가 심어진 exe를 받아요. PC에서 처음 실행할 때 같은 비밀번호를 넣어야 활성화돼요(1시간 안에, 공유 금지).</div>
 <input id="pcBindPassword" type="password" placeholder="설치 비밀번호 정하기 (8자 이상, PC 첫 실행에서 입력)" style="width:100%;margin-top:8px;padding:10px;border-radius:12px;box-sizing:border-box">
+<input id="pcBoundIp" placeholder="전용 바인딩 테일넷 IP (선택, 넣으면 그 기기만 쓸 수 있어요. 예: 100.x.x.x)" style="width:100%;margin-top:8px;padding:10px;border-radius:12px;box-sizing:border-box">
 <div class="row" style="margin-top:8px"><select id="pcNetworkMode" style="padding:10px;border-radius:12px"><option value="tailscale" selected>테일스케일 전용 (기본)</option><option value="lan">LAN 허용</option></select><button class="primary" id="pcExePersonalized" type="button">비밀번호 심어진 냥손PC exe 받기</button></div>
-<div class="muted" id="pcMsg" style="margin-top:8px">기본은 테일스케일 전용이라 같은 테일넷에서만 닿아요. 집 LAN에서 바로 붙여야 할 때만 LAN 허용을 고르세요.</div></section>
+<div class="muted" id="pcMsg" style="margin-top:8px">기본은 테일스케일 전용이라 같은 테일넷에서만 닿아요. 전용 바인딩 IP를 넣으면 토큰이 새도 그 기기가 아니면 못 써요(루프백·LAN·다른 테일넷 기기 차단). 집 LAN에서 바로 붙여야 할 때만 LAN 허용을 고르세요.</div></section>
 <section class="card t-purple"><h2><span class="ic purple">🛠</span>관리</h2><div class="row">
 <button id="beacon" type="button">랑데부 비콘 재송출</button>
 <button id="cleanup" type="button">옛 페어링 정리</button></div>
@@ -4315,7 +4373,12 @@ function downloadPersonalizedPcExe(){
     if(msg)msg.textContent="설치 비밀번호를 8자 이상 정해주세요. 딴 PC에 설치돼도 비번 모르면 활성화 안 돼요.";
     btn.disabled=false;return;}
   var mode=(document.getElementById("pcNetworkMode")||{}).value||"tailscale";
-  bridge("pc_exe_personalized",{bind_password:pw,network_mode:mode}).then(function(r){
+  var boundIp=((document.getElementById("pcBoundIp")||{}).value||"").trim();
+  if(boundIp&&mode==="lan"){
+    if(msg)msg.textContent="전용 바인딩은 테일스케일 전용에서만 돼요. 네트워크를 테일스케일 전용으로 바꿔주세요.";
+    btn.disabled=false;return;}
+  bridge("pc_exe_personalized",{bind_password:pw,network_mode:mode,
+    bound_peer_ips:boundIp?[boundIp]:[],bound_label:boundIp?"owner":""}).then(function(r){
     if(!r.ok||!r.exe_base64)throw new Error(r.error||"pc_exe_failed");
     var bin=atob(r.exe_base64),bytes=new Uint8Array(bin.length);
     for(var i=0;i<bin.length;i++)bytes[i]=bin.charCodeAt(i);
@@ -4325,7 +4388,7 @@ function downloadPersonalizedPcExe(){
     a.download=r.filename||"pc-nyangson-personalized.exe";
     document.body.appendChild(a);a.click();a.remove();
     setTimeout(function(){URL.revokeObjectURL(url);},60000);
-    if(msg)msg.textContent="받았어요 — 1시간 안에 PC에서 실행하고 비밀번호를 넣어주세요. 네트워크: "+(r.network_mode==="lan"?"LAN 허용":"테일스케일 전용")+". 이 파일은 공유하지 마세요.";
+    if(msg)msg.textContent="받았어요 — 1시간 안에 PC에서 실행하고 비밀번호를 넣어주세요. 네트워크: "+(r.network_mode==="lan"?"LAN 허용":"테일스케일 전용")+(r.owner_only?". 전용 바인딩: "+(r.bound_peer_ips||[]).join(", ")+" 기기만 쓸 수 있어요":"")+". 이 파일은 공유하지 마세요.";
     btn.disabled=false;
   }).catch(function(e){
     if(msg)msg.textContent="받기 실패: "+e.message;

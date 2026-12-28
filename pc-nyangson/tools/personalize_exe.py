@@ -7,7 +7,8 @@
 
 오버레이: [JSON payload][u32 LE payload 길이][magic b"NYPC1\\0\\0\\0"]
 payload: {v, salt, pw_hash, iterations, network_mode, allow_lan,
-          issued_at, expires_at}
+          owner_only, bound_peer_ips, bound_label, issued_at, expires_at}
+bound_peer_ips가 있으면 소유자 전용: 그 테일넷 IP에서만 도구 호출 가능.
 비밀번호 원문은 넣지 않는다. pw_hash는 솔트+반복 SHA-256이다.
 네트워크 기본값은 tailscale(테일넷+루프백만). lan은 명시 선택일 때만.
 
@@ -48,12 +49,32 @@ def strip_overlay(data):
     return data
 
 
+def normalize_bound_peer_ips(value):
+    import ipaddress
+    out = []
+    for item in value or []:
+        ip = ipaddress.ip_address(str(item).strip())
+        net = ("100.64.0.0/10" if isinstance(ip, ipaddress.IPv4Address)
+               else "fd7a:115c:a1e0::/48")
+        if ip not in ipaddress.ip_network(net):
+            raise ValueError("bound_peer_not_tailnet")
+        if str(ip) not in out:
+            out.append(str(ip))
+        if len(out) > 4:
+            raise ValueError("too_many_bound_peers")
+    return out
+
+
 def personalize_bytes(data, password, network_mode="tailscale",
-                      ttl_seconds=3600, now=None):
+                      ttl_seconds=3600, now=None,
+                      bound_peer_ips=None, bound_label=""):
     if len(password or "") < MIN_PASSWORD:
         raise ValueError("password_too_short")
     if network_mode not in ("tailscale", "lan"):
         raise ValueError("bad_network_mode")
+    bound = normalize_bound_peer_ips(bound_peer_ips)
+    if bound and network_mode == "lan":
+        raise ValueError("bound_requires_tailscale")
     issued = int(now if now is not None else time.time())
     salt = secrets.token_hex(16)
     payload = {
@@ -62,7 +83,10 @@ def personalize_bytes(data, password, network_mode="tailscale",
         "pw_hash": password_digest(salt, password),
         "iterations": ITERATIONS,
         "network_mode": network_mode,
-        "allow_lan": network_mode == "lan",
+        "allow_lan": network_mode == "lan" and not bound,
+        "owner_only": bool(bound),
+        "bound_peer_ips": bound,
+        "bound_label": str(bound_label or "")[:64],
         "issued_at": issued,
         "expires_at": issued + int(ttl_seconds),
     }
@@ -87,6 +111,9 @@ def main():
                     default="tailscale",
                     help="기본 tailscale(테일넷 전용), lan은 LAN 허용")
     ap.add_argument("--ttl-hours", type=float, default=1.0)
+    ap.add_argument("--bound-ip", action="append", default=[],
+                    help="소유자 전용 바인딩 테일넷 IP (반복 가능, 최대 4)")
+    ap.add_argument("--bound-label", default="")
     args = ap.parse_args()
 
     src = Path(args.exe)
@@ -98,7 +125,8 @@ def main():
         "설치 비밀번호 정하기 (8자 이상): ")
     try:
         out_bytes, payload = personalize_bytes(
-            data, password, args.network, int(args.ttl_hours * 3600))
+            data, password, args.network, int(args.ttl_hours * 3600),
+            bound_peer_ips=args.bound_ip, bound_label=args.bound_label)
     except ValueError as exc:
         print("개인화 실패:", exc, file=sys.stderr)
         return 2
@@ -112,6 +140,8 @@ def main():
         "sha256": hashlib.sha256(out_bytes).hexdigest(),
         "network_mode": payload["network_mode"],
         "allow_lan": payload["allow_lan"],
+        "owner_only": payload["owner_only"],
+        "bound_peer_ips": payload["bound_peer_ips"],
         "expires_at": payload["expires_at"],
     }, ensure_ascii=False))
     return 0

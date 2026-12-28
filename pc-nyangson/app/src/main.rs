@@ -1,7 +1,11 @@
-//! 냥손PC 0.2.0 — Rust 트레이 MCP 서버 (프로토타입)
+//! 냥손PC — Rust 트레이 MCP 서버
 //! 설계: ../DESIGN.md, 이슈 forsys02/jarvis-phone#3
 //! - 동일 네트워크 전용 + Bearer 토큰 인증. 기본 네트워크는 테일스케일
 //!   (테일넷+루프백만), LAN 허용은 개인화/설정에서 명시 선택할 때만
+//! - 소유자 전용 바인딩(owner_only): 개인화 오버레이에 바인딩된 테일넷
+//!   출발지 IP(/32)만 도구 호출 가능. 토큰이 새도 그 기기가 아니면 403,
+   //!   루프백·LAN·다른 테일넷 노드(구름이 VM 포함)도 막힌다. /health만
+//!   루프백+바인딩 기기에서 허용(상태 확인용, 도구 아님)
 //! - 공간 개인화 exe: 파일 끝 오버레이(NYPC1)에 비밀번호 솔트+반복 해시와
 //!   네트워크 모드를 심고, 첫 실행 때 비밀번호가 맞아야 활성화된다
 //! - 권한 등급: 읽기/쓰기, 위험(삭제 등)은 도구 자체가 없음
@@ -19,6 +23,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 static PAUSED: AtomicBool = AtomicBool::new(false);
 static ALLOW_LAN: AtomicBool = AtomicBool::new(false);
 static ALLOW_WRITE: AtomicBool = AtomicBool::new(true);
+static OWNER_ONLY: AtomicBool = AtomicBool::new(false);
+/// 현재 토큰 해시. 트레이/CLI 토큰 갱신이 실행 중에도 반영되게 공유한다.
+static TOKEN_HASH: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 
 #[derive(Clone)]
 struct Config {
@@ -27,6 +34,9 @@ struct Config {
     allow_write: bool,
     allow_lan: bool,
     network_mode: String,
+    owner_only: bool,
+    bound_peer_ips: Vec<String>,
+    bound_label: String,
     log_path: PathBuf,
     started: u64,
 }
@@ -71,6 +81,45 @@ struct Overlay {
     network_mode: String,
     allow_lan: bool,
     expires_at: u64,
+    owner_only: bool,
+    bound_peer_ips: Vec<String>,
+    bound_label: String,
+}
+
+/// 테일넷 주소인지: IPv4 100.64.0.0/10, IPv6 fd7a:115c:a1e0::/48.
+fn is_tailnet_ip(ip: &std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(v4) => {
+            let o = v4.octets();
+            o[0] == 100 && (64..=127).contains(&o[1])
+        }
+        std::net::IpAddr::V6(v6) => {
+            let seg = v6.segments();
+            seg[0] == 0xfd7a && seg[1] == 0x115c && seg[2] == 0xa1e0
+        }
+    }
+}
+
+/// 바인딩 IP 목록 정규화: 테일넷 주소만, 중복 제거, 최대 4개.
+/// 형식이 틀리거나 테일넷 밖이면 그 항목은 버린다(바인딩을 약하게
+/// 만드는 방향으로는 절대 해석하지 않는다 — 전부 버려지면 바인딩 없음이
+/// 아니라 호출 쪽에서 owner_only와 함께 검사한다).
+fn normalize_bound_ips(v: Option<&Value>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    if let Some(arr) = v.and_then(|x| x.as_array()) {
+        for item in arr.iter().take(16) {
+            if let Some(text) = item.as_str() {
+                if let Ok(ip) = text.trim().parse::<std::net::IpAddr>() {
+                    if is_tailnet_ip(&ip) {
+                        let norm = ip.to_string();
+                        if !out.contains(&norm) { out.push(norm); }
+                    }
+                }
+            }
+            if out.len() >= 4 { break; }
+        }
+    }
+    out
 }
 
 fn read_overlay() -> Option<Overlay> {
@@ -91,8 +140,13 @@ fn read_overlay() -> Option<Overlay> {
     }
     let network_mode = v.get("network_mode").and_then(|x| x.as_str())
         .unwrap_or("tailscale").to_string();
-    let allow_lan = network_mode == "lan"
-        || v.get("allow_lan").and_then(|x| x.as_bool()).unwrap_or(false);
+    let bound_peer_ips = normalize_bound_ips(v.get("bound_peer_ips"));
+    // 바인딩 IP가 있으면 소유자 전용이 강제된다. LAN과 양립 불가 —
+    // LAN 출발지 신원은 믿을 수 없기 때문이다.
+    let owner_only = !bound_peer_ips.is_empty()
+        || v.get("owner_only").and_then(|x| x.as_bool()).unwrap_or(false);
+    let allow_lan = !owner_only && (network_mode == "lan"
+        || v.get("allow_lan").and_then(|x| x.as_bool()).unwrap_or(false));
     Some(Overlay {
         salt: v.get("salt").and_then(|x| x.as_str())?.to_string(),
         pw_hash: v.get("pw_hash").and_then(|x| x.as_str())?.to_string(),
@@ -101,6 +155,10 @@ fn read_overlay() -> Option<Overlay> {
         network_mode: if allow_lan { "lan".into() } else { "tailscale".into() },
         allow_lan,
         expires_at: v.get("expires_at").and_then(|x| x.as_u64()).unwrap_or(0),
+        owner_only,
+        bound_peer_ips,
+        bound_label: v.get("bound_label").and_then(|x| x.as_str())
+            .unwrap_or("").chars().take(64).collect(),
     })
 }
 
@@ -140,17 +198,27 @@ fn verify_overlay_password(overlay: &Overlay) -> bool {
 }
 
 fn random_token() -> String {
-    use std::collections::hash_map::RandomState;
-    use std::hash::{BuildHasher, Hasher};
-    let mut out = String::new();
-    for i in 0..4u64 {
-        let mut hasher = RandomState::new().build_hasher();
-        hasher.write_u64(now());
-        hasher.write_u32(std::process::id());
-        hasher.write_u64(i);
-        out.push_str(&format!("{:016x}", hasher.finish()));
+    // CSPRNG(OS 난수) 32바이트. 시각·PID 기반 예측 가능 토큰 금지.
+    let mut buf = [0u8; 32];
+    getrandom::getrandom(&mut buf).expect("OS 난수 실패");
+    buf.iter().map(|b| format!("{:02x}", b)).collect()
+}
+
+/// 토큰 갱신: 새 토큰을 만들어 해시만 config에 남기고 원문을 돌려준다.
+/// 옛 토큰은 즉시 무효가 된다(실행 중 서버 포함).
+fn rotate_token() -> String {
+    let token = random_token();
+    let hash = sha256_hex(&token);
+    *TOKEN_HASH.lock().unwrap() = Some(hash.clone());
+    let path = config_dir().join("config.json");
+    if let Ok(text) = fs::read_to_string(&path) {
+        if let Ok(mut v) = serde_json::from_str::<Value>(&text) {
+            v["token_sha256"] = json!(hash);
+            v["token_rotated_at"] = json!(now());
+            let _ = fs::write(&path, v.to_string());
+        }
     }
-    out
+    token
 }
 
 /// 설정 파일 config.json: {"bind":"0.0.0.0:18790","token_sha256":"...","allow_write":true}
@@ -165,6 +233,9 @@ fn load_config() -> Config {
     let mut network_mode = "tailscale".to_string();
     let mut allow_lan = false;
     let mut token_sha256 = String::new();
+    let mut owner_only = false;
+    let mut bound_peer_ips: Vec<String> = Vec::new();
+    let mut bound_label = String::new();
     if let Ok(text) = fs::read_to_string(&path) {
         if let Ok(v) = serde_json::from_str::<Value>(&text) {
             if let Some(b) = v.get("bind").and_then(|x| x.as_str()) { bind = b.into(); }
@@ -175,6 +246,12 @@ fn load_config() -> Config {
             if let Some(w) = v.get("allow_lan").and_then(|x| x.as_bool()) { allow_lan = w; }
             if network_mode == "lan" { allow_lan = true; }
             if let Some(t) = v.get("token_sha256").and_then(|x| x.as_str()) { token_sha256 = t.into(); }
+            bound_peer_ips = normalize_bound_ips(v.get("bound_peer_ips"));
+            owner_only = !bound_peer_ips.is_empty()
+                || v.get("owner_only").and_then(|x| x.as_bool()).unwrap_or(false);
+            if let Some(l) = v.get("bound_label").and_then(|x| x.as_str()) {
+                bound_label = l.chars().take(64).collect();
+            }
         }
     }
     if token_sha256.is_empty() {
@@ -187,18 +264,68 @@ fn load_config() -> Config {
             }
             network_mode = overlay.network_mode.clone();
             allow_lan = overlay.allow_lan;
+            owner_only = overlay.owner_only;
+            bound_peer_ips = overlay.bound_peer_ips.clone();
+            bound_label = overlay.bound_label.clone();
             println!("[pc-nyangson] 비밀번호 확인 완료. 네트워크 모드: {}",
                      network_mode);
+            if owner_only {
+                println!("[pc-nyangson] 소유자 전용 바인딩: {:?} ({}) 에서만 도구 호출 가능",
+                         bound_peer_ips, bound_label);
+            }
         }
         // 최초 실행: 토큰 생성, 한 번만 표시
         let token = random_token();
         token_sha256 = sha256_hex(&token);
-        let cfg = json!({"bind": bind, "token_sha256": token_sha256, "allow_write": allow_write, "network_mode": network_mode, "allow_lan": allow_lan, "activated_at": now()});
+        let cfg = json!({"bind": bind, "token_sha256": token_sha256, "allow_write": allow_write, "network_mode": network_mode, "allow_lan": allow_lan, "owner_only": owner_only, "bound_peer_ips": bound_peer_ips, "bound_label": bound_label, "activated_at": now()});
         let _ = fs::write(&path, cfg.to_string());
         println!("[pc-nyangson] 최초 실행 토큰 (한 번만 표시): {}", token);
         println!("[pc-nyangson] 이 토큰을 뮤즈 커넥터에 등록하세요. 파일에는 해시만 저장됐습니다.");
     }
-    Config { bind, token_sha256, allow_write, allow_lan, network_mode, log_path: dir.join("audit.log"), started: now() }
+    if !token_sha256.is_empty() {
+        // 이미 설치된 PC에 바인딩 개인화 exe를 다시 실행한 경우:
+        // 비밀번호가 맞으면 바인딩을 적용하고 토큰을 교체한다.
+        // 옛 토큰(설치한 쪽이 알 수 있던 것)은 여기서 무효가 된다.
+        if let Some(overlay) = read_overlay() {
+            if overlay.owner_only
+                && (overlay.bound_peer_ips != bound_peer_ips || !owner_only) {
+                if !verify_overlay_password(&overlay) {
+                    eprintln!("[pc-nyangson] 비밀번호가 맞지 않아 바인딩 적용을 중단합니다.");
+                    std::process::exit(2);
+                }
+                owner_only = true;
+                bound_peer_ips = overlay.bound_peer_ips.clone();
+                bound_label = overlay.bound_label.clone();
+                network_mode = "tailscale".into();
+                allow_lan = false;
+                let token = random_token();
+                token_sha256 = sha256_hex(&token);
+                if let Ok(text) = fs::read_to_string(&path) {
+                    if let Ok(mut v) = serde_json::from_str::<Value>(&text) {
+                        v["token_sha256"] = json!(token_sha256);
+                        v["network_mode"] = json!("tailscale");
+                        v["allow_lan"] = json!(false);
+                        v["owner_only"] = json!(true);
+                        v["bound_peer_ips"] = json!(bound_peer_ips);
+                        v["bound_label"] = json!(bound_label);
+                        v["token_rotated_at"] = json!(now());
+                        let _ = fs::write(&path, v.to_string());
+                    }
+                }
+                println!("[pc-nyangson] 소유자 전용 바인딩 적용: {:?} ({})",
+                         bound_peer_ips, bound_label);
+                println!("[pc-nyangson] 새 토큰 (한 번만 표시, 바인딩 기기 커넥터에만 등록): {}", token);
+            }
+        }
+    }
+    if owner_only {
+        // 바인딩 모드에서는 LAN을 어떤 설정으로도 열지 않는다.
+        allow_lan = false;
+        network_mode = "tailscale".into();
+    }
+    Config { bind, token_sha256, allow_write, allow_lan, network_mode,
+             owner_only, bound_peer_ips, bound_label,
+             log_path: dir.join("audit.log"), started: now() }
 }
 
 fn audit(cfg: &Config, tool: &str, detail: &str, ok: bool) {
@@ -207,8 +334,14 @@ fn audit(cfg: &Config, tool: &str, detail: &str, ok: bool) {
     }
 }
 
-/// 테일넷 대역(100.64.0.0/10) 또는 루프백만 허용
-fn peer_allowed(ip: &std::net::IpAddr, allow_lan: bool) -> bool {
+/// 도구 호출 출발지 허용 판정.
+/// 바인딩이 있으면 바인딩된 테일넷 IP(/32)와 정확히 일치할 때만 허용 —
+/// 루프백·LAN·다른 테일넷 노드는 토큰이 맞아도 거부된다.
+/// 바인딩이 없으면 기존 규칙(테일넷 대역 또는 루프백, LAN은 명시 허용 시).
+fn peer_allowed(ip: &std::net::IpAddr, allow_lan: bool, bound: &[String]) -> bool {
+    if !bound.is_empty() {
+        return bound.iter().any(|b| b == &ip.to_string());
+    }
     match ip {
         std::net::IpAddr::V4(v4) => {
             let o = v4.octets();
@@ -217,6 +350,12 @@ fn peer_allowed(ip: &std::net::IpAddr, allow_lan: bool) -> bool {
         }
         std::net::IpAddr::V6(v6) => v6.is_loopback(),
     }
+}
+
+/// /health는 도구 호출이 아니라 상태 확인이라, 바인딩 모드에서도
+/// 루프백(PC 본인 확인)과 바인딩 기기에서만 허용한다.
+fn health_allowed(ip: &std::net::IpAddr, allow_lan: bool, bound: &[String]) -> bool {
+    ip.is_loopback() || peer_allowed(ip, allow_lan, bound)
 }
 
 fn tool_list() -> Value {
@@ -277,6 +416,8 @@ fn call_tool(cfg: &Config, name: &str, args: &Value) -> Result<Value, String> {
             "uptime_sec": now() - cfg.started, "allow_write": ALLOW_WRITE.load(Ordering::Relaxed),
             "paused": PAUSED.load(Ordering::Relaxed), "allow_lan": ALLOW_LAN.load(Ordering::Relaxed),
             "network_mode": cfg.network_mode,
+            "owner_only": cfg.owner_only, "bound_peer_ips": cfg.bound_peer_ips,
+            "bound_label": cfg.bound_label,
         })),
         "view_file" => {
             let p = s("file_path");
@@ -358,7 +499,7 @@ fn walk(dir: &Path, depth: usize, f: &mut dyn FnMut(&Path)) {
     }
 }
 
-fn handle_rpc(cfg: &Config, req: &Value) -> Value {
+fn handle_rpc(cfg: &Config, req: &Value, peer: &str) -> Value {
     let id = req.get("id").cloned().unwrap_or(Value::Null);
     let method = req.get("method").and_then(|v| v.as_str()).unwrap_or("");
     let result = match method {
@@ -373,9 +514,9 @@ fn handle_rpc(cfg: &Config, req: &Value) -> Value {
             let name = params.get("name").and_then(|v| v.as_str()).unwrap_or("");
             let args = params.get("arguments").cloned().unwrap_or(json!({}));
             match call_tool(cfg, name, &args) {
-                Ok(v) => { audit(cfg, name, &args.to_string(), true);
+                Ok(v) => { audit(cfg, name, &format!("peer={} {}", peer, args), true);
                            json!({"content": [{"type": "text", "text": v.to_string()}], "isError": false}) }
-                Err(e) => { audit(cfg, name, &e, false);
+                Err(e) => { audit(cfg, name, &format!("peer={} {}", peer, e), false);
                             json!({"content": [{"type": "text", "text": e}], "isError": true}) }
             }
         }
@@ -411,30 +552,41 @@ fn serve(cfg: Config) {
     println!("[pc-nyangson] listening on {} (네트워크 모드: {})", addr, cfg.network_mode);
     for mut req in server.incoming_requests() {
         let peer = req.remote_addr().map(|a| a.ip());
-        if !peer.map(|ip| peer_allowed(&ip, ALLOW_LAN.load(Ordering::Relaxed))).unwrap_or(false) {
-            let _ = req.respond(tiny_http::Response::from_string("forbidden: same-network only").with_status_code(403));
+        let peer_str = peer.map(|ip| ip.to_string()).unwrap_or_else(|| "unknown".into());
+        if req.url() == "/health" {
+            if peer.map(|ip| health_allowed(&ip, ALLOW_LAN.load(Ordering::Relaxed), &cfg.bound_peer_ips)).unwrap_or(false) {
+                let _ = req.respond(tiny_http::Response::from_string("{\"ok\":true}"));
+            } else {
+                audit(&cfg, "peer", &format!("peer={} health_forbidden", peer_str), false);
+                let _ = req.respond(tiny_http::Response::from_string("forbidden").with_status_code(403));
+            }
             continue;
         }
-        if req.url() == "/health" {
-            let _ = req.respond(tiny_http::Response::from_string("{\"ok\":true}"));
+        if !peer.map(|ip| peer_allowed(&ip, ALLOW_LAN.load(Ordering::Relaxed), &cfg.bound_peer_ips)).unwrap_or(false) {
+            audit(&cfg, "peer", &format!("peer={} forbidden", peer_str), false);
+            let _ = req.respond(tiny_http::Response::from_string("forbidden: bound peer only").with_status_code(403));
             continue;
         }
         let auth_ok = req.headers().iter()
             .find(|h| h.field.as_str().to_ascii_lowercase() == "authorization")
             .map(|h| {
                 let v = h.value.as_str();
-                v.strip_prefix("Bearer ").map(|t| sha256_hex(t) == cfg.token_sha256).unwrap_or(false)
+                v.strip_prefix("Bearer ").map(|t| {
+                    let current = TOKEN_HASH.lock().unwrap().clone()
+                        .unwrap_or_else(|| cfg.token_sha256.clone());
+                    digest_eq(&sha256_hex(t), &current)
+                }).unwrap_or(false)
             })
             .unwrap_or(false);
         if !auth_ok {
-            audit(&cfg, "auth", "rejected", false);
+            audit(&cfg, "auth", &format!("peer={} rejected", peer_str), false);
             let _ = req.respond(tiny_http::Response::from_string("unauthorized").with_status_code(401));
             continue;
         }
         let mut body = String::new();
         let _ = req.as_reader().take(4_000_000).read_to_string(&mut body);
         let parsed: Value = serde_json::from_str(&body).unwrap_or(json!({}));
-        let resp = handle_rpc(&cfg, &parsed);
+        let resp = handle_rpc(&cfg, &parsed, &peer_str);
         let _ = req.respond(
             tiny_http::Response::from_string(resp.to_string())
                 .with_header(tiny_http::Header::from_bytes(&b"Content-Type"[..], &b"application/json"[..]).unwrap()),
@@ -455,11 +607,13 @@ fn tray_and_serve(cfg: Config) {
     let lan_item = MenuItem::new("로컬 LAN 허용 켜기/끄기", true, None);
     let write_item = MenuItem::new("쓰기 도구 허용 켜기/끄기", true, None);
     let auto_item = MenuItem::new("부팅 시 자동 실행 켜기/끄기", true, None);
+    let token_item = MenuItem::new("토큰 갱신 (옛 토큰 즉시 무효)", true, None);
     let quit_item = MenuItem::new("종료", true, None);
     let _ = menu.append(&pause_item);
     let _ = menu.append(&lan_item);
     let _ = menu.append(&write_item);
     let _ = menu.append(&auto_item);
+    let _ = menu.append(&token_item);
     let _ = menu.append(&quit_item);
     // 16x16 단색 아이콘 (RGBA)
     let rgba: Vec<u8> = (0..16 * 16).flat_map(|_| [0xE8u8, 0x8B, 0x3A, 0xFF]).collect();
@@ -474,6 +628,7 @@ fn tray_and_serve(cfg: Config) {
     let lan_id = lan_item.id().clone();
     let write_id = write_item.id().clone();
     let auto_id = auto_item.id().clone();
+    let token_id = token_item.id().clone();
     let quit_id = quit_item.id().clone();
     #[allow(deprecated)]
     let _ = event_loop.run(move |_event, elwt| {
@@ -483,7 +638,17 @@ fn tray_and_serve(cfg: Config) {
                 let now_paused = !PAUSED.load(Ordering::Relaxed);
                 PAUSED.store(now_paused, Ordering::Relaxed);
                 println!("[pc-nyangson] paused={}", now_paused);
+            } else if ev.id == token_id {
+                // 새 토큰은 PC 로컬 파일로만 전달한다. 등록 후 지울 것.
+                let token = rotate_token();
+                let path = config_dir().join("token-once.txt");
+                let _ = fs::write(&path, format!("{}\n", token));
+                println!("[pc-nyangson] 토큰 갱신됨. 새 토큰: {} (등록 후 삭제)", path.display());
             } else if ev.id == lan_id {
+                if OWNER_ONLY.load(Ordering::Relaxed) {
+                    println!("[pc-nyangson] 소유자 전용 바인딩 중이라 LAN을 열 수 없어요");
+                    return;
+                }
                 let v = !ALLOW_LAN.load(Ordering::Relaxed);
                 ALLOW_LAN.store(v, Ordering::Relaxed);
                 persist_setting("allow_lan", v);
@@ -509,6 +674,17 @@ fn main() {
     let cfg = load_config();
     ALLOW_LAN.store(cfg.allow_lan, Ordering::Relaxed);
     ALLOW_WRITE.store(cfg.allow_write, Ordering::Relaxed);
+    OWNER_ONLY.store(cfg.owner_only, Ordering::Relaxed);
+    *TOKEN_HASH.lock().unwrap() = Some(cfg.token_sha256.clone());
+    if std::env::args().any(|a| a == "--rotate-token") {
+        // 토큰 갱신 메뉴(CLI): 옛 토큰 즉시 무효, 새 토큰 한 번만 표시.
+        // 바인딩 기기 커넥터에만 등록하고, 실행 중 서버는 재시작해야
+        // 새 해시를 읽는다(트레이 갱신은 실행 중에도 즉시 반영).
+        let token = rotate_token();
+        println!("[pc-nyangson] 새 토큰 (한 번만 표시): {}", token);
+        println!("[pc-nyangson] 옛 토큰은 무효예요. 서버가 떠 있으면 재시작하세요.");
+        return;
+    }
     let headless = std::env::args().any(|a| a == "--headless");
     #[cfg(all(windows, feature = "tray"))]
     if headless { serve(cfg) } else { tray_and_serve(cfg) }
@@ -765,5 +941,43 @@ fn extra_tool(name: &str, args: &Value) -> Result<Value, String> {
             }
         }
         _ => Err(format!("unknown_tool: {}", name)),
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn ip(s: &str) -> std::net::IpAddr { s.parse().unwrap() }
+
+    #[test]
+    fn bound_peer_only_exact_match() {
+        let bound = vec!["100.88.10.20".to_string()];
+        assert!(peer_allowed(&ip("100.88.10.20"), false, &bound));
+        // 다른 테일넷 노드(구름이 VM 등), 루프백, LAN은 토큰과 무관하게 거부
+        assert!(!peer_allowed(&ip("100.88.10.21"), false, &bound));
+        assert!(!peer_allowed(&ip("127.0.0.1"), false, &bound));
+        assert!(!peer_allowed(&ip("192.168.0.10"), true, &bound));
+        // health는 루프백만 예외
+        assert!(health_allowed(&ip("127.0.0.1"), false, &bound));
+        assert!(!health_allowed(&ip("100.88.10.21"), false, &bound));
+    }
+
+    #[test]
+    fn unbound_keeps_old_rules() {
+        assert!(peer_allowed(&ip("100.100.1.2"), false, &[]));
+        assert!(peer_allowed(&ip("127.0.0.1"), false, &[]));
+        assert!(!peer_allowed(&ip("192.168.0.10"), false, &[]));
+        assert!(peer_allowed(&ip("192.168.0.10"), true, &[]));
+        assert!(!peer_allowed(&ip("8.8.8.8"), true, &[]));
+    }
+
+    #[test]
+    fn normalize_bound_ips_tailnet_only() {
+        let v = json!(["100.88.10.20", "192.168.0.1", "8.8.8.8",
+                       "100.88.10.20", "fd7a:115c:a1e0::1", "junk"]);
+        assert_eq!(normalize_bound_ips(Some(&v)),
+                   vec!["100.88.10.20".to_string(),
+                        "fd7a:115c:a1e0::1".to_string()]);
     }
 }

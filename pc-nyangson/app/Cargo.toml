@@ -1,12 +1,13 @@
 [package]
 name = "pc-nyangson"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2021"
 
 [dependencies]
 serde_json = "1"
 tiny_http = "0.12"
 sha2 = "0.10"
+getrandom = "0.2"
 
 [features]
 default = ["tray"]
