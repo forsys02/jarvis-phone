@@ -139,7 +139,7 @@ class _NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
 
-VERSION = "0.10.87"
+VERSION = "0.10.88"
 BLUEPRINT_VERSION = "0.10.79"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
 SPACE_VERSION = BLUEPRINT_VERSION  # 같은 값의 별칭
 PROTOCOL_VERSION = "1.0"  # APK-릴레이 규약. 메이저가 다르면 호환 불가
@@ -4733,33 +4733,56 @@ def _proxy_candidates(proxy_file=None, etc_path="/etc/environment"):
 
 def _fetch_bytes(url, max_bytes, timeout=15):
     # 리다이렉트 금지: MANIFEST/릴레이 파일은 지정 주소에서만 받는다.
-    def read_full(resp):
-        data = resp.read(max_bytes + 1)
-        declared = resp.headers.get("Content-Length")
-        # 프록시가 본문을 잘라 주면 해시 불일치로만 보여 원인이 숨는다.
-        # 선언 길이보다 짧으면 실패로 보고 다음 프록시 후보로 재시도한다.
-        if declared and declared.isdigit() and len(data) < int(declared):
-            raise URLError("incomplete_body_%d_of_%s" % (len(data), declared))
+    # 프록시가 본문을 중간에 잘라 주는 실측(2026-12-28, APK 168767 중
+    # 49152만 도착)이 있어, 선언 길이보다 짧으면 Range로 이어받는다.
+    # 해시 검증은 호출자 게이트라 이어받기가 안전 규칙을 바꾸지 않는다.
+    def fetch_once(proxies):
+        opener = build_opener(ProxyHandler(proxies), _NoRedirect()) \
+            if proxies is not None else build_opener(_NoRedirect())
+        data = b""
+        total = None
+        for _ in range(12):
+            headers = {"User-Agent": "nyangson-relay-autoupdate",
+                       "Accept-Encoding": "identity"}
+            if data:
+                headers["Range"] = "bytes=%d-" % len(data)
+            req = Request(url, headers=headers)
+            try:
+                with opener.open(req, timeout=timeout) as resp:
+                    if data and getattr(resp, "status", 200) == 200:
+                        data = b""  # Range 무시 서버: 처음부터 다시
+                    crange = resp.headers.get("Content-Range") or ""
+                    m = re.search(r"/(\d+)$", crange)
+                    if m:
+                        total = int(m.group(1))
+                    declared = resp.headers.get("Content-Length")
+                    if total is None and declared and declared.isdigit():
+                        total = len(data) + int(declared)
+                    try:
+                        chunk = resp.read(max_bytes + 1 - len(data))
+                    except Exception as exc:  # IncompleteRead 등 부분 수신
+                        chunk = getattr(exc, "partial", b"") or b""
+                        if not chunk:
+                            raise URLError("incomplete_body") from exc
+                    data += chunk
+            except HTTPError as exc:
+                if exc.code == 416 and total and len(data) >= total:
+                    break
+                raise
+            if total is not None and len(data) >= total:
+                break
+            if total is None or len(data) > max_bytes:
+                break
+        if total is not None and len(data) < total:
+            raise URLError("incomplete_body_%d_of_%d" % (len(data), total))
         return data
-    req = Request(url, headers={"User-Agent": "nyangson-relay-autoupdate",
-                         "Accept-Encoding": "identity"})
     try:
-        opener = build_opener(_NoRedirect())
-        with opener.open(req, timeout=timeout) as resp:
-            data = read_full(resp)
+        data = fetch_once(None)
     except (URLError, OSError):
-        # 서비스 환경 프록시가 없거나 낡았을 수 있다: 프록시 파일→
-        # 시스템 설정 재읽기→직접 순으로 다시 시도한다.
-        # 어느 경로든 HTTPS+해시 검증을 거치므로 안전 규칙은 그대로다.
         last_exc = None
         for proxies in _proxy_candidates():
             try:
-                opener = build_opener(ProxyHandler(proxies), _NoRedirect())
-                req = Request(url, headers={
-                    "User-Agent": "nyangson-relay-autoupdate",
-                    "Accept-Encoding": "identity"})
-                with opener.open(req, timeout=timeout) as resp:
-                    data = read_full(resp)
+                data = fetch_once(proxies)
                 break
             except (URLError, OSError) as exc:
                 last_exc = exc
