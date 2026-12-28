@@ -175,50 +175,67 @@ class RelayTest(unittest.TestCase):
                 self.assertFalse(seen["include_muse_token"])
 
 
-    def test_pc_exe_personalized_password_and_network(self):
-        # 비밀번호 없이는 거부, 기본 네트워크는 테일스케일 전용
-        denied = self.relay.pc_exe_personalized(exe_path=__file__)
-        self.assertEqual(denied["error"], "bind_password_required_8")
+    def test_pc_exe_personalized_no_password_and_network(self):
+        # 최초 설치 비밀번호 없음, 기본 네트워크는 테일스케일 전용
         exe = b"MZ" + b"\0" * 1024
         with tempfile.NamedTemporaryFile(suffix=".exe", delete=False) as f:
             f.write(exe); path = f.name
         try:
-            result = self.relay.pc_exe_personalized(
-                bind_password="test-pass-1234", exe_path=path)
+            with unittest.mock.patch.dict(
+                    os.environ,
+                    {"NYANGSON_OWNER_TAILNET_IP": "100.88.10.20"}):
+                result = self.relay.pc_exe_personalized(
+                    exe_path=path)
             self.assertTrue(result["ok"], result)
+            # 메뉴 없이 소유자 주소로 자동 고정, 모르면 발급 거부
+            self.assertTrue(result["owner_only"])
+            self.assertEqual(result["bound_peer_ips"], ["100.88.10.20"])
+            with unittest.mock.patch.dict(os.environ, {}, clear=False):
+                os.environ.pop("NYANGSON_OWNER_TAILNET_IP", None)
+                with unittest.mock.patch.object(
+                        relay_mod, "OWNER_TAILNET_IP_FILE",
+                        "/nonexistent/owner-tailnet-ip"), \
+                     unittest.mock.patch.object(
+                        relay_mod, "PC_TOKEN_FILE",
+                        "/nonexistent/pc-token.json"):
+                    unknown = self.relay.pc_exe_personalized(
+                        exe_path=path)
+            self.assertFalse(unknown["ok"])
+            self.assertEqual(unknown["error"],
+                             "owner_tailnet_ip_unknown")
             self.assertEqual(result["network_mode"], "tailscale")
             self.assertFalse(result["allow_lan"])
             overlay = relay_mod.read_pc_overlay(
                 base64.b64decode(result["exe_base64"]))
             self.assertEqual(overlay["network_mode"], "tailscale")
             self.assertFalse(overlay["allow_lan"])
-            self.assertNotIn("test-pass-1234", json.dumps(overlay))
-            self.assertEqual(
-                relay_mod._pc_password_digest(
-                    overlay["salt"], "test-pass-1234",
-                    overlay["iterations"]),
-                overlay["pw_hash"])
-            # LAN은 명시 선택일 때만
+            self.assertNotIn("salt", overlay)
+            self.assertNotIn("pw_hash", overlay)
+            self.assertNotIn("iterations", overlay)
+            # 메뉴 제거: LAN 요청은 API로도 거부(테일스케일 전용 고정)
             lan = self.relay.pc_exe_personalized(
-                bind_password="test-pass-1234", network_mode="lan",
+                network_mode="lan",
                 exe_path=path)
-            self.assertTrue(lan["allow_lan"])
-            self.assertTrue(relay_mod.read_pc_overlay(
-                base64.b64decode(lan["exe_base64"]))["allow_lan"])
+            self.assertFalse(lan["ok"])
+            self.assertEqual(lan["error"], "lan_not_allowed_tailscale_only")
             bad = self.relay.pc_exe_personalized(
-                bind_password="test-pass-1234", network_mode="public",
+                network_mode="public",
                 exe_path=path)
             self.assertEqual(bad["error"], "bad_network_mode")
-            # 관제 액션 경유도 같은 결과, 비밀번호는 응답에 없음
+            # 관제 액션 경유도 같은 결과, 비밀번호 칸 없이 발급
             with unittest.mock.patch.object(
                     self.relay, "pc_exe_personalized",
                     lambda **kw: self.relay.__class__.pc_exe_personalized(
                         self.relay, exe_path=path, **kw)):
-                via, err = self.relay.control_action(
-                    "pc_exe_personalized",
-                    {"payload": {"bind_password": "test-pass-1234"}})
+                with unittest.mock.patch.dict(
+                        os.environ,
+                        {"NYANGSON_OWNER_TAILNET_IP": "100.88.10.20"}):
+                    via, err = self.relay.control_action(
+                        "pc_exe_personalized",
+                        {"payload": {}})
             self.assertIsNone(err)
-            self.assertNotIn("test-pass-1234", json.dumps(via))
+            self.assertTrue(via["ok"], via)
+            self.assertEqual(via["bound_peer_ips"], ["100.88.10.20"])
         finally:
             os.unlink(path)
 
@@ -229,7 +246,7 @@ class RelayTest(unittest.TestCase):
             f.write(exe); path = f.name
         try:
             result = self.relay.pc_exe_personalized(
-                bind_password="test-pass-1234", exe_path=path,
+                exe_path=path,
                 bound_peer_ips=["100.88.10.20"], bound_label="owner")
             self.assertTrue(result["ok"], result)
             self.assertTrue(result["owner_only"])
@@ -242,14 +259,14 @@ class RelayTest(unittest.TestCase):
             self.assertEqual(overlay["bound_label"], "owner")
             # LAN + 바인딩 거부, 테일넷 밖 IP 거부, 형식 오류 거부
             lan = self.relay.pc_exe_personalized(
-                bind_password="test-pass-1234", network_mode="lan",
+                network_mode="lan",
                 exe_path=path, bound_peer_ips=["100.88.10.20"])
-            self.assertEqual(lan["error"], "bound_requires_tailscale")
+            self.assertEqual(lan["error"], "lan_not_allowed_tailscale_only")
             for bad_ip, err in (("192.168.0.10", "bound_peer_not_tailnet"),
                                 ("8.8.8.8", "bound_peer_not_tailnet"),
                                 ("junk", "bad_bound_peer_ips")):
                 bad = self.relay.pc_exe_personalized(
-                    bind_password="test-pass-1234", exe_path=path,
+                    exe_path=path,
                     bound_peer_ips=[bad_ip])
                 self.assertEqual(bad["error"], err, bad_ip)
             # 관제 액션 경유 바인딩 전달
@@ -257,14 +274,115 @@ class RelayTest(unittest.TestCase):
                     self.relay, "pc_exe_personalized",
                     lambda **kw: self.relay.__class__.pc_exe_personalized(
                         self.relay, exe_path=path, **kw)):
-                via, err = self.relay.control_action(
-                    "pc_exe_personalized",
-                    {"payload": {"bind_password": "test-pass-1234",
-                                 "bound_peer_ips": ["100.88.10.20"]}})
+                with unittest.mock.patch.dict(
+                        os.environ,
+                        {"NYANGSON_OWNER_TAILNET_IP": "100.99.1.2"}):
+                    via, err = self.relay.control_action(
+                        "pc_exe_personalized",
+                        {"payload": {"bound_peer_ips": ["100.88.10.20"]}})
             self.assertIsNone(err)
             self.assertTrue(via["owner_only"])
+            # 호출자가 넣은 주소는 무시되고 소유자 주소로 고정된다
+            self.assertEqual(via["bound_peer_ips"], ["100.99.1.2"])
         finally:
             os.unlink(path)
+
+    def test_pc_exe_chat_request_and_local_base(self):
+        # 버튼 → 채팅 전달 요청 파일, 중복 pending 방지, 상태 조회
+        with tempfile.TemporaryDirectory() as td:
+            path = os.path.join(td, "pc-exe-request.json")
+            with unittest.mock.patch.object(
+                    relay_mod, "PC_EXE_REQUEST_FILE", path):
+                first, err = self.relay.control_action(
+                    "pc_exe_chat_request", {})
+                self.assertIsNone(err)
+                self.assertTrue(first["ok"], first)
+                self.assertEqual(first["status"], "pending")
+                second, _ = self.relay.control_action(
+                    "pc_exe_chat_request", {})
+                self.assertEqual(second["request_id"],
+                                 first["request_id"])
+                status, _ = self.relay.control_action(
+                    "pc_exe_chat_status", {})
+                self.assertEqual(status["status"], "pending")
+            self.assertEqual(os.stat(path).st_mode & 0o777, 0o600)
+        # 로컬 베이스 해시 다르면 발급 거부(fail-closed)
+        with tempfile.NamedTemporaryFile(
+                suffix=".exe", delete=False) as f:
+            f.write(b"MZ" + b"\0" * 64); bad_path = f.name
+        try:
+            with unittest.mock.patch.object(
+                    relay_mod, "PC_EXE_LOCAL_BASE_FILE", bad_path):
+                self.assertIs(relay_mod._pc_exe_local_base(), False)
+            with unittest.mock.patch.object(
+                    relay_mod, "PC_EXE_LOCAL_BASE_FILE",
+                    "/nonexistent/base.exe"):
+                self.assertIsNone(relay_mod._pc_exe_local_base())
+        finally:
+            os.unlink(bad_path)
+
+    def test_pc_token_register_verify_and_no_echo(self):
+        # 토큰 전달 경로: 검증 성공 시에만 600 파일 저장, 원문 미노출
+        token = "a" * 64
+        ok_rpc = (200, {"result": {"isError": False, "content": [
+            {"type": "text", "text": json.dumps(
+                {"name": "pc-nyangson", "version": "0.4.3",
+                 "owner_only": True, "bound_peer_ips": ["100.117.7.13"],
+                 "allow_write": True, "paused": False})} ]}})
+        with tempfile.TemporaryDirectory() as td:
+            path = os.path.join(td, "pc-token.json")
+            host_path = os.path.join(td, "pc-tailnet-ip")
+            with open(host_path, "w") as f:
+                f.write("100.98.87.43\n")
+            with unittest.mock.patch.object(relay_mod, "PC_TOKEN_FILE", path), \
+                    unittest.mock.patch.object(
+                        relay_mod, "PC_TAILNET_IP_FILE", host_path), \
+                    unittest.mock.patch.dict(
+                        os.environ, {"NYANGSON_PC_TAILNET_IP": ""}), \
+                    unittest.mock.patch.object(
+                        relay_mod, "_pc_rpc", return_value=ok_rpc) as rpc:
+                # 토큰만 받는다: 형식 거부, 호출자 pc_host/pc_port는 무시
+                result, _ = self.relay.control_action(
+                    "pc_token_register", {"pc_token": "short"})
+                self.assertEqual(result["error"], "pc_token_format")
+                self.assertFalse(os.path.exists(path))
+                # 고정 주소 없으면 정직하게 거부
+                with unittest.mock.patch.object(
+                        relay_mod, "PC_TAILNET_IP_FILE",
+                        os.path.join(td, "none")):
+                    result, _ = self.relay.control_action(
+                        "pc_token_register", {"pc_token": token})
+                self.assertEqual(result["error"], "pc_host_unknown")
+                self.assertFalse(os.path.exists(path))
+                # 401이면 저장하지 않는다. 딴 주소를 넣어도 고정 주소로만 간다
+                with unittest.mock.patch.object(
+                        relay_mod, "_pc_rpc", return_value=(401, None)) as rpc401:
+                    result, _ = self.relay.control_action(
+                        "pc_token_register",
+                        {"pc_token": token, "pc_host": "100.64.0.9",
+                         "pc_port": 22})
+                self.assertEqual(result["error"], "pc_unauthorized")
+                self.assertEqual(rpc401.call_args[0][:2],
+                                 ("100.98.87.43", 18790))
+                self.assertFalse(os.path.exists(path))
+                # 성공: 토큰만으로 저장 + 600 + 응답/상태에 토큰 없음
+                result, err = self.relay.control_action(
+                    "pc_token_register", {"pc_token": token})
+                self.assertIsNone(err)
+                self.assertTrue(result["ok"], result)
+                self.assertNotIn(token, json.dumps(result))
+                self.assertEqual(oct(os.stat(path).st_mode & 0o777), "0o600")
+                status = self.relay.pc_token_status()
+                self.assertTrue(status["registered"])
+                self.assertNotIn(token, json.dumps(status))
+                self.assertNotIn(
+                    token, json.dumps(self.relay.control_state()))
+                verify, _ = self.relay.control_action("pc_token_verify", {})
+                self.assertTrue(verify["ok"], verify)
+                self.assertNotIn(token, json.dumps(verify))
+                cleared, _ = self.relay.control_action("pc_token_clear", {})
+                self.assertTrue(cleared["ok"])
+                self.assertFalse(os.path.exists(path))
 
     def test_pair_new_fills_current_public_url(self):
         # 관제판이 relay_url 없이 발급해도 현재 공개 주소로 링크가 나와야 한다.
@@ -303,12 +421,12 @@ class RelayTest(unittest.TestCase):
             self.relay.admin_token = None
         self.assertEqual(status, 200)
         self.assertTrue(body["ok"])
-        self.assertEqual(body["version"], "0.10.88")
-        self.assertEqual(body["blueprint_version"], "0.10.79")
-        self.assertEqual(body["space_prompt_version"], "0.10.79")
+        self.assertEqual(body["version"], "0.10.89")
+        self.assertEqual(body["blueprint_version"], "0.10.80")
+        self.assertEqual(body["space_prompt_version"], "0.10.80")
         self.assertTrue(body["update_manifest_url"].endswith("/MANIFEST.json"))
         cap = body["capabilities"]
-        self.assertEqual(cap["catalog_version"], "0.10.79")
+        self.assertEqual(cap["catalog_version"], "0.10.80")
         for group in ("screen", "system", "routines"):
             self.assertIn(group, cap)
         self.assertIn("search", cap["screen"])
@@ -404,7 +522,7 @@ class RelayTest(unittest.TestCase):
             # 섹션 구분: mobile(빠른 실행·설치) -> PC(설치) -> 공통.
             for label in ("📱 냥손mobile", "냥손mobile 빠른 실행",
                           "냥손mobile 설치 · 한 번에 연결",
-                          "💻 냥손PC", "냥손PC 설치", "🐾 공통"):
+                          "💻 냥손PC", "냥손PC 연결 · 토큰 등록", "🐾 공통"):
                 self.assertIn(label, ui["html"])
             self.assertLess(ui["html"].index("📱 냥손mobile"),
                             ui["html"].index("💻 냥손PC"))
@@ -417,7 +535,7 @@ class RelayTest(unittest.TestCase):
             self.assertLess(html.index("function clearPair"),
                             html.index("function downloadPersonalizedPcExe"))
             self.assertIn('document.getElementById("pcExePersonalized")'
-                          '.onclick=downloadPersonalizedPcExe;\nvar MEDIA_LABELS', html)
+                          '.onclick=downloadPersonalizedPcExe;\nfunction pcTokenMsg', html)
             self.assertIn("{force:true}", html)
             self.assertIn("새 명령에 대체돼 실행 안 됐어요", html)
             self.assertIn("앞 명령 실행 중이라 새 명령은 안 보냈어요", html)
@@ -497,7 +615,7 @@ class RelayTest(unittest.TestCase):
 
     def test_rendezvous_publish_force_payload_and_fresh_reason(self):
         # 버튼 payload {force:true}가 중첩 payload로 와도 강제 재송출되고,
-        # 신선해서 대상 0건이면 사유(error)+skipped를 채운다.
+        # 신선해서 대상 0건이면 실패가 아니라 reason+skipped로 채운다.
         created, claimed = self.pair()
         pair_id = None
         with self.relay.store.lock:
@@ -519,7 +637,9 @@ class RelayTest(unittest.TestCase):
                 self.assertIsNone(err)
                 self.assertEqual(result["published"], 0)
                 self.assertGreaterEqual(result["skipped"], 1)
-                self.assertEqual(result["error"], "already_fresh_use_force")
+                self.assertTrue(result["ok"])
+                self.assertEqual(result["reason"], "already_fresh")
+                self.assertNotIn("error", result)
                 pub.assert_not_called()
                 result, err = self.relay.control_action(
                     "rendezvous_publish",
@@ -1819,6 +1939,9 @@ class BoardTest(unittest.TestCase):
         self.assertEqual(first["published"], 1)
         again = relay.publish_all_board("https://a.lhr.life")
         self.assertEqual(again["published"], 0)  # 낡지 않았고 주소 같음
+        self.assertTrue(again["ok"])  # 정상 스킵은 실패가 아니다
+        self.assertEqual(again["skipped"], 1)
+        self.assertEqual(again["reason"], "already_fresh")
         changed = relay.publish_all_board("https://b.lhr.life")
         self.assertEqual(changed["published"], 1)  # 주소 변경
         forced = relay.publish_all_board("https://b.lhr.life", force=True)

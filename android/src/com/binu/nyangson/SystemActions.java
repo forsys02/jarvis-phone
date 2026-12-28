@@ -84,6 +84,7 @@ final class SystemActions {
             case "settings_open": return settingsOpen(ctx, step.optString("screen", ""));
             case "settings_status": return settingsStatus(ctx);
             case "screen_off": return screenOff(ctx);
+            case "wol_wake": return wolWake(ctx, step);
             // 눈귀손 귀·입: 소리 재생(뮤즈 음성/TTS)·듣기(마이크)·정지
             case "audio_play": case "audio_listen": case "audio_stop":
             case "camera_capture":
@@ -1053,6 +1054,71 @@ final class SystemActions {
         }
         return ok("screen_on", false).put("verified", true)
                 .put("method", "accessibility_lock");
+    }
+
+    /**
+     * wol_wake: LAN Wake-on-LAN 매직 패킷(FF*6 + MAC*16, 102바이트)을
+     * UDP 브로드캐스트로 보낸다. 폰이 PC와 같은 LAN(Wi-Fi)에 있어야
+     * 닿는다. MAC은 결과에 되돌리지 않는다(로그·화면 노출 방지).
+     * verified는 패킷 송신 성공까지만 뜻하고 PC 부팅 확인은 아니다.
+     */
+    private static JSONObject wolWake(Context ctx, JSONObject step)
+            throws Exception {
+        String raw = step.optString("mac", "").replaceAll("[^0-9A-Fa-f]", "");
+        if (raw.length() != 12) {
+            throw new IllegalArgumentException("wol_bad_mac");
+        }
+        byte[] mac = new byte[6];
+        for (int i = 0; i < 6; i++) {
+            mac[i] = (byte) Integer.parseInt(raw.substring(i * 2, i * 2 + 2), 16);
+        }
+        if ((mac[0] & 1) != 0) {
+            throw new IllegalArgumentException("wol_mac_not_unicast");
+        }
+        byte[] packet = new byte[102];
+        java.util.Arrays.fill(packet, 0, 6, (byte) 0xFF);
+        for (int i = 0; i < 16; i++) {
+            System.arraycopy(mac, 0, packet, 6 + i * 6, 6);
+        }
+        java.util.LinkedHashSet<String> targets = new java.util.LinkedHashSet<>();
+        String given = step.optString("broadcast", "").trim();
+        if (!given.isEmpty()) targets.add(given);
+        // 서브넷 브로드캐스트를 DHCP 정보에서 유도 (255.255.255.255가
+        // 막힌 AP에서도 닿게). 실패하면 전역 브로드캐스트만 쓴다.
+        try {
+            WifiManager wm = (WifiManager) ctx.getApplicationContext()
+                    .getSystemService(Context.WIFI_SERVICE);
+            android.net.DhcpInfo dhcp = wm == null ? null : wm.getDhcpInfo();
+            if (dhcp != null && dhcp.ipAddress != 0 && dhcp.netmask != 0) {
+                int b = dhcp.ipAddress | ~dhcp.netmask;
+                targets.add((b & 0xff) + "." + ((b >> 8) & 0xff) + "."
+                        + ((b >> 16) & 0xff) + "." + ((b >> 24) & 0xff));
+            }
+        } catch (Exception ignored) {}
+        targets.add("255.255.255.255");
+        int port = step.optInt("port", 9);
+        int count = Math.max(1, Math.min(5, step.optInt("count", 3)));
+        int sent = 0;
+        org.json.JSONArray sentTo = new org.json.JSONArray();
+        try (java.net.DatagramSocket socket = new java.net.DatagramSocket()) {
+            socket.setBroadcast(true);
+            for (String host : targets) {
+                java.net.InetAddress addr = java.net.InetAddress.getByName(host);
+                if (!addr.isSiteLocalAddress()
+                        && !"255.255.255.255".equals(host)) {
+                    throw new SecurityException("wol_broadcast_not_lan: " + host);
+                }
+                for (int i = 0; i < count; i++) {
+                    socket.send(new java.net.DatagramPacket(
+                            packet, packet.length, addr, port));
+                    sent++;
+                }
+                sentTo.put(host);
+            }
+        }
+        return ok("wol_sent", sent).put("broadcasts", sentTo)
+                .put("port", port).put("verified", sent > 0)
+                .put("note", "packet_sent_only_pc_boot_not_verified");
     }
 
     private static JSONObject settingsStatus(Context ctx) throws Exception {

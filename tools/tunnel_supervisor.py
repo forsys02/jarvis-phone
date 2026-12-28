@@ -747,8 +747,15 @@ def _ensure_locked(cfg, paths, budget, deadline, real_deadline,
     beacon = None
 
     def beacon_failed(outcome):
-        return isinstance(outcome, dict) and bool(
-            outcome.get("failed") or outcome.get("error"))
+        if not isinstance(outcome, dict):
+            return False
+        if outcome.get("failed"):
+            return True
+        # 옛 릴레이는 이미 최신이라 건너뛴 경우도 error로 냈다.
+        # 실제 실패(failed>0)가 없으면 정상 스킵으로 본다.
+        if outcome.get("error") == "already_fresh_use_force":
+            return False
+        return bool(outcome.get("error"))
 
     def publish_and_count(url):
         nonlocal beacon, failures

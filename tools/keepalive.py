@@ -213,6 +213,90 @@ def mirror_report(scripts=None):
     return info, reason
 
 
+# ---- 냥손PC exe 채팅 전달 -------------------------------------------
+# 관제판 [냥손PC exe 받기]가 직접 다운로드를 못 하면 릴레이가
+# pc-exe-request.json에 pending 요청을 남긴다. keepalive가 매분
+# 알아채 릴레이 8788로 개인화 exe를 만들어 your_files에 두고,
+# 출력에 pc_exe_ready를 실어 크론이 채팅방 파일로 전달하게 한다.
+PC_EXE_REQUEST_MAX_AGE = 900
+
+
+def _pc_exe_request_path():
+    return config_dir() / "pc-exe-request.json"
+
+
+def _pc_exe_request_load():
+    try:
+        data = json.loads(_pc_exe_request_path().read_text(
+            encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def _pc_exe_request_save(data):
+    path = _pc_exe_request_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".json.tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        os.write(fd, json.dumps(data, ensure_ascii=False).encode())
+    finally:
+        os.close(fd)
+    os.replace(tmp, path)
+
+
+def process_pc_exe_request(payload):
+    """pending 요청 처리. (payload, 실패사유 or None) 반환."""
+    req = _pc_exe_request_load()
+    if req.get("status") != "pending":
+        return payload, None
+    age = int(time.time()) - int(req.get("requested_at") or 0)
+    if age > PC_EXE_REQUEST_MAX_AGE:
+        req.update(status="failed", error="request_expired")
+        _pc_exe_request_save(req)
+        return payload, "pc exe chat request expired without delivery"
+    import base64
+    import hashlib
+    body = json.dumps({"action": "pc_exe_personalized",
+                       "network_mode": "tailscale"}).encode()
+    http_req = urllib.request.Request(
+        "http://127.0.0.1:8788/control/action", data=body,
+        headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(http_req, timeout=30) as resp:
+            result = json.loads(resp.read().decode("utf-8", "replace"))
+    except Exception as exc:
+        payload["pc_exe_error"] = type(exc).__name__
+        return payload, None  # 다음 분 재시도
+    inner = result.get("result") if isinstance(
+        result.get("result"), dict) else result
+    if not inner.get("ok") or not inner.get("exe_base64"):
+        payload["pc_exe_error"] = inner.get("error") or "unknown"
+        return payload, None
+    data = base64.b64decode(inner["exe_base64"])
+    filename = inner.get("filename") or \
+        "pc-nyangson-personalized.exe"
+    out_dir = Path.home() / "workspace" / "your_files"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out_path = out_dir / filename
+    tmp = out_path.with_suffix(".exe.tmp")
+    tmp.write_bytes(data)
+    os.replace(tmp, out_path)
+    req.update(status="done", filename=filename,
+               sha256=hashlib.sha256(data).hexdigest(),
+               expires_at=inner.get("expires_at"),
+               delivered_at=int(time.time()))
+    _pc_exe_request_save(req)
+    payload.update(
+        pc_exe_ready=True,
+        pc_exe_file="sandbox://workspace/your_files/" + filename,
+        pc_exe_filename=filename,
+        pc_exe_expires_at=inner.get("expires_at"),
+        pc_exe_version=inner.get("pc_exe_version"))
+    return payload, None
+
+
 def emit(payload):
     print(json.dumps(payload, ensure_ascii=False))
 
@@ -232,7 +316,13 @@ def run(port, bootstrap_arg=None, mirror=True):
                 payload["ms"] = round((time.monotonic() - started) * 1000)
                 emit(payload)
                 return 1
+        payload, pc_reason = process_pc_exe_request(payload)
         payload["ms"] = round((time.monotonic() - started) * 1000)
+        if pc_reason:
+            payload["ok"] = False
+            payload["reason"] = pc_reason
+            emit(payload)
+            return 1
         emit(payload)
         return 0
 

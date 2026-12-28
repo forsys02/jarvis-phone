@@ -634,6 +634,23 @@ final class JobExecutor {
             case "settings_status": case "screen_off":
                 step.put("action", action);
                 break;
+            case "wol_wake": {
+                String mac = payload.optString("mac", "");
+                if (mac.replaceAll("[^0-9A-Fa-f]", "").length() != 12) {
+                    throw new IllegalArgumentException("wol_bad_mac");
+                }
+                int port = payload.optInt("port", 9);
+                if (port != 7 && port != 9) {
+                    throw new IllegalArgumentException("wol_bad_port");
+                }
+                step.put("action", action);
+                step.put("mac", mac);
+                step.put("broadcast", payload.optString("broadcast", ""));
+                step.put("port", port);
+                step.put("count", Math.max(1, Math.min(5,
+                        payload.optInt("count", 3))));
+                break;
+            }
             case "screenshot": {
                 int maxWidth = payload.optInt("max_width", 720);
                 int quality = payload.optInt("quality", 70);
@@ -1327,7 +1344,7 @@ final class JobExecutor {
             case "media_volume_mute": case "media_shuffle_all":
             case "youtube_play": case "dnd_on": case "dnd_off":
             case "screenshot": case "audio_play": case "audio_listen":
-            case "audio_stop": case "camera_capture": case "screen_off":
+            case "audio_stop": case "camera_capture": case "screen_off": case "wol_wake":
             case "search_text": case "tap_best": case "scroll_find_tap":
             case "scroll_find": case "scroll_find_toggle":
                 return 0;
@@ -1466,7 +1483,7 @@ final class JobExecutor {
             case "location_on": case "location_off":
             case "mobile_data_on": case "mobile_data_off":
             case "hotspot_on": case "hotspot_off":
-            case "settings_open": case "settings_status": case "screen_off":
+            case "settings_open": case "settings_status": case "screen_off": case "wol_wake":
             case "audio_play": case "audio_listen": case "audio_stop":
             case "camera_capture":
                 return true;

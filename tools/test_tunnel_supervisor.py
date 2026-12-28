@@ -346,6 +346,36 @@ class SupervisorTest(unittest.TestCase):
             record = json.loads(Path(cfg["state_file"]).read_text(encoding="utf-8"))
             self.assertEqual(record["public_url"], "https://old.lhr.life")
 
+    def test_already_fresh_beacon_skip_is_not_trouble(self):
+        # 옛 릴레이의 already_fresh_use_force(error+failed 0)는
+        # 정상 스킵이라 beacon_publish_failed 경고를 띄우면 안 된다.
+        with tempfile.TemporaryDirectory() as td:
+            cfg = self.cfg(td)
+            paths = ts.state_paths(cfg)
+            import os
+            ts.write_json_atomic(paths["status"], {
+                "public_url": "https://old.lhr.life",
+                "tunnel_pid": os.getpid(), "failures": 48})
+            orig = ts.pid_is_tunnel
+            ts.pid_is_tunnel = lambda pid: True
+            try:
+                result = ts.ensure(
+                    cfg, health_fn=lambda url: (True, {}),
+                    spawn_fn=lambda *a: 1,
+                    publish_fn=lambda c, u: {
+                        "ok": False, "published": 0, "skipped": 13,
+                        "failed": 0, "error": "already_fresh_use_force"},
+                    sleep_fn=lambda s: None, now_fn=lambda: 5000)
+            finally:
+                ts.pid_is_tunnel = orig
+            self.assertTrue(result["ok"], result)
+            self.assertEqual(result["failures"], 0)
+            self.assertNotIn("trouble", result)
+            record = json.loads(
+                Path(cfg["state_file"]).read_text(encoding="utf-8"))
+            self.assertTrue(record["ok"])
+            self.assertIsNone(record["trouble"])
+
     def test_dead_tunnel_restarts_publishes_and_updates_record(self):
         with tempfile.TemporaryDirectory() as td:
             cfg = self.cfg(td)

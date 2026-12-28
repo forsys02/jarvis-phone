@@ -516,13 +516,14 @@ fn tool_list() -> Value {
         t("adb_shell", "폰 ADB 셸 (쓰기)", json!({"serial": {"type": "string"}, "command": {"type": "string"}}), json!(["serial", "command"])),
         t("pc_click", "마우스 클릭 좌표 (쓰기)", json!({"x": {"type": "integer"}, "y": {"type": "integer"}}), json!(["x", "y"])),
         t("pc_key", "키 입력 SendKeys (쓰기)", json!({"keys": {"type": "string"}}), json!(["keys"])),
+        t("pc_type", "본문 전체 한 번에 입력 (쓰기). mode=paste(기본): 클립보드 복사 후 Ctrl+V 한 번, 이전 클립보드 복원. mode=type: 유니코드 키 이벤트를 한 번의 SendInput으로 전송. PowerShell을 띄우지 않음", json!({"text": {"type": "string"}, "mode": {"type": "string", "enum": ["paste", "type"]}, "restore_clipboard": {"type": "boolean"}}), json!(["text"])),
         t("autostart_set", "로그인 자동시작 켜기/끄기 (쓰기)", json!({"enabled": {"type": "boolean"}}), json!(["enabled"])),
         t("run_command", "명령 실행 (쓰기 등급). Windows는 PowerShell, 그 외 sh", json!({"command": {"type": "string"}, "timeout_sec": {"type": "integer"}}), json!(["command"])),
     ]})
 }
 
 fn is_write_tool(name: &str) -> bool {
-    matches!(name, "write_to_file" | "run_command" | "pc_action" | "file_upload" | "session_start" | "session_input" | "session_close" | "git" | "clipboard_set" | "window_focus" | "app_launch" | "open_url" | "volume_set" | "sleep_pc" | "adb_shell" | "pc_click" | "pc_key" | "autostart_set")
+    matches!(name, "write_to_file" | "run_command" | "pc_action" | "file_upload" | "session_start" | "session_input" | "session_close" | "git" | "clipboard_set" | "window_focus" | "app_launch" | "open_url" | "volume_set" | "sleep_pc" | "adb_shell" | "pc_click" | "pc_key" | "pc_type" | "autostart_set")
 }
 
 fn call_tool(cfg: &Config, name: &str, args: &Value) -> Result<Value, String> {
@@ -915,6 +916,156 @@ fn main() {
     serve(cfg);
 }
 
+
+/// 이전 클립보드 텍스트를 읽는다(paste 후 복원용). 텍스트가 없으면 None.
+#[cfg(windows)]
+fn read_clipboard_text() -> Option<String> {
+    use windows_sys::Win32::System::DataExchange::{
+        CloseClipboard, GetClipboardData, IsClipboardFormatAvailable, OpenClipboard,
+    };
+    use windows_sys::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
+    const CF_UNICODETEXT: u32 = 13;
+    unsafe {
+        if IsClipboardFormatAvailable(CF_UNICODETEXT) == 0 {
+            return None;
+        }
+        let mut opened = false;
+        for _ in 0..10 {
+            if OpenClipboard(std::ptr::null_mut()) != 0 { opened = true; break; }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        if !opened { return None; }
+        let mut out = None;
+        let handle = GetClipboardData(CF_UNICODETEXT);
+        if !handle.is_null() {
+            let ptr = GlobalLock(handle) as *const u16;
+            if !ptr.is_null() {
+                let max = GlobalSize(handle) / 2;
+                let mut len = 0usize;
+                while len < max && *ptr.add(len) != 0 { len += 1; }
+                out = Some(String::from_utf16_lossy(std::slice::from_raw_parts(ptr, len)));
+                GlobalUnlock(handle);
+            }
+        }
+        CloseClipboard();
+        out
+    }
+}
+
+#[cfg(not(windows))]
+fn read_clipboard_text() -> Option<String> { None }
+
+/// 키 이벤트 묶음을 한 번의 SendInput으로 보낸다.
+/// (vk, unicode_unit, key_up) 목록. PowerShell을 띄우지 않는다.
+#[cfg(windows)]
+fn send_key_events(events: &[(u16, u16, bool)]) -> Result<u32, String> {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+        SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP,
+        KEYEVENTF_UNICODE,
+    };
+    let inputs: Vec<INPUT> = events.iter().map(|&(vk, unit, up)| {
+        let mut flags = if up { KEYEVENTF_KEYUP } else { 0 };
+        if unit != 0 { flags |= KEYEVENTF_UNICODE; }
+        INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: if unit != 0 { 0 } else { vk },
+                    wScan: unit,
+                    dwFlags: flags,
+                    time: 0,
+                    dwExtraInfo: 0,
+                },
+            },
+        }
+    }).collect();
+    let sent = unsafe {
+        SendInput(inputs.len() as u32, inputs.as_ptr(),
+                  std::mem::size_of::<INPUT>() as i32)
+    };
+    if sent as usize == inputs.len() {
+        Ok(sent)
+    } else {
+        Err(format!("send_input_partial: {}/{}", sent, inputs.len()))
+    }
+}
+
+#[cfg(not(windows))]
+fn send_key_events(_events: &[(u16, u16, bool)]) -> Result<u32, String> {
+    Err("pc_type은 Windows 전용".into())
+}
+
+/// 본문 전체를 한 번에 입력한다.
+/// - mode=paste(기본): 클립보드에 복사하고 Ctrl+V 한 번. 끝나면 이전
+///   클립보드를 복원한다(restore_clipboard=false면 본문을 남긴다).
+/// - mode=type: 유니코드 키 이벤트 전체를 한 번의 SendInput으로 보낸다.
+///   붙여넣기를 막는 입력칸용. 줄바꿈·탭은 실제 키로 보낸다.
+/// 호출마다 PowerShell을 띄우지 않으므로 글자 수와 무관하게 한 번에 끝난다.
+/// 화면 확인은 호출자가 마지막에 한 번만 하면 된다.
+fn pc_type(text: &str, mode: &str, restore_clipboard: bool) -> Result<Value, String> {
+    if text.is_empty() {
+        return Err("text_required".into());
+    }
+    let started = std::time::Instant::now();
+    let chars = text.chars().count();
+    match if mode.is_empty() { "paste" } else { mode } {
+        "paste" => {
+            let previous = if restore_clipboard { read_clipboard_text() } else { None };
+            if !copy_to_clipboard(text) {
+                return Err("clipboard_copy_failed".into());
+            }
+            // Ctrl+V 한 번 (VK_CONTROL=0x11, VK_V=0x56)
+            let sent = send_key_events(&[
+                (0x11, 0, false), (0x56, 0, false),
+                (0x56, 0, true), (0x11, 0, true),
+            ])?;
+            // 붙여넣기를 처리할 틈을 준 뒤 이전 클립보드로 되돌린다.
+            std::thread::sleep(std::time::Duration::from_millis(150));
+            let restored = match &previous {
+                Some(prev) => copy_to_clipboard(prev),
+                None => false,
+            };
+            Ok(json!({"ok": true, "mode": "paste", "chars": chars,
+                      "key_events": sent, "clipboard_restored": restored,
+                      "elapsed_ms": started.elapsed().as_millis() as u64}))
+        }
+        "type" => {
+            let mut events: Vec<(u16, u16, bool)> = Vec::with_capacity(text.len() * 2);
+            let mut prev_cr = false;
+            for ch in text.chars() {
+                match ch {
+                    '\r' => { events.push((0x0D, 0, false)); events.push((0x0D, 0, true)); prev_cr = true; }
+                    '\n' => {
+                        if !prev_cr {
+                            events.push((0x0D, 0, false)); events.push((0x0D, 0, true));
+                        }
+                        prev_cr = false;
+                    }
+                    '\t' => { events.push((0x09, 0, false)); events.push((0x09, 0, true)); prev_cr = false; }
+                    _ => {
+                        prev_cr = false;
+                        let mut buf = [0u16; 2];
+                        for unit in ch.encode_utf16(&mut buf).iter() {
+                            events.push((0, *unit, false));
+                            events.push((0, *unit, true));
+                        }
+                    }
+                }
+            }
+            // 너무 긴 본문도 한 번에 보내되, SendInput 한계에 걸리면
+            // 2000 이벤트씩 나눠 보낸다(여전히 PowerShell 없음).
+            let mut sent_total = 0u32;
+            for chunk in events.chunks(2000) {
+                sent_total += send_key_events(chunk)?;
+            }
+            Ok(json!({"ok": true, "mode": "type", "chars": chars,
+                      "key_events": sent_total,
+                      "elapsed_ms": started.elapsed().as_millis() as u64}))
+        }
+        other => Err(format!("unknown_pc_type_mode: {}", other)),
+    }
+}
+
 /// PC 조작 메뉴 (냥리모컨·대화 공용): 모니터 끄기, 볼륨, 미디어, 잠금
 #[cfg(windows)]
 fn pc_action(action: &str) -> Result<Value, String> {
@@ -1134,7 +1285,14 @@ fn extra_tool(name: &str, args: &Value) -> Result<Value, String> {
             ps(&format!("git -C '{}' {}", dir.replace('\'', "''"), sub))
         }
         "clipboard_get" => ps("Get-Clipboard"),
-        "clipboard_set" => ps(&format!("Set-Clipboard -Value '{}'", s("text").replace('\'', "''"))),
+        "clipboard_set" => {
+            // PowerShell을 띄우지 않고 네이티브 클립보드 API로 복사한다.
+            if copy_to_clipboard(&s("text")) {
+                Ok(json!({"ok": true, "chars": s("text").chars().count()}))
+            } else {
+                Err("clipboard_copy_failed".into())
+            }
+        }
         "windows_list" => ps("Get-Process | Where-Object MainWindowTitle | Select-Object Id,ProcessName,MainWindowTitle | ConvertTo-Json -Compress"),
         "window_focus" => ps(&format!(
             "$p = Get-Process -Id {}; Add-Type -Name W -Namespace N -MemberDefinition '[DllImport(\"user32.dll\")] public static extern bool SetForegroundWindow(IntPtr h);'; [N.W]::SetForegroundWindow($p.MainWindowHandle)",
@@ -1154,6 +1312,8 @@ fn extra_tool(name: &str, args: &Value) -> Result<Value, String> {
             "Add-Type -Name M -Namespace N -MemberDefinition '[DllImport(\"user32.dll\")] public static extern bool SetCursorPos(int x,int y); [DllImport(\"user32.dll\")] public static extern void mouse_event(uint f,uint x,uint y,uint d,IntPtr e);'; [N.M]::SetCursorPos({},{}); [N.M]::mouse_event(2,0,0,0,[IntPtr]::Zero); [N.M]::mouse_event(4,0,0,0,[IntPtr]::Zero)",
             n("x"), n("y"))),
         "pc_key" => ps(&format!("(New-Object -ComObject WScript.Shell).SendKeys('{}')", s("keys").replace('\'', "''"))),
+        "pc_type" => pc_type(&s("text"), &s("mode"),
+                             args.get("restore_clipboard").and_then(|v| v.as_bool()).unwrap_or(true)),
         "autostart_set" => {
             let on = args.get("enabled").and_then(|v| v.as_bool()).unwrap_or(true);
             if on {
@@ -1172,6 +1332,19 @@ fn extra_tool(name: &str, args: &Value) -> Result<Value, String> {
 mod tests {
     use super::*;
     fn ip(s: &str) -> std::net::IpAddr { s.parse().unwrap() }
+
+
+    #[test]
+    fn pc_type_tool_registered_as_write() {
+        let tools = tool_list();
+        let names: Vec<&str> = tools["tools"].as_array().unwrap().iter()
+            .filter_map(|t| t["name"].as_str()).collect();
+        assert!(names.contains(&"pc_type"));
+        assert!(is_write_tool("pc_type"));
+        // 빈 본문·모르는 모드는 정직하게 거부 (거짓 성공 없음)
+        assert!(pc_type("", "paste", true).is_err());
+        assert!(pc_type("x", "bogus", true).is_err());
+    }
 
     #[test]
     fn toggle_label_shows_state() {
