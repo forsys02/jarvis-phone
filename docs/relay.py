@@ -139,6 +139,9 @@ class _NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
 
+PC_QUEUE = []
+PC_RESULTS = {}
+PC_LAST_SEEN = [0]
 VERSION = "0.10.89"
 BLUEPRINT_VERSION = "0.10.80"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
 SPACE_VERSION = BLUEPRINT_VERSION  # 같은 값의 별칭
@@ -4155,6 +4158,14 @@ class Relay:
                 "paused": info.get("paused"),
                 "last_verified_at": cfg["last_verified_at"]}
 
+    def pc_token_ok(self, token):
+        try:
+            with open(PC_TOKEN_FILE, encoding="utf-8") as f:
+                saved = json.load(f).get("token", "")
+        except (OSError, ValueError):
+            return False
+        return bool(saved) and bool(token) and hmac.compare_digest(saved, token)
+
     def manual_path_get(self):
         try:
             with open(os.path.expanduser("~/.config/nyangson/manual-path.json"), encoding="utf-8") as f:
@@ -5665,6 +5676,17 @@ def make_handler(relay: Relay, local_control=False):
                         "shell_version": BLUEPRINT_VERSION,
                         "html": CONTROL_UI_HTML})
                 return self._send(200, relay.control_state())
+            if path == "/pc/next":
+                if not relay.pc_token_ok(self._token()):
+                    return self._send(401, {"error": "bad_pc_token"})
+                PC_LAST_SEEN[0] = time.time()
+                return self._send(200, {"task": PC_QUEUE.pop(0) if PC_QUEUE else None})
+            if path.startswith("/pc/result/"):
+                if not relay.admin_ok(self._token(), self.client_address[0], self.headers):
+                    return self._send(403, {"error": "admin_only"})
+                rid = path.rsplit("/", 1)[-1]
+                return self._send(200, {"result": PC_RESULTS.get(rid),
+                                        "pc_last_seen": PC_LAST_SEEN[0]})
             if path == "/pairs":
                 if not relay.admin_ok(self._token(), self.client_address[0], self.headers):
                     return self._send(403, {"error": "admin_only"})
@@ -5743,6 +5765,21 @@ def make_handler(relay: Relay, local_control=False):
                     body.get("action"), body)
                 return self._send(err[0], {"error": err[1]}) if err \
                     else self._send(200, result)
+            if path == "/pc/call":
+                if not relay.admin_ok(self._token(), self.client_address[0], self.headers):
+                    return self._send(403, {"error": "admin_only"})
+                import uuid as _uuid
+                task = {"id": _uuid.uuid4().hex, "tool": body.get("tool"),
+                        "arguments": body.get("arguments") or {}}
+                PC_QUEUE.append(task)
+                return self._send(201, {"id": task["id"], "queued": len(PC_QUEUE),
+                                        "pc_last_seen": PC_LAST_SEEN[0]})
+            if path == "/pc/result":
+                if not relay.pc_token_ok(self._token()):
+                    return self._send(401, {"error": "bad_pc_token"})
+                PC_LAST_SEEN[0] = time.time()
+                PC_RESULTS[str(body.get("id"))] = body.get("result")
+                return self._send(200, {"ok": True})
             if path == "/pair/new":
                 if not relay.admin_ok(self._token(), self.client_address[0], self.headers):
                     return self._send(403, {"error": "admin_only"})
