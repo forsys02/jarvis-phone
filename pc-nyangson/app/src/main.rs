@@ -842,6 +842,24 @@ static HTTPS_LISTENING: AtomicBool = AtomicBool::new(false);
 fn tls_cert_pems() -> Result<(String, String), String> {
     let dir = config_dir();
     let _ = fs::create_dir_all(&dir);
+    // 실제 인증서(예: *.byus.net 와일드카드)가 있으면 우선 쓴다.
+    // 프록시가 자체 서명을 거부하는 환경 대응. 경로는 config.json의
+    // tls_cert_path/tls_key_path 또는 환경변수로 지정한다.
+    let cfg_text = fs::read_to_string(dir.join("config.json")).unwrap_or_default();
+    let cfg_v: Value = serde_json::from_str(&cfg_text).unwrap_or(json!({}));
+    let ext_cert = std::env::var("PC_NYANGSON_TLS_CERT").ok()
+        .or_else(|| cfg_v.get("tls_cert_path").and_then(|v| v.as_str()).map(|v| v.to_string()));
+    let ext_key = std::env::var("PC_NYANGSON_TLS_KEY").ok()
+        .or_else(|| cfg_v.get("tls_key_path").and_then(|v| v.as_str()).map(|v| v.to_string()));
+    if let (Some(cp), Some(kp)) = (ext_cert, ext_key) {
+        if let (Ok(cert), Ok(key)) = (fs::read_to_string(&cp), fs::read_to_string(&kp)) {
+            if cert.contains("BEGIN CERTIFICATE") && key.contains("PRIVATE KEY") {
+                println!("[pc-nyangson] HTTPS 실제 인증서 사용");
+                return Ok((cert, key));
+            }
+        }
+        eprintln!("[pc-nyangson] HTTPS 지정 인증서를 읽지 못해 자체 서명으로 대체");
+    }
     let cert_path = dir.join("tls-cert.pem");
     let key_path = dir.join("tls-key.pem");
     if let (Ok(cert), Ok(key)) = (fs::read_to_string(&cert_path), fs::read_to_string(&key_path)) {
