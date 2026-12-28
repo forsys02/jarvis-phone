@@ -4155,6 +4155,24 @@ class Relay:
                 "paused": info.get("paused"),
                 "last_verified_at": cfg["last_verified_at"]}
 
+    def manual_path_get(self):
+        try:
+            with open(os.path.expanduser("~/.config/nyangson/manual-path.json"), encoding="utf-8") as f:
+                return {"ok": True, "manual_path": json.load(f).get("manual_path", "")}
+        except (OSError, ValueError):
+            return {"ok": True, "manual_path": ""}
+
+    def manual_path_set(self, body):
+        path = str((body or {}).get("manual_path") or "").strip()
+        if len(path) > 500:
+            return {"ok": False, "error": "manual_path_too_long"}
+        target = os.path.expanduser("~/.config/nyangson/manual-path.json")
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        with open(target, "w", encoding="utf-8") as f:
+            json.dump({"manual_path": path}, f, ensure_ascii=False)
+        os.chmod(target, 0o600)
+        return {"ok": True, "manual_path": path}
+
     def pc_token_clear(self):
         try:
             os.remove(PC_TOKEN_FILE)
@@ -4226,6 +4244,10 @@ class Relay:
             return self.pc_token_verify(), None
         if action == "pc_token_clear":
             return self.pc_token_clear(), None
+        if action == "manual_path_get":
+            return self.manual_path_get(), None
+        if action == "manual_path_set":
+            return self.manual_path_set(body), None
         if action == "pairs_cleanup":
             return self.pairs_cleanup(), None
         if action == "autoupdate_check":
@@ -4511,6 +4533,7 @@ CONTROL_ACTIONS = ("state", "pair_new", "apk_personalized",
                    "pc_exe_personalized", "pc_exe_chat_request",
                    "pc_exe_chat_status", "pc_token_register",
                    "pc_token_status", "pc_token_verify", "pc_token_clear",
+                   "manual_path_get", "manual_path_set",
                    "pairs_cleanup",
                    "autoupdate_check", "rendezvous_publish",
                    "media_status", "quick_screen_off", "quick_audio_tts",
@@ -4644,7 +4667,12 @@ box-shadow:0 8px 22px var(--accent-glow),inset 0 1px 0 rgba(255,255,255,.45)}
 <div class="muted" style="margin-top:6px">PC 트레이 [토큰 갱신 → 클립보드 복사]를 누르면 새 토큰이 클립보드에 복사돼요. 아래 칸에 붙여넣기(Ctrl+V)하고 [토큰 등록]을 누르면 릴레이가 발행 때 고정한 PC 주소로 검증한 뒤 이 VM에만 저장해요. 주소 입력은 없어요 — 토큰만 넣으면 돼요. 채팅·공간 DB에는 남지 않아요. (복사가 안 되는 옛 버전은 token-once.txt 값을 붙여넣고, 등록 후 그 파일을 지워주세요.)</div>
 <input id="pcToken" type="password" autocomplete="off" placeholder="클립보드에 복사된 토큰 붙여넣기 (Ctrl+V)" style="width:100%;margin-top:8px;padding:10px;border-radius:12px;box-sizing:border-box">
 <div class="row" style="margin-top:8px"><button class="primary" id="pcTokenRegister" type="button">토큰 등록</button><button id="pcTokenVerify" type="button">등록 확인</button><button id="pcTokenClear" type="button">등록 지우기</button></div>
-<div class="muted" id="pcTokenMsg" style="margin-top:8px"></div></div>
+<div class="muted" id="pcTokenMsg" style="margin-top:8px"></div>
+<div style="margin-top:14px"><b>AI 정독 매뉴얼 파일 (PC 경로)</b>
+<div class="muted" style="margin-top:6px">AI가 최초 접근 시 반드시 읽어야 하는 PC의 특정 파일을 지정해요. 비워두면 exe 내장 매뉴얼을 써요.</div>
+<input id="manualPath" type="text" placeholder="예: C:\\Users\\me\\nyangson-manual.md" style="width:100%;margin-top:8px;padding:10px;border-radius:12px;box-sizing:border-box">
+<div class="row" style="margin-top:8px"><button class="primary" id="manualPathSave" type="button">매뉴얼 파일 지정</button></div>
+<div class="muted" id="manualPathMsg" style="margin-top:8px"></div></div></div>
 <details style="margin-top:14px;border-top:1px solid var(--border);padding-top:12px"><summary style="cursor:pointer"><b>새로 설치·재설치할 때만</b> — 냥손PC exe 받기</summary>
 <div class="muted">exe를 받아 PC에서 실행하면 바로 활성화되고 토큰이 클립보드에 복사돼요. 위 토큰 등록 칸에 한 번 붙여넣으면 연결이 끝나요(1시간 안에 실행, 공유 금지). 처음 설치하면 바탕화면에 냥손PC 바로가기가 생기고 트레이에 상주해요.</div>
 <div class="row" style="margin-top:8px"><button class="primary" id="pcExePersonalized" type="button">냥손PC exe 받기</button></div>
@@ -4869,6 +4897,13 @@ document.getElementById("pcTokenClear").onclick=function(){
   bridge("pc_token_clear",{}).then(function(r){
     pcTokenMsg(r&&r.ok?"등록을 지웠어요. PC 토큰 자체는 트레이 [토큰 갱신]으로 바꿀 수 있어요.":"지우기 실패");
   }).catch(function(e){pcTokenMsg("지우기 실패: "+e.message);});
+};
+bridge("manual_path_get",{}).then(function(r){var e=document.getElementById("manualPath");if(e&&r)e.value=r.manual_path||"";}).catch(function(){});
+document.getElementById("manualPathSave").onclick=function(){
+  var v=(document.getElementById("manualPath").value||"").trim();
+  bridge("manual_path_set",{manual_path:v}).then(function(r){
+    document.getElementById("manualPathMsg").textContent=r&&r.ok?("지정됐어요: "+(r.manual_path||"(내장 매뉴얼 사용)")):"지정 실패";
+  }).catch(function(e){document.getElementById("manualPathMsg").textContent="지정 실패: "+e.message;});
 };
 var MEDIA_LABELS={media_play_pause:"재생/일시정지",media_play:"재생",
   media_pause:"일시정지",media_next:"다음곡",media_previous:"이전곡",
