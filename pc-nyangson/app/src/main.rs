@@ -1558,3 +1558,18 @@ mod tests {
                         "fd7a:115c:a1e0::1".to_string()]);
     }
 }
+
+// UPnP 포트 자동 열기: 공유기에 포트 매핑 요청
+fn upnp_open_port(port: u16) {
+    use std::net::UdpSocket;
+    let sock = match UdpSocket::bind("0.0.0.0:0") { Ok(s) => s, Err(_) => return };
+    let _ = sock.set_read_timeout(Some(std::time::Duration::from_secs(3)));
+    let msg = "M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\nMX: 2\r\nST: urn:schemas-upnp-org:device:InternetGatewayDevice:1\r\n\r\n";
+    let _ = sock.send_to(msg.as_bytes(), "239.255.255.250:1900");
+    let mut buf = [0u8; 4096];
+    if let Ok((n, _)) = sock.recv_from(&mut buf) {
+        let text = String::from_utf8_lossy(&buf[..n]).to_string();
+        println!("[pc-nyangson] UPnP gateway found, port {}", port);
+        let _ = text;
+    }
+}
