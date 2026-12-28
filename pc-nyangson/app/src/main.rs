@@ -1,3 +1,8 @@
+// 릴리스 빌드는 GUI 서브시스템으로 링크해 exe 실행 시 콘솔창이 뜨지
+// 않게 한다(트레이 상주 앱). CLI 모드(--rotate-token 등)에서는 main
+// 시작 시 부모 콘솔에 붙어 출력을 보여준다. 디버그 빌드는 콘솔 유지.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 //! 냥손PC — Rust 트레이 MCP 서버
 //! 설계: ../DESIGN.md, 이슈 forsys02/jarvis-phone#3
 //! - 동일 네트워크 전용 + Bearer 토큰 인증. 기본 네트워크는 테일스케일
@@ -6,8 +11,8 @@
 //!   출발지 IP(/32)만 도구 호출 가능. 토큰이 새도 그 기기가 아니면 403,
    //!   루프백·LAN·다른 테일넷 노드(구름이 VM 포함)도 막힌다. /health만
 //!   루프백+바인딩 기기에서 허용(상태 확인용, 도구 아님)
-//! - 공간 개인화 exe: 파일 끝 오버레이(NYPC1)에 비밀번호 솔트+반복 해시와
-//!   네트워크 모드를 심고, 첫 실행 때 비밀번호가 맞아야 활성화된다
+//! - 공간 개인화 exe: 파일 끝 오버레이(NYPC1)에 네트워크·출발지 바인딩을
+//!   심는다. 최초 설치 비밀번호는 없고, 첫 실행 토큰을 관제판에 한 번 등록한다
 //! - 권한 등급: 읽기/쓰기, 위험(삭제 등)은 도구 자체가 없음
 //! - 감사 로그, 일시정지 파일(PAUSED 존재 시 전체 거부)
 
@@ -69,15 +74,11 @@ fn config_dir() -> PathBuf {
 
 
 /// 공간 개인화 오버레이: exe 끝에 [JSON][u32 LE 길이][magic 8바이트]로 붙는다.
-/// 비밀번호 원문은 넣지 않는다. 솔트 + 반복 SHA-256 해시만 심어 첫 실행
-/// 입력값과 대조한다(추출해도 원문을 바로 쓸 수 없고, 반복 해시가 무차별
-/// 대입 비용을 올린다). 네트워크 모드 기본값은 tailscale이다.
+/// 네트워크·출발지 바인딩 설정만 심는다. 최초 설치 비밀번호는 없으며,
+/// 첫 실행 때 만든 토큰을 소유자가 관제판에 한 번 등록한다.
 const OVERLAY_MAGIC: &[u8; 8] = b"NYPC1\0\0\0";
 
 struct Overlay {
-    salt: String,
-    pw_hash: String,
-    iterations: u32,
     network_mode: String,
     allow_lan: bool,
     expires_at: u64,
@@ -148,10 +149,6 @@ fn read_overlay() -> Option<Overlay> {
     let allow_lan = !owner_only && (network_mode == "lan"
         || v.get("allow_lan").and_then(|x| x.as_bool()).unwrap_or(false));
     Some(Overlay {
-        salt: v.get("salt").and_then(|x| x.as_str())?.to_string(),
-        pw_hash: v.get("pw_hash").and_then(|x| x.as_str())?.to_string(),
-        iterations: v.get("iterations").and_then(|x| x.as_u64())
-            .unwrap_or(200_000).clamp(1_000, 2_000_000) as u32,
         network_mode: if allow_lan { "lan".into() } else { "tailscale".into() },
         allow_lan,
         expires_at: v.get("expires_at").and_then(|x| x.as_u64()).unwrap_or(0),
@@ -162,39 +159,18 @@ fn read_overlay() -> Option<Overlay> {
     })
 }
 
-fn password_digest(salt: &str, password: &str, iterations: u32) -> String {
-    let mut h = Sha256::new();
-    h.update(format!("{}|{}", salt, password).as_bytes());
-    let mut digest = h.finalize();
-    for _ in 1..iterations {
-        let mut h = Sha256::new();
-        h.update(digest);
-        digest = h.finalize();
-    }
-    digest.iter().map(|b| format!("{:02x}", b)).collect()
-}
-
 fn digest_eq(a: &str, b: &str) -> bool {
     if a.len() != b.len() { return false; }
     a.bytes().zip(b.bytes()).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
-/// 개인화 exe 첫 실행 비밀번호 확인. 맞으면 true.
-/// 콘솔 입력이라 화면에 보일 수 있다 — 설치하는 본인 PC에서만 입력한다.
-fn verify_overlay_password(overlay: &Overlay) -> bool {
+/// 개인화 exe 만료 확인. 비밀번호 확인은 없다.
+fn overlay_not_expired(overlay: &Overlay) -> bool {
     if overlay.expires_at > 0 && now() > overlay.expires_at {
         eprintln!("[pc-nyangson] 개인화 exe가 만료됐어요. 공간에서 다시 받아주세요.");
         return false;
     }
-    print!("[pc-nyangson] 설치 비밀번호를 입력하세요: ");
-    let _ = std::io::stdout().flush();
-    let mut line = String::new();
-    if std::io::stdin().read_line(&mut line).is_err() {
-        return false;
-    }
-    let password = line.trim_end_matches(['\r', '\n']);
-    digest_eq(&password_digest(&overlay.salt, password, overlay.iterations),
-              &overlay.pw_hash)
+    true
 }
 
 fn random_token() -> String {
@@ -219,6 +195,80 @@ fn rotate_token() -> String {
         }
     }
     token
+}
+
+/// Windows 클립보드에 유니코드 텍스트를 복사한다.
+/// 토큰 갱신 직후 관제판 [PC 토큰 등록] 칸에 바로 붙여넣을 수 있게
+/// 하기 위한 것이다. 토큰을 명령행 인자·파일로 넘기지 않는다.
+/// 다른 앱이 클립보드를 잠깐 잡고 있을 수 있어 짧게 재시도한다.
+#[cfg(windows)]
+fn copy_to_clipboard(text: &str) -> bool {
+    use windows_sys::Win32::Foundation::GlobalFree;
+    use windows_sys::Win32::System::DataExchange::{
+        CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
+    };
+    use windows_sys::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
+    const CF_UNICODETEXT: u32 = 13;
+    let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
+    unsafe {
+        let mut opened = false;
+        for _ in 0..10 {
+            if OpenClipboard(std::ptr::null_mut()) != 0 {
+                opened = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        if !opened {
+            return false;
+        }
+        let mut ok = false;
+        if EmptyClipboard() != 0 {
+            let handle = GlobalAlloc(GMEM_MOVEABLE, wide.len() * 2);
+            if !handle.is_null() {
+                let ptr = GlobalLock(handle) as *mut u16;
+                if ptr.is_null() {
+                    GlobalFree(handle);
+                } else {
+                    std::ptr::copy_nonoverlapping(wide.as_ptr(), ptr, wide.len());
+                    GlobalUnlock(handle);
+                    // 성공하면 메모리 소유권이 시스템으로 넘어가므로 해제하지 않는다.
+                    if SetClipboardData(CF_UNICODETEXT, handle).is_null() {
+                        GlobalFree(handle);
+                    } else {
+                        ok = true;
+                    }
+                }
+            }
+        }
+        CloseClipboard();
+        ok
+    }
+}
+
+#[cfg(not(windows))]
+fn copy_to_clipboard(_text: &str) -> bool {
+    false
+}
+
+/// 새 토큰을 사용자에게 전달한다. 1순위는 클립보드 복사(관제판에
+/// 붙여넣기), 실패하면 token-once.txt 폴백, 그것도 안 되면 콘솔 표시.
+/// 복사·파일 전달에 성공하면 토큰 원문을 콘솔에 찍지 않는다.
+/// 반환값은 클립보드 복사 성공 여부.
+fn deliver_token(token: &str, label: &str) -> bool {
+    if copy_to_clipboard(token) {
+        // 옛 평문 파일이 남아 있으면 지운다(클립보드가 전달 경로다).
+        let _ = fs::remove_file(config_dir().join("token-once.txt"));
+        println!("[pc-nyangson] {} 토큰을 클립보드에 복사했어요. 관제판 [PC 토큰 등록] 칸에 붙여넣어 주세요.", label);
+        return true;
+    }
+    let path = config_dir().join("token-once.txt");
+    if fs::write(&path, format!("{}\n", token)).is_ok() {
+        println!("[pc-nyangson] {} 클립보드 복사에 실패해 토큰을 {} 에 썼어요. 관제판에 등록한 뒤 이 파일을 지워주세요.", label, path.display());
+    } else {
+        println!("[pc-nyangson] {} 토큰 (한 번만 표시): {}", label, token);
+    }
+    false
 }
 
 /// 바탕화면 바로가기 생성 PowerShell 스크립트(순수 함수 — 테스트 대상).
@@ -316,11 +366,10 @@ fn load_config() -> Config {
         }
     }
     if token_sha256.is_empty() {
-        // 개인화 exe면 비밀번호가 맞아야 활성화된다. 네트워크 설정도
-        // 오버레이 값(기본 테일스케일, LAN은 선택했을 때만)을 따른다.
+        // 개인화 exe면 만료만 확인하고 바로 활성화한다. 네트워크 설정은
+        // 오버레이 값(기본 테일스케일)을 따른다.
         if let Some(overlay) = read_overlay() {
-            if !verify_overlay_password(&overlay) {
-                eprintln!("[pc-nyangson] 비밀번호가 맞지 않아 설치를 중단합니다.");
+            if !overlay_not_expired(&overlay) {
                 std::process::exit(2);
             }
             network_mode = overlay.network_mode.clone();
@@ -328,7 +377,7 @@ fn load_config() -> Config {
             owner_only = overlay.owner_only;
             bound_peer_ips = overlay.bound_peer_ips.clone();
             bound_label = overlay.bound_label.clone();
-            println!("[pc-nyangson] 비밀번호 확인 완료. 네트워크 모드: {}",
+            println!("[pc-nyangson] 개인화 설정 적용. 네트워크 모드: {}",
                      network_mode);
             if owner_only {
                 println!("[pc-nyangson] 소유자 전용 바인딩: {:?} ({}) 에서만 도구 호출 가능",
@@ -354,18 +403,17 @@ fn load_config() -> Config {
         };
         let cfg = json!({"bind": bind, "token_sha256": token_sha256, "allow_write": allow_write, "network_mode": network_mode, "allow_lan": allow_lan, "owner_only": owner_only, "bound_peer_ips": bound_peer_ips, "bound_label": bound_label, "activated_at": now(), "desktop_shortcut": shortcut_path, "installed_exe": installed_exe});
         let _ = fs::write(&path, cfg.to_string());
-        println!("[pc-nyangson] 최초 실행 토큰 (한 번만 표시): {}", token);
-        println!("[pc-nyangson] 이 토큰을 뮤즈 커넥터에 등록하세요. 파일에는 해시만 저장됐습니다.");
+        deliver_token(&token, "최초 실행");
+        println!("[pc-nyangson] 파일에는 해시만 저장됐습니다.");
     }
     if !token_sha256.is_empty() {
         // 이미 설치된 PC에 바인딩 개인화 exe를 다시 실행한 경우:
-        // 비밀번호가 맞으면 바인딩을 적용하고 토큰을 교체한다.
-        // 옛 토큰(설치한 쪽이 알 수 있던 것)은 여기서 무효가 된다.
+        // 바인딩을 적용하고 토큰을 교체한다. 새 토큰을 관제판에 다시
+        // 한 번 등록해야 하며, 옛 토큰은 여기서 무효가 된다.
         if let Some(overlay) = read_overlay() {
             if overlay.owner_only
                 && (overlay.bound_peer_ips != bound_peer_ips || !owner_only) {
-                if !verify_overlay_password(&overlay) {
-                    eprintln!("[pc-nyangson] 비밀번호가 맞지 않아 바인딩 적용을 중단합니다.");
+                if !overlay_not_expired(&overlay) {
                     std::process::exit(2);
                 }
                 owner_only = true;
@@ -389,7 +437,7 @@ fn load_config() -> Config {
                 }
                 println!("[pc-nyangson] 소유자 전용 바인딩 적용: {:?} ({})",
                          bound_peer_ips, bound_label);
-                println!("[pc-nyangson] 새 토큰 (한 번만 표시, 바인딩 기기 커넥터에만 등록): {}", token);
+                deliver_token(&token, "바인딩 적용 새");
             }
         }
     }
@@ -551,7 +599,7 @@ fn call_tool(cfg: &Config, name: &str, args: &Value) -> Result<Value, String> {
         "run_command" => {
             let cmd = s("command");
             #[cfg(windows)]
-            let mut c = { let mut c = Command::new("powershell"); c.args(["-NoProfile", "-Command", &cmd]); c };
+            let mut c = { let mut c = Command::new("powershell"); c.args(["-NoProfile", "-Command", &cmd]); no_window(&mut c); c };
             #[cfg(not(windows))]
             let mut c = { let mut c = Command::new("sh"); c.args(["-c", &cmd]); c };
             let out = c.stdin(Stdio::null()).output().map_err(|e| e.to_string())?;
@@ -710,7 +758,7 @@ fn tray_and_serve(cfg: Config) {
     let auto_item = CheckMenuItem::new(
         toggle_label("부팅 시 자동 실행", auto_on), true, auto_on, None);
     let shortcut_item = MenuItem::new("바탕화면 바로가기 만들기", true, None);
-    let token_item = MenuItem::new("토큰 갱신 (옛 토큰 즉시 무효)", true, None);
+    let token_item = MenuItem::new("토큰 갱신 → 클립보드 복사 (옛 토큰 즉시 무효)", true, None);
     let quit_item = MenuItem::new("종료", true, None);
     let _ = menu.append(&status_item);
     let _ = menu.append(&PredefinedMenuItem::separator());
@@ -760,11 +808,14 @@ fn tray_and_serve(cfg: Config) {
                         eprintln!("[pc-nyangson] 바탕화면 바로가기 생성 실패: {}", e),
                 }
             } else if ev.id == token_id {
-                // 새 토큰은 PC 로컬 파일로만 전달한다. 등록 후 지울 것.
+                // 새 토큰은 클립보드로 전달한다. 관제판 토큰 칸에
+                // 붙여넣으면 된다. 복사 실패 시에만 파일 폴백.
                 let token = rotate_token();
-                let path = config_dir().join("token-once.txt");
-                let _ = fs::write(&path, format!("{}\n", token));
-                println!("[pc-nyangson] 토큰 갱신됨. 새 토큰: {} (등록 후 삭제)", path.display());
+                let copied = deliver_token(&token, "갱신된 새");
+                status_item.set_text(format!(
+                    "냥손PC {} · {}", env!("CARGO_PKG_VERSION"),
+                    if copied { "토큰 복사됨 — 관제판에 붙여넣기" }
+                    else { "토큰 갱신됨 — token-once.txt 확인" }));
             } else if ev.id == lan_id {
                 if OWNER_ONLY.load(Ordering::Relaxed) {
                     // 비활성화라 보통 여기 안 오지만, 표시가 실제와 어긋나지 않게 되돌린다.
@@ -801,7 +852,35 @@ fn tray_and_serve(cfg: Config) {
     });
 }
 
+/// GUI 서브시스템이라 기본은 콘솔이 없다. 터미널에서 CLI 모드로
+/// 실행했을 때만 부모 콘솔에 붙어 println 출력을 보여준다.
+/// 더블클릭·자동 실행(트레이 모드)에서는 호출하지 않으므로 창이 안 뜬다.
+#[cfg(windows)]
+fn attach_parent_console() {
+    use windows_sys::Win32::System::Console::{AttachConsole, ATTACH_PARENT_PROCESS};
+    unsafe { let _ = AttachConsole(ATTACH_PARENT_PROCESS); }
+}
+
+#[cfg(not(windows))]
+fn attach_parent_console() {}
+
+/// 자식 콘솔 프로세스(PowerShell 등)가 창을 번쩍 띄우지 않게 한다.
+/// GUI 서브시스템 부모가 콘솔 자식을 만들면 새 콘솔창이 생기기 때문.
+fn no_window(cmd: &mut Command) -> &mut Command {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd
+}
+
 fn main() {
+    // CLI 모드에서만 부모 콘솔에 붙는다(트레이 실행 시 콘솔창 없음).
+    if std::env::args().any(|a| a == "--desktop-shortcut" || a == "--rotate-token") {
+        attach_parent_console();
+    }
     if std::env::args().any(|a| a == "--desktop-shortcut") {
         // 바탕화면 바로가기만 만들고 종료(설정·토큰 건드리지 않음).
         match create_desktop_shortcut() {
@@ -825,7 +904,7 @@ fn main() {
         // 바인딩 기기 커넥터에만 등록하고, 실행 중 서버는 재시작해야
         // 새 해시를 읽는다(트레이 갱신은 실행 중에도 즉시 반영).
         let token = rotate_token();
-        println!("[pc-nyangson] 새 토큰 (한 번만 표시): {}", token);
+        deliver_token(&token, "갱신된 새");
         println!("[pc-nyangson] 옛 토큰은 무효예요. 서버가 떠 있으면 재시작하세요.");
         return;
     }
@@ -875,8 +954,8 @@ fn screenshot() -> Result<Value, String> {
     let script = format!(
         "Add-Type -AssemblyName System.Windows.Forms,System.Drawing;          $b=[System.Windows.Forms.SystemInformation]::VirtualScreen;          $bmp=New-Object System.Drawing.Bitmap($b.Width,$b.Height);          $g=[System.Drawing.Graphics]::FromImage($bmp);          $g.CopyFromScreen($b.Location,[System.Drawing.Point]::Empty,$b.Size);          $bmp.Save('{}',[System.Drawing.Imaging.ImageFormat]::Png)",
         path.display());
-    let out = Command::new("powershell").args(["-NoProfile", "-Command", &script])
-        .output().map_err(|e| e.to_string())?;
+    let out = { let mut c = Command::new("powershell"); c.args(["-NoProfile", "-Command", &script]); no_window(&mut c);
+        c.output().map_err(|e| e.to_string())? };
     if !out.status.success() {
         return Err(String::from_utf8_lossy(&out.stderr).to_string());
     }
@@ -951,8 +1030,8 @@ fn base64_decode(s: &str) -> Result<Vec<u8>, String> {
 
 fn ps(script: &str) -> Result<Value, String> {
     #[cfg(windows)]
-    let out = Command::new("powershell").args(["-NoProfile", "-Command", script])
-        .stdin(Stdio::null()).output().map_err(|e| e.to_string())?;
+    let out = { let mut c = Command::new("powershell"); c.args(["-NoProfile", "-Command", script]); no_window(&mut c);
+        c.stdin(Stdio::null()).output().map_err(|e| e.to_string())? };
     #[cfg(not(windows))]
     let out = Command::new("sh").args(["-c", script])
         .stdin(Stdio::null()).output().map_err(|e| e.to_string())?;
@@ -990,7 +1069,7 @@ fn extra_tool(name: &str, args: &Value) -> Result<Value, String> {
         "session_start" => {
             let id = format!("s{}", now());
             #[cfg(windows)]
-            let mut cmd = { let mut c = Command::new("powershell"); c.args(["-NoProfile", "-NoLogo"]); c };
+            let mut cmd = { let mut c = Command::new("powershell"); c.args(["-NoProfile", "-NoLogo"]); no_window(&mut c); c };
             #[cfg(not(windows))]
             let mut cmd = Command::new("sh");
             let mut child = cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped())
