@@ -139,8 +139,8 @@ class _NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
 
-VERSION = "0.10.88"
-BLUEPRINT_VERSION = "0.10.79"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
+VERSION = "0.10.89"
+BLUEPRINT_VERSION = "0.10.80"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
 SPACE_VERSION = BLUEPRINT_VERSION  # 같은 값의 별칭
 PROTOCOL_VERSION = "1.0"  # APK-릴레이 규약. 메이저가 다르면 호환 불가
 UPDATE_MANIFEST_URL = os.environ.get(
@@ -178,6 +178,50 @@ STATE_FILE = os.environ.get(
     "RELAY_STATE_FILE",
     os.path.join(os.path.expanduser("~"), ".config", "nyangson",
                  "relay-state.json"))
+# 냥손PC 토큰 전달 경로(2026-12-28): PC 토큰은 최초 표시/갱신 때
+# PC 로컬 token-once.txt로만 나오고 원문을 다시 꺼내는 API가 없어,
+# 소유자가 관제판 토큰 칸에 붙여넣어 등록한다. 릴레이는 PC에
+# get_status로 검증한 뒤에만 이 파일(600, VM 로컬)에 저장하고,
+# 토큰 원문은 응답·상태·로그·공간 DB에 절대 넣지 않는다. 사용은
+# VM 로컬 도우미(~/.config/nyangson/pc.py)만 한다 — 관제 공유
+# 권한(Use)으로 PC 도구를 열지 않는다.
+PC_TOKEN_FILE = os.environ.get(
+    "RELAY_PC_TOKEN_FILE",
+    os.path.join(os.path.expanduser("~"), ".config", "nyangson",
+                 "pc-token.json"))
+# 냥손PC 출발지 바인딩(2026-12-28): 전용 바인딩 입력 메뉴는 없앴다.
+# 대신 exe 발급 때 이 VM(소유자 Muse)의 테일넷 주소를 자동 고정한다.
+# 주소는 환경변수 또는 이 파일에서 읽고, 모르면 발급을 막는다
+# (바인딩 없는 exe를 내보내 출발지를 여는 거짓 성공 금지).
+OWNER_TAILNET_IP_FILE = os.environ.get(
+    "RELAY_OWNER_TAILNET_IP_FILE",
+    os.path.join(os.path.expanduser("~"), ".config", "nyangson",
+                 "owner-tailnet-ip"))
+# 냥손PC 주소 고정(2026-12-28): 관제판은 토큰만 받는다. PC 테일넷
+# 주소는 exe 발행 때 이 파일(600)에 고정해 두고, 토큰 등록은 그
+# 주소로만 검증한다. 호출자가 pc_host를 넣어도 무시한다 — 공유
+# Use가 토큰을 다른 테일넷 기기로 보내 검증시키는 길 차단.
+PC_TAILNET_IP_FILE = os.environ.get(
+    "RELAY_PC_TAILNET_IP_FILE",
+    os.path.join(os.path.expanduser("~"), ".config", "nyangson",
+                 "pc-tailnet-ip"))
+# 냥손PC exe 채팅 전달(2026-12-28): 서명 MANIFEST에 비밀번호 없는
+# 새 exe(0.4.4+)가 실리기 전에는, GitHub Actions로 빌드해 해시를
+# 고정해 둔 로컬 베이스 exe로 개인화한다. 해시가 다르면 발급을
+# 막는다(fail-closed). 관제판 버튼이 직접 다운로드를 못 하면
+# pc_exe_chat_request로 요청 파일을 남기고, 1분 keepalive가
+# 알아채 개인화 파일을 만들어 채팅으로 전달하게 한다.
+PC_EXE_LOCAL_BASE_VERSION = "0.4.5"
+PC_EXE_LOCAL_BASE_SHA256 = (
+    "761cbf88249d0302d9a9ddc1f1088508e9168a115a136c54186f44bac792be96")
+PC_EXE_LOCAL_BASE_FILE = os.environ.get(
+    "RELAY_PC_EXE_LOCAL_BASE_FILE",
+    os.path.join(os.path.expanduser("~"), ".config", "nyangson",
+                 "pc-nyangson-0.4.4-base.exe"))
+PC_EXE_REQUEST_FILE = os.environ.get(
+    "RELAY_PC_EXE_REQUEST_FILE",
+    os.path.join(os.path.expanduser("~"), ".config", "nyangson",
+                 "pc-exe-request.json"))
 
 # 출발지 바인딩(2026-12-28): 뮤즈·관리자 API는 릴레이가 사는 VM 안의
 # 소유자 Muse만 쓴다. 터널(cloudflared 등)·프록시를 거쳐 온 요청도
@@ -241,10 +285,10 @@ def _clean_public_url(url):
 # 거부한다. 서명 필드가 없는 옛 MANIFEST도 거부한다(마이그레이션은
 # bootstrap 경로로만).
 SIGNING_KEY_FINGERPRINT = \
-    "25528c1463c93d5620cc378aa59ec54338780c44fd97060206018412a1dcdb1e"
+    "a9ebd49837083529a2bdaddec3c672ee6917ecac5452f73e147e88eae55c4a72"
 SIGNING_PUBLIC_EXPONENT = 65537
 SIGNING_PUBLIC_MODULUS = int(
-    "d16096c69f208787d028c0786a35f7bf0fcb5a614f15b10fcc49f0eb3f095a15774a658bd5331eee5e4669ba95c18f9c4bd35e0372e18e8b4b1ee391ae0574461a248c8898a32198cff244844d0638b498f8616a6815fac6c29c2314b402c3b1463f2da718040499945a67de09e1e28cb1bf5d8c6da6adf01266feb0d9966f5fc70ba7d3446318c786e0cba8b46c1ebce5e683eaff710d40517baf66382ecf1c54a785182d743c8a4a3da2cdec7e9caf00659122a122899e87030bf32e114318a1563c9e9335cfa5b8634e82b243fe91c11712917c0e20fb16411ea0b1d64b4a6e9c170e54db0f7858ee2a32c6b6895f6c3e63c9863f7e6f3f33663c4f717ca3226c175bc29f387600f1c96dc7f66bd7cdff7fe078eeb3f94a17e2f6833ed2df51e579f89fd9fbb20b9ea630cd414fc41bec1d6a1527d6c30865acfab2a6e6ba0412303bd1ff4fc5154c8c7debb58111a7fdd85fe84e5d559aad09e3bd655abf7d744a936c014de5a316fd9f268a1b9ea31c8c50f82adf6d05de99cd42d4b883", 16)
+    "b509df2a468a0056504bbd86c782276f354551c187040efd019d40f6a4dc61e75eb43b8ce5d22f6618240b298b92458324358f0fde907476599fa591ff31bd0728fde209e4d0f8d196f2236c95454ecca652f736d83bae71ed78ca51e595c4ef3148244a44bd2e6bea3634525ca729a0b03e5e4f59ea0f6ff5731bc8cb0f5279f407005ede09983c92bd48ea44d7543524d56469645718c6941cdac7eddd03247abf205e68143efae537eb8b67eb39bd8f144b6448a21fb47743685fc63ba510a99733b383cb96ae6bf5559ef3fb053ec5de8c90c6cdb01aa8433c22461506d966a6bf523db027c115939ee5632767e5219d2c411a3c50a2e925016e518bf793f22dc7db24d4a8eff5b4e19faa9c71788bc31352581d6fbb45f418373e215564b710fa5481c77bb3852b0099f6c005409be6e4359cc8ccab261c1bf34552b3dd23aa0f66e242be0deda6cad214d5afc98573046225b82eeebb3c570fc77d13146b55f70c0ca8b30f6d9e169d0e4f92e9945ae19c658a425f02d461f57ba237b5", 16)
 _SIGNATURE_FIELDS = ("signature", "signature_b64", "signed_payload_b64")
 _SHA256_DIGEST_INFO_PREFIX = bytes.fromhex(
     "3031300d060960864801650304020105000420")
@@ -372,23 +416,13 @@ def read_embedded_pairing(apk):
     return ""
 
 
-# ---- 개인화 냥손PC exe (공간 배포 + 비밀번호 바인딩) -------------------
-# 관제 공간에서 비밀번호를 정하고 네트워크 모드(기본 테일스케일 전용,
-# LAN은 명시 선택)를 고르면, 서명 MANIFEST의 공식 exe(sha256 검증)에
-# 비밀번호 솔트+반복 해시와 네트워크 설정을 오버레이로 심어 돌려준다.
-# 비밀번호 원문은 exe에도 릴레이에도 저장하지 않는다. 첫 실행 때 PC에서
-# 비밀번호가 맞아야 활성화되고, 그때 정한 네트워크 모드로 설정이 굳는다.
+# ---- 개인화 냥손PC exe (공간 배포 + 출발지 바인딩) -------------------
+# 서명 MANIFEST의 공식 exe(sha256 검증)에 네트워크·출발지 바인딩 설정을
+# 오버레이로 심어 돌려준다. 최초 설치 비밀번호는 없다. 첫 실행 때 PC가
+# 토큰을 만들고, 소유자가 그 토큰을 관제판에 한 번 등록해 동기화한다.
 # 오버레이 규격은 pc-nyangson 앱 read_overlay·tools/personalize_exe.py와 동일.
 PC_EXE_MAGIC = b"NYPC1\0\0\0"
-PC_EXE_ITERATIONS = 200_000
 PC_EXE_TTL = 3600
-
-
-def _pc_password_digest(salt, password, iterations=PC_EXE_ITERATIONS):
-    digest = hashlib.sha256(("%s|%s" % (salt, password)).encode()).digest()
-    for _ in range(1, iterations):
-        digest = hashlib.sha256(digest).digest()
-    return digest.hex()
 
 
 def _strip_pc_overlay(data):
@@ -434,9 +468,166 @@ def normalize_bound_peer_ips(value):
     return out
 
 
-def personalize_pc_exe_bytes(data, password, network_mode="tailscale",
+def _owner_bound_peer_ips():
+    """소유자 Muse VM 테일넷 주소(자동 바인딩용). 모르면 빈 목록."""
+    raw = os.environ.get("NYANGSON_OWNER_TAILNET_IP", "").strip()
+    if not raw:
+        try:
+            with open(OWNER_TAILNET_IP_FILE, encoding="utf-8") as f:
+                raw = f.read().strip()
+        except OSError:
+            raw = ""
+    if not raw:
+        # 토큰 등록 때 PC가 알려준 바인딩 주소가 저장돼 있으면 쓴다
+        try:
+            raw = ",".join(_pc_config_load().get("bound_peer_ips") or [])
+        except Exception:
+            raw = ""
+    try:
+        return normalize_bound_peer_ips(raw) if raw else []
+    except ValueError:
+        return []
+
+
+def _remember_owner_bound_peer_ips(ips):
+    try:
+        bound = normalize_bound_peer_ips(ips)
+    except ValueError:
+        return
+    if not bound:
+        return
+    try:
+        directory = os.path.dirname(OWNER_TAILNET_IP_FILE)
+        os.makedirs(directory, exist_ok=True)
+        tmp = OWNER_TAILNET_IP_FILE + ".tmp"
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        try:
+            os.write(fd, (",".join(bound) + "\n").encode("utf-8"))
+        finally:
+            os.close(fd)
+        os.replace(tmp, OWNER_TAILNET_IP_FILE)
+    except OSError:
+        pass
+
+
+def _pc_fixed_host():
+    """발행 때 고정한 PC 테일넷 주소. 모르면 빈 문자열."""
+    raw = os.environ.get("NYANGSON_PC_TAILNET_IP", "").strip()
+    if not raw:
+        try:
+            with open(PC_TAILNET_IP_FILE, encoding="utf-8") as f:
+                raw = f.read().strip()
+        except OSError:
+            raw = ""
+    if not raw:
+        # 옛 등록 기록에 주소가 있으면 그걸 고정값으로 승격한다.
+        try:
+            raw = str(_pc_config_load().get("pc_host") or "").strip()
+        except Exception:
+            raw = ""
+    return raw if _is_tailnet_ipv4(raw) else ""
+
+
+def _remember_pc_host(host):
+    if not _is_tailnet_ipv4(host):
+        return
+    try:
+        directory = os.path.dirname(PC_TAILNET_IP_FILE)
+        os.makedirs(directory, exist_ok=True)
+        tmp = PC_TAILNET_IP_FILE + ".tmp"
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        try:
+            os.write(fd, (host + "\n").encode("utf-8"))
+        finally:
+            os.close(fd)
+        os.replace(tmp, PC_TAILNET_IP_FILE)
+    except OSError:
+        pass
+
+
+def _pc_exe_local_base():
+    """해시 고정된 로컬 베이스 exe. 없으면 None, 해시 다르면 False."""
+    try:
+        with open(PC_EXE_LOCAL_BASE_FILE, "rb") as f:
+            data = f.read(32 * 1024 * 1024 + 1)
+    except OSError:
+        return None
+    if len(data) > 32 * 1024 * 1024 or not data.startswith(b"MZ"):
+        return False
+    if hashlib.sha256(data).hexdigest() != PC_EXE_LOCAL_BASE_SHA256:
+        return False
+    return data
+
+
+def _pc_exe_request_load():
+    try:
+        with open(PC_EXE_REQUEST_FILE, encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def _pc_exe_request_save(data):
+    directory = os.path.dirname(PC_EXE_REQUEST_FILE)
+    os.makedirs(directory, exist_ok=True)
+    tmp = PC_EXE_REQUEST_FILE + ".tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        os.write(fd, json.dumps(data, ensure_ascii=False).encode())
+    finally:
+        os.close(fd)
+    os.replace(tmp, PC_EXE_REQUEST_FILE)
+
+
+def pc_exe_chat_request():
+    """관제판 버튼 → 척척이 채팅 전달 요청을 파일로 남긴다.
+
+    1분 keepalive가 pending 요청을 알아채 개인화 exe를 만들어
+    채팅방 파일로 전달한다. 10분 안의 pending은 중복 만들지 않는다.
+    """
+    now = int(_now())
+    cur = _pc_exe_request_load()
+    if cur.get("status") == "pending" and \
+            now - int(cur.get("requested_at") or 0) < 600:
+        return {"ok": True, "status": "pending",
+                "request_id": cur.get("request_id"),
+                "requested_at": cur.get("requested_at"),
+                "message": "이미 요청돼 있어요. 척척이가 채팅방으로 "
+                           "파일을 보낼게요."}
+    import uuid
+    data = {"request_id": uuid.uuid4().hex[:16],
+            "status": "pending", "requested_at": now}
+    try:
+        _pc_exe_request_save(data)
+    except OSError as exc:
+        return {"ok": False,
+                "error": "pc_exe_request_write_failed:"
+                + type(exc).__name__}
+    return {"ok": True, "status": "pending",
+            "request_id": data["request_id"],
+            "requested_at": now,
+            "message": "척척이에게 요청했어요. 채팅방으로 exe 파일을 "
+                       "보낼게요(보통 1분 안)."}
+
+
+def pc_exe_chat_status():
+    cur = _pc_exe_request_load()
+    if not cur:
+        return {"ok": True, "status": "none"}
+    return {"ok": True,
+            "status": cur.get("status") or "none",
+            "request_id": cur.get("request_id"),
+            "requested_at": cur.get("requested_at"),
+            "filename": cur.get("filename"),
+            "expires_at": cur.get("expires_at"),
+            "error": cur.get("error")}
+
+
+def personalize_pc_exe_bytes(data, network_mode="tailscale",
                              ttl_seconds=PC_EXE_TTL, now=None,
-                             bound_peer_ips=None, bound_label=""):
+                             bound_peer_ips=None, bound_label="",
+                             pc_host=""):
     import struct
     if network_mode not in ("tailscale", "lan"):
         raise ValueError("bad_network_mode")
@@ -445,16 +636,16 @@ def personalize_pc_exe_bytes(data, password, network_mode="tailscale",
         # LAN 출발지 신원은 믿을 수 없어 바인딩과 양립 불가
         raise ValueError("bound_requires_tailscale")
     issued = int(now if now is not None else _now())
-    salt = secrets.token_hex(16)
     payload = {
-        "v": 1, "salt": salt,
-        "pw_hash": _pc_password_digest(salt, password),
-        "iterations": PC_EXE_ITERATIONS,
+        "v": 1,
         "network_mode": network_mode,
         "allow_lan": network_mode == "lan" and not bound,
         "owner_only": bool(bound),
         "bound_peer_ips": bound,
         "bound_label": str(bound_label or "")[:64],
+        # 발행 때 고정한 PC 주소. 관제판은 토큰만 받고, 릴레이는
+        # 이 주소로만 토큰을 검증한다.
+        "pc_host": pc_host if _is_tailnet_ipv4(pc_host) else "",
         "issued_at": issued, "expires_at": issued + int(ttl_seconds),
     }
     raw = json.dumps(payload, separators=(",", ":")).encode()
@@ -917,7 +1108,7 @@ ALLOWED_ACTIONS = {"snapshot", "tap", "type", "search", "tap_best", "pick_and_ta
                    "brightness_auto_on", "brightness_auto_off",
                    "airplane_on", "airplane_off", "location_on", "location_off",
                    "mobile_data_on", "mobile_data_off", "hotspot_on",
-                   "hotspot_off", "settings_open", "settings_status", "screen_off",
+                   "hotspot_off", "settings_open", "settings_status", "screen_off", "wol_wake",
                    # 눈귀손: 캡쳐(눈)·소리 재생/듣기/정지(귀·입)
                    "screenshot", "audio_play", "audio_listen", "audio_stop", "camera_capture",
                    "label_cache_get", "label_cache_put",
@@ -1988,12 +2179,18 @@ class Relay:
         result = {"ok": False, "published": 0,
                   "skipped": claimed - len(targets), "failed": 0}
         if not targets:
-            result["error"] = ("no_claimed_pairs" if not claimed
-                               else "already_fresh_use_force")
+            if not claimed:
+                result["error"] = "no_claimed_pairs"
+            else:
+                # 주소·신선도가 이미 맞아 건너뛴 것은 송출 실패가
+                # 아니다. error로 내보내면 감독자가 매 틱 실패로 세어
+                # beacon_publish_failed 거짓 경고를 띄운다(2026-12-28).
+                result["reason"] = "already_fresh"
         for pair_id in targets:
             outcome = self.publish_board_pointer(pair_id, public)
             result["published" if outcome.get("published") else "failed"] += 1
-        result["ok"] = result["published"] > 0 and not result["failed"]
+        result["ok"] = not result["failed"] and bool(
+            result["published"] or result.get("reason") == "already_fresh")
         return result
 
 
@@ -2335,26 +2532,37 @@ class Relay:
         return out
 
 
-    def pc_exe_personalized(self, bind_password=None, network_mode=None,
+    def pc_exe_personalized(self, network_mode=None,
                             bound_peer_ips=None, bound_label="",
                             fetch=None, manifest_url=None, exe_path=None):
-        """공식 냥손PC exe에 비밀번호 바인딩+네트워크 설정을 심어 돌려준다.
+        """공식 냥손PC exe에 출발지 바인딩+네트워크 설정을 심어 돌려준다.
 
-        기본 네트워크는 테일스케일 전용(allow_lan=False)이고, LAN 허용은
-        공간에서 명시 선택(network_mode="lan")했을 때만 심는다. 비밀번호는
-        8자 이상 필수, 원문은 저장하지 않는다. 공식 exe는 서명 MANIFEST의
-        pc_exe_url·pc_exe_sha256 검증을 통과한 것만 쓴다(exe_path는
-        로컬 개발·테스트용 명시 경로).
+        네트워크는 테일스케일 전용(allow_lan=False)으로 고정이다.
+        고르는 메뉴가 없고, network_mode="lan" 요청도 거부한다. 최초 설치
+        비밀번호는 없으며, 첫 실행 토큰을 관제판에 한 번 등록한다. 공식
+        exe는 서명 MANIFEST의 pc_exe_url·pc_exe_sha256 검증을 통과한
+        것만 쓴다(exe_path는 로컬 개발·테스트용 명시 경로).
         """
-        if not bind_password or len(str(bind_password)) < 8:
-            return {"ok": False, "error": "bind_password_required_8"}
         mode = str(network_mode or "tailscale").strip().lower()
-        if mode not in ("tailscale", "lan"):
+        if mode == "lan":
+            return {"ok": False, "error": "lan_not_allowed_tailscale_only"}
+        if mode != "tailscale":
             return {"ok": False, "error": "bad_network_mode"}
         try:
             bound = normalize_bound_peer_ips(bound_peer_ips)
         except ValueError as exc:
             return {"ok": False, "error": str(exc)}
+        if not bound:
+            # 입력 메뉴 없음: 소유자 Muse 주소로 자동 고정한다.
+            bound = _owner_bound_peer_ips()
+            if bound and not bound_label:
+                bound_label = "owner"
+        pc_host = _pc_fixed_host()
+        if pc_host:
+            _remember_pc_host(pc_host)
+        if not bound:
+            return {"ok": False, "error": "owner_tailnet_ip_unknown",
+                    "message": "소유자 Muse 테일넷 주소를 몰라 발급을 멈췄어요. 바인딩 없는 exe는 내보내지 않아요."}
         if bound and mode == "lan":
             return {"ok": False, "error": "bound_requires_tailscale"}
         version = "latest"
@@ -2376,6 +2584,47 @@ class Relay:
             payload = verify_manifest_signature(manifest)
             if payload is None:
                 return {"ok": False, "error": "manifest_signature_invalid"}
+            # 비밀번호 없는 오버레이는 새 PC 빌드만 읽는다. 옛 exe에 심으면
+            # 오버레이가 무시돼 출발지 바인딩이 조용히 풀리므로, 새 릴리스
+            # 전까지 발급을 막는다(거짓 성공·바인딩 약화 금지).
+            pc_ver = str(payload.get("pc_exe_version") or "")
+            try:
+                pc_ver_tuple = tuple(int(x) for x in pc_ver.split("."))
+            except Exception:
+                pc_ver_tuple = ()
+            if pc_ver_tuple < (0, 4, 4):
+                local = _pc_exe_local_base()
+                if local is None:
+                    return {"ok": False,
+                            "error": "pc_exe_passwordless_release_pending",
+                            "pc_exe_version": pc_ver or None}
+                if local is False:
+                    return {"ok": False,
+                            "error": "pc_exe_local_base_hash_mismatch",
+                            "pc_exe_version": pc_ver or None}
+                exe = local
+                version = PC_EXE_LOCAL_BASE_VERSION
+                personalized, overlay = personalize_pc_exe_bytes(
+                    exe, mode, bound_peer_ips=bound,
+                    bound_label=bound_label, pc_host=pc_host)
+                return {"ok": True,
+                        "filename": "pc-nyangson-%s-personalized.exe"
+                        % version,
+                        "pc_exe_version": version,
+                        "network_mode": mode,
+                        "allow_lan": False,
+                        "owner_only": bool(bound),
+                        "bound_peer_ips": bound,
+                        "pc_host": pc_host or None,
+                        "bound_label": str(bound_label or "")[:64],
+                        "expires_at": overlay["expires_at"],
+                        "expires_in": max(
+                            0, overlay["expires_at"] - _now()),
+                        "sha256": hashlib.sha256(
+                            personalized).hexdigest(),
+                        "source": "local_base",
+                        "exe_base64": base64.b64encode(
+                            personalized).decode("ascii")}
             exe_url = urljoin(manifest_url,
                               str(payload.get("pc_exe_url") or ""))
             want = str(payload.get("pc_exe_sha256") or "").lower()
@@ -2394,8 +2643,9 @@ class Relay:
             return {"ok": False, "error": "pc_exe_invalid"}
         try:
             personalized, overlay = personalize_pc_exe_bytes(
-                exe, str(bind_password), mode,
-                bound_peer_ips=bound, bound_label=bound_label)
+                exe, mode,
+                bound_peer_ips=bound, bound_label=bound_label,
+                pc_host=pc_host)
         except Exception as exc:
             return {"ok": False,
                     "error": "personalize_failed:" + type(exc).__name__}
@@ -2406,6 +2656,7 @@ class Relay:
                 "allow_lan": mode == "lan" and not bound,
                 "owner_only": bool(bound),
                 "bound_peer_ips": bound,
+                "pc_host": pc_host or None,
                 "bound_label": str(bound_label or "")[:64],
                 "expires_at": overlay["expires_at"],
                 "expires_in": max(0, overlay["expires_at"] - _now()),
@@ -3521,11 +3772,11 @@ class Relay:
             "busy": bool(latest.get("busy")),
             "busy_since": latest.get("busy_since"),
             "hello_at": latest.get("hello_at"),
-            # 관제에서 키 심어진 APK 대상 폰 선택용(관리자 상태에만).
+            # 관제에서 키 심어진 APK 대상 폰 선택용. 기기 지문 해시
+            # 전체는 상태로 내보내지 않는다(릴레이가 이름으로 찾는다).
             "devices": [{"device": d.get("device"),
-                         "online": d.get("online"),
-                         "device_fp_hash": d.get("device_fp_hash")}
-                        for d in devices if d.get("device_fp_hash")],
+                         "online": d.get("online")}
+                        for d in devices if d.get("device")],
         }
 
     # ---- pairing revoke / rotate / list / cleanup ---------------------
@@ -3803,7 +4054,113 @@ class Relay:
         """관제 상태 카드용 lite 상태 + UI 정보(관리자 전용 경로에서만)."""
         state = self.health(lite=True, admin=True)
         state["control_ui"] = control_ui_info()
+        state["pc_token"] = self.pc_token_status()
         return state
+
+    def pc_token_status(self):
+        """등록 여부만. 토큰 원문은 절대 반환하지 않는다."""
+        cfg = _pc_config_load()
+        if not cfg.get("token"):
+            return {"registered": False,
+                    "pc_host": _pc_fixed_host() or None}
+        return {"registered": True, "pc_host": cfg.get("pc_host"),
+                "pc_port": cfg.get("pc_port"),
+                "registered_at": cfg.get("registered_at"),
+                "last_verified_at": cfg.get("last_verified_at"),
+                "pc_version": cfg.get("pc_version")}
+
+    def pc_token_register(self, body):
+        """소유자가 관제판에 붙여넣은 PC 토큰을 검증 후 로컬 저장.
+
+        검증(get_status)이 성공할 때만 저장한다. 실패하면 저장하지
+        않고 사유를 값으로 돌려준다(거짓 성공 금지)."""
+        payload = body.get("payload") or {}
+        if not isinstance(payload, dict):
+            payload = {}
+        merged = dict(payload); merged.update(
+            {k: v for k, v in body.items() if k != "payload"})
+        # 관제판은 토큰만 받는다. pc_host/pc_port는 호출자 값을
+        # 무시하고 발행 때 고정한 PC 주소·기본 포트로만 검증한다.
+        token = str(merged.get("pc_token") or "").strip()
+        host = _pc_fixed_host()
+        port = 18790
+        if not re.fullmatch(r"[0-9a-fA-F]{64}", token):
+            return {"ok": False, "error": "pc_token_format",
+                    "message": "토큰 형식이 아니에요. PC token-once.txt의 64자리 값을 그대로 붙여넣어 주세요."}
+        if not host:
+            return {"ok": False, "error": "pc_host_unknown",
+                    "message": "PC 주소가 아직 고정 안 됐어요. exe를 "
+                               "발행하면 주소가 고정돼요."}
+        # 옛 인스턴스가 옆 포트로 밀린 경우만 다음 포트를 본다.
+        # 401/403이면 다른 포트로 토큰을 다시 보내지 않는다.
+        status, result = 0, None
+        for port in (18790, 18791, 18792):
+            status, result = _pc_rpc(host, port, token, "tools/call",
+                                     {"name": "get_status",
+                                      "arguments": {}})
+            if status != 0:
+                break
+        if status != 200 or not isinstance(result, dict):
+            err = {401: "pc_unauthorized", 403: "pc_origin_forbidden"}.get(
+                status, "pc_unreachable")
+            return {"ok": False, "error": err, "pc_status": status,
+                    "message": "PC 검증에 실패해 저장하지 않았어요 (%s, HTTP %s)." % (err, status)}
+        info = _pc_tool_result(result)
+        if not isinstance(info, dict) or info.get("name") != "pc-nyangson":
+            return {"ok": False, "error": "pc_bad_response",
+                    "message": "PC 응답이 냥손PC 형식이 아니라 저장하지 않았어요."}
+        now = int(time.time())
+        _remember_pc_host(host)
+        _remember_owner_bound_peer_ips(info.get("bound_peer_ips"))
+        _pc_config_save({"token": token.lower(), "pc_host": host,
+                         "bound_peer_ips": info.get("bound_peer_ips"),
+                         "pc_port": port, "registered_at": now,
+                         "last_verified_at": now,
+                         "pc_version": info.get("version")})
+        return {"ok": True, "registered": True, "pc_host": host,
+                "pc_port": port, "pc_version": info.get("version"),
+                "owner_only": info.get("owner_only"),
+                "bound_peer_ips": info.get("bound_peer_ips"),
+                "allow_write": info.get("allow_write"),
+                "paused": info.get("paused"), "registered_at": now,
+                "message": "등록됐어요. PC에서 token-once.txt를 지워주세요."}
+
+    def pc_token_verify(self):
+        cfg = _pc_config_load()
+        if not cfg.get("token"):
+            return {"ok": False, "error": "pc_token_not_registered",
+                    "registered": False}
+        status, result = _pc_rpc(cfg["pc_host"], int(cfg["pc_port"]),
+                                 cfg["token"], "tools/call",
+                                 {"name": "get_status", "arguments": {}})
+        info = _pc_tool_result(result) if status == 200 else None
+        if not isinstance(info, dict):
+            return {"ok": False, "registered": True,
+                    "error": {401: "pc_unauthorized",
+                              403: "pc_origin_forbidden"}.get(
+                                  status, "pc_unreachable"),
+                    "pc_status": status, "pc_host": cfg.get("pc_host")}
+        cfg["last_verified_at"] = int(time.time())
+        cfg["pc_version"] = info.get("version")
+        cfg["bound_peer_ips"] = info.get("bound_peer_ips")
+        _remember_owner_bound_peer_ips(info.get("bound_peer_ips"))
+        _pc_config_save(cfg)
+        return {"ok": True, "registered": True,
+                "pc_host": cfg.get("pc_host"),
+                "pc_port": cfg.get("pc_port"),
+                "pc_version": info.get("version"),
+                "owner_only": info.get("owner_only"),
+                "bound_peer_ips": info.get("bound_peer_ips"),
+                "allow_write": info.get("allow_write"),
+                "paused": info.get("paused"),
+                "last_verified_at": cfg["last_verified_at"]}
+
+    def pc_token_clear(self):
+        try:
+            os.remove(PC_TOKEN_FILE)
+        except OSError:
+            pass
+        return {"ok": True, "registered": False}
 
     def control_action(self, action, body=None):
         """관제 버튼 중계 허용목록. (result, error) 튜플 반환.
@@ -3826,10 +4183,18 @@ class Relay:
             payload = body.get("payload") or {}
             if not isinstance(payload, dict):
                 payload = {}
+            _fp = (body.get("device_fp_hash")
+                   or payload.get("device_fp_hash"))
+            _dev = body.get("device") or payload.get("device")
+            if not _fp and _dev:
+                with self.store.lock:
+                    for _pair in self.store.data["pairs"].values():
+                        if _pair.get("device") == _dev and \
+                                _pair.get("device_fp_hash"):
+                            _fp = _pair["device_fp_hash"]; break
             result = self.apk_personalized(
                 body.get("relay_url"), body.get("rendezvous_url"),
-                device_fp_hash=(body.get("device_fp_hash")
-                                or payload.get("device_fp_hash")),
+                device_fp_hash=_fp,
                 bind_password=(body.get("bind_password")
                                or payload.get("bind_password")),
                 bind_model=(body.get("bind_model")
@@ -3844,15 +4209,23 @@ class Relay:
             payload = body.get("payload") or {}
             if not isinstance(payload, dict):
                 payload = {}
+            # 바인딩 주소는 호출자가 정하지 못한다(공유 Use가 자기
+            # 주소로 묶는 것 방지). 소유자 Muse 주소로 자동 고정.
             return self.pc_exe_personalized(
-                bind_password=(body.get("bind_password")
-                               or payload.get("bind_password")),
                 network_mode=(body.get("network_mode")
-                              or payload.get("network_mode")),
-                bound_peer_ips=(body.get("bound_peer_ips")
-                                or payload.get("bound_peer_ips")),
-                bound_label=(body.get("bound_label")
-                             or payload.get("bound_label") or "")), None
+                              or payload.get("network_mode"))), None
+        if action == "pc_exe_chat_request":
+            return pc_exe_chat_request(), None
+        if action == "pc_exe_chat_status":
+            return pc_exe_chat_status(), None
+        if action == "pc_token_register":
+            return self.pc_token_register(body), None
+        if action == "pc_token_status":
+            return self.pc_token_status(), None
+        if action == "pc_token_verify":
+            return self.pc_token_verify(), None
+        if action == "pc_token_clear":
+            return self.pc_token_clear(), None
         if action == "pairs_cleanup":
             return self.pairs_cleanup(), None
         if action == "autoupdate_check":
@@ -4135,7 +4508,10 @@ class Relay:
 # 공간 전용 로컬 포트(127.0.0.1:8788, 터널 미연결)에서는 토큰 없이
 # 열린다(공간 샌드박스가 토큰 파일을 못 읽음, 2026-12-25).
 CONTROL_ACTIONS = ("state", "pair_new", "apk_personalized",
-                   "pc_exe_personalized", "pairs_cleanup",
+                   "pc_exe_personalized", "pc_exe_chat_request",
+                   "pc_exe_chat_status", "pc_token_register",
+                   "pc_token_status", "pc_token_verify", "pc_token_clear",
+                   "pairs_cleanup",
                    "autoupdate_check", "rendezvous_publish",
                    "media_status", "quick_screen_off", "quick_audio_tts",
                    *MEDIA_ACTIONS)
@@ -4261,13 +4637,19 @@ box-shadow:0 8px 22px var(--accent-glow),inset 0 1px 0 rgba(255,255,255,.45)}
 <div id="pairArea"></div>
 <div class="muted" style="margin-top:8px">키 심어진 APK는 1시간·1회용이라 공유 금지예요. 페어링 코드 발급은 APK를 바로 못 받을 때 쓰는 폴백이에요.</div>
 </section>
-<div class="section-head"><h2>💻 냥손PC</h2><div class="muted">윈도우 PC를 움직이는 손이에요. 폰 빠른 실행과는 별개로, 자기 Muse가 테일넷으로 PC에 붙어 파일·앱·창·미디어를 다뤄요. 기본은 테일스케일 전용이고, 전용 바인딩을 걸면 정한 기기만 쓸 수 있어요.</div></div>
-<section class="card t-blue"><h2><span class="ic blue">💻</span>냥손PC 설치</h2>
-<div class="muted">비밀번호를 정하면 그 비밀번호가 심어진 exe를 받아요. PC에서 처음 실행할 때 같은 비밀번호를 넣어야 활성화돼요(1시간 안에, 공유 금지). 처음 설치하면 바탕화면에 냥손PC 바로가기가 생기고, 활성화되면 트레이에 상주해요. 트레이 메뉴에서 일시정지·LAN·쓰기·자동 실행 상태(● 켜짐/○ 꺼짐)를 보고 바꿀 수 있어요.</div>
-<input id="pcBindPassword" type="password" placeholder="설치 비밀번호 정하기 (8자 이상, PC 첫 실행에서 입력)" style="width:100%;margin-top:8px;padding:10px;border-radius:12px;box-sizing:border-box">
-<input id="pcBoundIp" placeholder="전용 바인딩 테일넷 IP (선택, 넣으면 그 기기만 쓸 수 있어요. 예: 100.x.x.x)" style="width:100%;margin-top:8px;padding:10px;border-radius:12px;box-sizing:border-box">
-<div class="row" style="margin-top:8px"><select id="pcNetworkMode" style="padding:10px;border-radius:12px"><option value="tailscale" selected>테일스케일 전용 (기본)</option><option value="lan">LAN 허용</option></select><button class="primary" id="pcExePersonalized" type="button">비밀번호 심어진 냥손PC exe 받기</button></div>
-<div class="muted" id="pcMsg" style="margin-top:8px">기본은 테일스케일 전용이라 같은 테일넷에서만 닿아요. 전용 바인딩 IP를 넣으면 토큰이 새도 그 기기가 아니면 못 써요(루프백·LAN·다른 테일넷 기기 차단, 바인딩 중엔 LAN 토글 잠김). 집 LAN에서 바로 붙여야 할 때만 LAN 허용을 고르세요. LAN은 평문이라 같은 네트워크에서 엿볼 수 있어요.</div></section>
+<div class="section-head"><h2>💻 냥손PC</h2><div class="muted">윈도우 PC를 움직이는 손이에요. 폰 빠른 실행과는 별개로, 자기 Muse가 테일넷으로 PC에 붙어 파일·앱·창·미디어를 다뤄요. 테일스케일 전용이고, 출발지는 소유자 Muse 주소로 자동 고정돼 그 Muse만 쓸 수 있어요.</div></div>
+<section class="card t-blue"><h2><span class="ic blue">💻</span>냥손PC 연결 · 토큰 등록</h2>
+<div class="muted">비밀번호는 없어요. PC 첫 실행 때 생긴 토큰을 아래에 한 번 등록하면 연결이 끝나요.</div>
+<div style="margin-top:10px"><b>PC 토큰 등록 (척척이 전용)</b>
+<div class="muted" style="margin-top:6px">PC 트레이 [토큰 갱신 → 클립보드 복사]를 누르면 새 토큰이 클립보드에 복사돼요. 아래 칸에 붙여넣기(Ctrl+V)하고 [토큰 등록]을 누르면 릴레이가 발행 때 고정한 PC 주소로 검증한 뒤 이 VM에만 저장해요. 주소 입력은 없어요 — 토큰만 넣으면 돼요. 채팅·공간 DB에는 남지 않아요. (복사가 안 되는 옛 버전은 token-once.txt 값을 붙여넣고, 등록 후 그 파일을 지워주세요.)</div>
+<input id="pcToken" type="password" autocomplete="off" placeholder="클립보드에 복사된 토큰 붙여넣기 (Ctrl+V)" style="width:100%;margin-top:8px;padding:10px;border-radius:12px;box-sizing:border-box">
+<div class="row" style="margin-top:8px"><button class="primary" id="pcTokenRegister" type="button">토큰 등록</button><button id="pcTokenVerify" type="button">등록 확인</button><button id="pcTokenClear" type="button">등록 지우기</button></div>
+<div class="muted" id="pcTokenMsg" style="margin-top:8px"></div></div>
+<details style="margin-top:14px;border-top:1px solid var(--border);padding-top:12px"><summary style="cursor:pointer"><b>새로 설치·재설치할 때만</b> — 냥손PC exe 받기</summary>
+<div class="muted">exe를 받아 PC에서 실행하면 바로 활성화되고 토큰이 클립보드에 복사돼요. 위 토큰 등록 칸에 한 번 붙여넣으면 연결이 끝나요(1시간 안에 실행, 공유 금지). 처음 설치하면 바탕화면에 냥손PC 바로가기가 생기고 트레이에 상주해요.</div>
+<div class="row" style="margin-top:8px"><button class="primary" id="pcExePersonalized" type="button">냥손PC exe 받기</button></div>
+<div class="muted" id="pcMsg" style="margin-top:8px">네트워크는 테일스케일 전용으로 고정돼요. 고르는 메뉴는 없어요 — LAN으로는 안 열리고, 출발지는 소유자 Muse 테일넷 주소로 자동 고정돼 토큰이 새도 다른 기기·다른 Muse는 못 써요. 실행 뒤 토큰을 위 등록 칸에 한 번 붙여넣으면 연결이 끝나요.</div>
+</details></section>
 <div class="section-head"><h2>🐾 공통</h2><div class="muted">냥손mobile·냥손PC 둘 다에 걸리는 관리와 설치 주소예요.</div></div>
 <section class="card t-purple"><h2><span class="ic purple">🛠</span>관리</h2>
 <div class="muted" style="margin-bottom:10px">랑데부 비콘은 냥손mobile 주소가 바뀌어도 폰이 릴레이를 다시 찾게 하는 광고예요. 옛 페어링 정리는 만료·미사용 연결 기록만 치워요.</div><div class="row">
@@ -4339,7 +4721,7 @@ function renderDeviceOptions(st){
   var devices=(st.device_summary||{}).devices||[];
   var current=sel.value;
   sel.innerHTML=devices.length?devices.map(function(d){
-    return '<option value="'+esc(d.device_fp_hash)+'">'+
+    return '<option value="'+esc(d.device)+'">'+
       esc(d.device||"폰")+(d.online?" (온라인)":"")+'</option>';}).join("")
     :'<option value="">등록된 폰 없음 — 새 폰 기기 코드 입력</option>';
   if(current)sel.value=current;
@@ -4435,17 +4817,8 @@ function clearPair(msg){
 function downloadPersonalizedPcExe(){
   var btn=document.getElementById("pcExePersonalized");btn.disabled=true;
   var msg=document.getElementById("pcMsg");if(msg)msg.textContent="exe 만드는 중…";
-  var pw=(document.getElementById("pcBindPassword")||{}).value||"";
-  if(pw.length<8){
-    if(msg)msg.textContent="설치 비밀번호를 8자 이상 정해주세요. 딴 PC에 설치돼도 비번 모르면 활성화 안 돼요.";
-    btn.disabled=false;return;}
-  var mode=(document.getElementById("pcNetworkMode")||{}).value||"tailscale";
-  var boundIp=((document.getElementById("pcBoundIp")||{}).value||"").trim();
-  if(boundIp&&mode==="lan"){
-    if(msg)msg.textContent="전용 바인딩은 테일스케일 전용에서만 돼요. 네트워크를 테일스케일 전용으로 바꿔주세요.";
-    btn.disabled=false;return;}
-  bridge("pc_exe_personalized",{bind_password:pw,network_mode:mode,
-    bound_peer_ips:boundIp?[boundIp]:[],bound_label:boundIp?"owner":""}).then(function(r){
+  var mode="tailscale";
+  bridge("pc_exe_personalized",{network_mode:mode}).then(function(r){
     if(!r.ok||!r.exe_base64)throw new Error(r.error||"pc_exe_failed");
     var bin=atob(r.exe_base64),bytes=new Uint8Array(bin.length);
     for(var i=0;i<bin.length;i++)bytes[i]=bin.charCodeAt(i);
@@ -4455,14 +4828,46 @@ function downloadPersonalizedPcExe(){
     a.download=r.filename||"pc-nyangson-personalized.exe";
     document.body.appendChild(a);a.click();a.remove();
     setTimeout(function(){URL.revokeObjectURL(url);},60000);
-    if(msg)msg.textContent="받았어요 — 1시간 안에 PC에서 실행하고 비밀번호를 넣어주세요. 네트워크: "+(r.network_mode==="lan"?"LAN 허용":"테일스케일 전용")+(r.owner_only?". 전용 바인딩: "+(r.bound_peer_ips||[]).join(", ")+" 기기만 쓸 수 있어요":"")+". 이 파일은 공유하지 마세요.";
+    if(msg)msg.textContent="받았어요 — 1시간 안에 PC에서 실행하세요. 토큰이 복사되면 위 등록 칸에 한 번 붙여넣어 주세요. 네트워크: 테일스케일 전용(고정)"+(r.owner_only?". 출발지는 소유자 Muse 주소로 고정됐어요":"")+". 이 파일은 공유하지 마세요.";
     btn.disabled=false;
   }).catch(function(e){
-    if(msg)msg.textContent="받기 실패: "+e.message;
-    btn.disabled=false;
+    // 직접 다운로드가 막히면 척척이에게 요청해 채팅방 파일로 받는다.
+    bridge("pc_exe_chat_request",{}).then(function(r){
+      if(msg)msg.textContent=(r&&r.ok)
+        ?(r.message||"척척이에게 요청했어요. 채팅방으로 exe 파일을 보낼게요.")
+        :"받기 실패: "+e.message;
+      btn.disabled=false;
+    }).catch(function(){
+      if(msg)msg.textContent="받기 실패: "+e.message;
+      btn.disabled=false;
+    });
   });
 }
 document.getElementById("pcExePersonalized").onclick=downloadPersonalizedPcExe;
+function pcTokenMsg(t){var m=document.getElementById("pcTokenMsg");if(m)m.textContent=t;}
+document.getElementById("pcTokenRegister").onclick=function(){
+  var tokEl=document.getElementById("pcToken");
+  var tok=((tokEl||{}).value||"").trim();
+  if(!/^[0-9a-fA-F]{64}$/.test(tok)){pcTokenMsg("토큰 형식이 아니에요. 클립보드에 복사된 64자리 값을 그대로 붙여넣어 주세요.");return;}
+  pcTokenMsg("PC에 검증 중…");
+  bridge("pc_token_register",{pc_token:tok}).then(function(r){
+    if(tokEl)tokEl.value="";
+    if(r&&r.ok){pcTokenMsg("등록됐어요 — 냥손PC "+(r.pc_version||"")+" · "+r.pc_host+":"+(r.pc_port||18790)+(r.owner_only?" · 출발지 고정":"")+" · 쓰기 "+(r.allow_write?"켜짐":"꺼짐")+". 클립보드에도 토큰이 남아 있으니 다른 걸 복사해서 덮어주세요.");}
+    else{pcTokenMsg("등록 실패: "+((r&&(r.message||r.error))||"unknown"));}
+  }).catch(function(e){if(tokEl)tokEl.value="";pcTokenMsg("등록 실패: "+e.message);});
+};
+document.getElementById("pcTokenVerify").onclick=function(){
+  pcTokenMsg("확인 중…");
+  bridge("pc_token_verify",{}).then(function(r){
+    if(r&&r.ok){pcTokenMsg("등록돼 있어요 — 냥손PC "+(r.pc_version||"")+" · "+r.pc_host+":"+(r.pc_port||18790)+(r.owner_only?" · 출발지 고정":"")+" · 쓰기 "+(r.allow_write?"켜짐":"꺼짐")+(r.paused?" · 일시정지":""));}
+    else{pcTokenMsg("확인 실패: "+((r&&r.error)||"unknown"));}
+  }).catch(function(e){pcTokenMsg("확인 실패: "+e.message);});
+};
+document.getElementById("pcTokenClear").onclick=function(){
+  bridge("pc_token_clear",{}).then(function(r){
+    pcTokenMsg(r&&r.ok?"등록을 지웠어요. PC 토큰 자체는 트레이 [토큰 갱신]으로 바꿀 수 있어요.":"지우기 실패");
+  }).catch(function(e){pcTokenMsg("지우기 실패: "+e.message);});
+};
 var MEDIA_LABELS={media_play_pause:"재생/일시정지",media_play:"재생",
   media_pause:"일시정지",media_next:"다음곡",media_previous:"이전곡",
   media_stop:"정지",media_fast_forward:"빨리감기",media_rewind:"되감기",
@@ -4581,16 +4986,16 @@ function issuePair(){
     tickPair();pairTimer=setInterval(tickPair,1000);refresh();
   }).catch(function(e){clearPair("발급 실패: "+e.message+" — 다시 발급해 주세요");});
 }
-document.getElementById("pairNew").onclick=issuePair;
+// pairNew/apkPersonalized 핸들러는 clearPair()가 바인딩한다. 정적 HTML에 없는 id를 여기서 잡으면 스크립트가 죽어 준비 신호가 안 간다.
 function downloadPersonalizedApk(){
   var btn=document.getElementById("apkPersonalized");btn.disabled=true;
   var msg=document.getElementById("apkMsg");if(msg)msg.textContent="APK 만드는 중…";
   var sel=document.getElementById("apkDevice");
-  var manual=(document.getElementById("apkDeviceFp")||{}).value||"";
-  var fp=(manual.trim()||(sel?sel.value:"")).toLowerCase();
-  if(fp&&!/^[0-9a-f]{64}$/.test(fp)){
+  var manual=(document.getElementById("apkDeviceFp")||{}).value.trim().toLowerCase();
+  if(manual&&!/^[0-9a-f]{64}$/.test(manual)){
     if(msg)msg.textContent="기기 코드 형식이 달라요. 냥손 앱에서 복사한 코드를 그대로 붙여넣어 주세요.";
     btn.disabled=false;return;}
+  var fp=manual||null,dev=manual?null:((sel?sel.value:"")||null);
   var pw=(document.getElementById("apkBindPassword")||{}).value||"";
   if(pw.length<4){
     if(msg)msg.textContent="연결 비밀번호를 4자 이상 정해주세요. 딴 폰에 설치돼도 비번 모르면 인증 안 돼요.";
@@ -4599,7 +5004,7 @@ function downloadPersonalizedApk(){
   var ua=navigator.userAgent||"",model="";
   var mm=ua.match(/Android [^;]+;\\s*([^;)]+?)(?:\\s+Build\\/|;|\\))/);
   if(mm)model=mm[1].trim();
-  bridge("apk_personalized",{device_fp_hash:fp||null,
+  bridge("apk_personalized",{device_fp_hash:fp,device:dev,
     bind_password:pw,bind_model:model||null}).then(function(r){
     if(!r.ok||!r.apk_base64)throw new Error(r.error||"apk_failed");
     var bin=atob(r.apk_base64),bytes=new Uint8Array(bin.length);
@@ -4617,18 +5022,27 @@ function downloadPersonalizedApk(){
     btn.disabled=false;
   });
 }
-document.getElementById("apkPersonalized").onclick=downloadPersonalizedApk;
+// pairNew/apkPersonalized 핸들러는 clearPair()가 바인딩한다. 정적 HTML에 없는 id를 여기서 잡으면 스크립트가 죽어 준비 신호가 안 간다.
 function copyText(text,btn){
-  function done(){var o=btn.textContent;btn.textContent="✓ 복사됐어요";
-    setTimeout(function(){btn.textContent=o;},1500);}
-  if(navigator.clipboard&&navigator.clipboard.writeText)
-    navigator.clipboard.writeText(text).then(done).catch(function(){
-      var o=btn.textContent;btn.textContent="복사 실패 — 길게 눌러 복사해 주세요";
-      setTimeout(function(){btn.textContent=o;},2000);});
-  else{var ta=document.createElement("textarea");ta.value=text;
+  var orig=btn.textContent;
+  function done(){btn.textContent="✓ 복사됐어요";
+    setTimeout(function(){btn.textContent=orig;},1500);}
+  function fail(){btn.textContent="복사 실패 — 길게 눌러 복사해 주세요";
+    setTimeout(function(){btn.textContent=orig;},2000);}
+  function fallback(){
+    var ta=document.createElement("textarea");ta.value=text;
+    ta.setAttribute("readonly","");
+    ta.style.position="fixed";ta.style.opacity="0";
     document.body.appendChild(ta);ta.select();
-    try{document.execCommand("copy");done();}catch(e){}
-    ta.remove();}
+    try{ta.setSelectionRange(0,text.length);}catch(e){}
+    var ok=false;
+    try{ok=document.execCommand("copy");}catch(e){ok=false;}
+    ta.remove();
+    if(ok)done();else fail();
+  }
+  if(navigator.clipboard&&navigator.clipboard.writeText)
+    navigator.clipboard.writeText(text).then(done).catch(fallback);
+  else fallback();
 }
 document.getElementById("copyInstall").onclick=function(){
   copyText("https://forsys02.github.io/jarvis-phone/",this);};
@@ -4644,6 +5058,9 @@ function manage(action,msg,payload){
       else if(r&&r.published>0)
         el.textContent="비콘 일부만 재송출됐어요: "+r.published+
           "건 성공 · 실패 "+r.failed+"건";
+      else if(r&&r.reason==="already_fresh"&&!r.failed)
+        el.textContent="비콘 이미 최신이라 재송출 생략 · 건너뜀 "+
+          (r.skipped||0)+"건";
       else el.textContent="비콘 재송출 안 됐어요: "+
         ((r&&(r.error||("published 0"+(r.failed?" · 실패 "+r.failed+"건":""))))||"결과 없음");
     }else if(action==="pairs_cleanup"){
@@ -4729,6 +5146,97 @@ def _proxy_candidates(proxy_file=None, etc_path="/etc/environment"):
             candidates.append(proxies)
     candidates.append({})
     return candidates
+
+
+def _is_tailnet_ipv4(host):
+    """테일넷 CGNAT 대역 100.64.0.0/10 IPv4만 허용."""
+    parts = str(host or "").split(".")
+    if len(parts) != 4:
+        return False
+    try:
+        nums = [int(p) for p in parts]
+    except ValueError:
+        return False
+    return (all(0 <= n <= 255 for n in nums) and nums[0] == 100
+            and 64 <= nums[1] <= 127)
+
+
+def _pc_config_load():
+    try:
+        with open(PC_TOKEN_FILE, encoding="utf-8") as f:
+            cfg = json.load(f)
+        return cfg if isinstance(cfg, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _pc_config_save(cfg):
+    """원자적 쓰기 + 600. 토큰 원문은 이 파일 밖으로 나가지 않는다."""
+    directory = os.path.dirname(PC_TOKEN_FILE)
+    os.makedirs(directory, exist_ok=True)
+    tmp = PC_TOKEN_FILE + ".tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        os.write(fd, json.dumps(cfg).encode("utf-8"))
+    finally:
+        os.close(fd)
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, PC_TOKEN_FILE)
+    os.chmod(PC_TOKEN_FILE, 0o600)
+
+
+def _tailnet_proxy_url():
+    """Muse VM 테일넷 프록시: egress 프록시 호스트의 포트 3130.
+
+    일반 프록시(3128)로는 테일넷 주소에 닿지 않는다(2026-12-28 실측:
+    3128 경유 빈 응답, 3130 경유 health 200). 값은 로그에 남기지 않는다."""
+    for proxies in (_proxies_from_file(PROXY_FILE),
+                    _proxies_from_etc_environment()):
+        for key in ("https", "http", "all"):
+            url = proxies.get(key)
+            if url:
+                return re.sub(r":\d+$", ":3130", url.rstrip("/"))
+    env = os.environ.get("HTTPS_PROXY") or os.environ.get("https_proxy")
+    if env:
+        return re.sub(r":\d+$", ":3130", env.rstrip("/"))
+    return None
+
+
+def _pc_rpc(host, port, token, method, params, timeout=10):
+    """냥손PC JSON-RPC 호출. (HTTP 상태, 파싱 결과|None) 반환.
+
+    토큰은 Authorization 헤더로만 보내고 오류·로그에 넣지 않는다."""
+    body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": method,
+                       "params": params}).encode("utf-8")
+    req = Request("http://%s:%d/" % (host, port), data=body, headers={
+        "Content-Type": "application/json",
+        "Authorization": "Bearer " + token})
+    proxy = _tailnet_proxy_url()
+    opener = build_opener(
+        ProxyHandler({"http": proxy, "https": proxy}) if proxy else {},
+        _NoRedirect())
+    try:
+        with opener.open(req, timeout=timeout) as resp:
+            raw = resp.read(8_000_000)
+            try:
+                return resp.status, json.loads(raw.decode("utf-8"))
+            except ValueError:
+                return resp.status, None
+    except HTTPError as exc:
+        return exc.code, None
+    except (URLError, OSError):
+        return 0, None
+
+
+def _pc_tool_result(rpc_result):
+    """tools/call 응답 content[0].text(JSON 문자열)를 dict로 푼다."""
+    try:
+        content = rpc_result["result"]["content"]
+        if rpc_result["result"].get("isError"):
+            return None
+        return json.loads(content[0]["text"])
+    except (KeyError, IndexError, TypeError, ValueError):
+        return None
 
 
 def _fetch_bytes(url, max_bytes, timeout=15):

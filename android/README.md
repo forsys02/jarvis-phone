@@ -1,6 +1,6 @@
-# 냥손 (Nyangson) 0.11.38 — 자비스 폰 단계1
+# 냥손 (Nyangson) 0.11.44 — 자비스 폰 단계1
 
-현재 배포 APK: `docs/nyangson-0.11.38.apk` (부스터는 같은 폴더의
+현재 배포 APK: `docs/nyangson-0.11.44.apk` (부스터는 같은 폴더의
 `-booster` 접미사 별도 산출물, MANIFEST `booster_apk_url` 참조)
 
 설계: `~/workspace/proactivity/jarvis-phone-only-design-20261223.md` 단계1
@@ -169,7 +169,7 @@ MANIFEST만 신뢰하므로, 서명 안 된 MANIFEST로는 업데이트가 거�
 `MANIFEST.json` top-level의 `signed_payload_b64`(서명 대상 JSON 바이트),
 `signature_b64`, `signature_alg=RS256`, `signing_key_fingerprint`를
 고정 공개키(RSA-3072 PKCS#1 v1.5 + SHA-256, DER 지문
-`25528c1463c93d5620cc378aa59ec54338780c44fd97060206018412a1dcdb1e`)로
+`a9ebd49837083529a2bdaddec3c672ee6917ecac5452f73e147e88eae55c4a72`)로
 검증하고, payload 안 `apk_url`/`sha256`/`apk_version`만 신뢰한다.
 apk_url은 설치 주소와 같은 https 호스트만, sha256은 필수다. 검증 실패
 시 업데이트를 거부한다.

@@ -1,6 +1,6 @@
 # 냥손 자비스
 
-구성요소 버전 — APK **0.11.38** (`docs/nyangson-0.11.38.apk`) · 릴레이 **0.10.88** · 관제 공간 안내 **0.10.79** · 프로토콜 **1.0** (숫자는 따로 올린다. 원본은 `versions.json`, 전파는 `tools/sync_versions.py`)
+구성요소 버전 — APK **0.11.44** (`docs/nyangson-0.11.44.apk`) · 릴레이 **0.10.89** · 관제 공간 안내 **0.10.80** · 프로토콜 **1.0** (숫자는 따로 올린다. 원본은 `versions.json`, 전파는 `tools/sync_versions.py`)
 
 PC 없이 내 Muse와 안드로이드 핸드폰만으로, 화면 읽기·승인 후 탭·텍스트 입력·스크롤·배치를 맡기는 하이브리드 자비스입니다.
 
@@ -28,7 +28,7 @@ PC 없이 내 Muse와 안드로이드 핸드폰만으로, 화면 읽기·승인 
 
 - 저장소: https://github.com/forsys02/jarvis-phone
 - 앱 소스: `android/` · 릴레이 소스: `relay/relay.py`
-- APK 파일: `docs/nyangson-0.11.38.apk` · 버전·SHA-256 해시: `docs/MANIFEST.json`
+- APK 파일: `docs/nyangson-0.11.44.apk` · 버전·SHA-256 해시: `docs/MANIFEST.json`
 - 설치 페이지 소스: `docs/index.html`, `docs/install.html`
 
 APK 안전검사는 설치 전 처음 1회 합니다. Muse가 위 소스 위치의 앱·릴레이 코드, APK 권한, `MANIFEST.json`의 버전·해시가 설명과 맞는지 확인해 사용자에게 설명하고, 통과 후 사용자 승인을 받아 설치 안내로 넘어갑니다. 같은 버전·같은 해시인 동안에는 단계마다 검사를 처음부터 다시 하며 멈추지 않고, 버전이나 해시가 바뀌면 그때 다시 1회 검사합니다. 설명과 다르거나 확인할 수 없으면 설치하지 않고 멈춥니다.
@@ -45,7 +45,7 @@ E2E도 처음에 말해줘: 작업·결과·snapshot은 페어링 비밀 기반 
 키워드 가드 한계도 말해줘: 구매·결제 차단은 라벨 키워드+승인 카드+대상 앱 확인이라 아이콘만 있는 버튼·다른 표현·이미지 버튼까지 절대 보장하지 않아. 실행 전 대상 앱과 누를 라벨을 보여주고, 화면을 보면서 중지할 수 있게 해줘.
 재현 검증도 해줘: MANIFEST 해시, 서명, 패키지·권한을 대조하고, 가능하면 소스 재빌드본과 배포본의 dex/리소스/매니페스트 해시를 비교해줘. 전체 APK 바이트 동일성까지 보장 못 하면 그 한계만 말해줘.
 
-보안 핵심도 지켜줘: MANIFEST는 RSA-3072 서명을 공개키 DER SHA256 지문 25528c1463c93d5620cc378aa59ec54338780c44fd97060206018412a1dcdb1e 와 대조해 검증하고 해시만 믿지 마(같은 출처 변조는 해시만으로 못 막아). 내려받아 실행하는 파일은 고정 출처에서 받고 서명 검증된 MANIFEST 해시(install_sha256/bootstrap_sha256/supervisor_sha256)와 SHA-256이 일치할 때만 실행해줘, 불일치·검증 불가면 실행 금지야. 공개 health는 최소 정보만이라 관제 백엔드가 관리자 토큰으로 로컬 릴레이(127.0.0.1)를 조회하게 해줘. 관제 공간을 공유하면 페어링 발급·작업 승인 버튼이 위험하니 상시 경고하고, 공유 상태에서는 소유자만 발급·승인할 수 있게 막아줘(fail-closed). 공유 전에는 페어링 링크·QR을 제거해줘. VM 웹드라이브·page2 부스터·파일 폴더 허용·스크립트 카탈로그 실행은 핵심 설치 승인과 분리해 각각 별도 opt-in 승인 후에만 해줘. 주소 단일 원본은 상태 파일 relay-state.json이고 옛 tunnel-url.txt는 삭제해줘.
+보안 핵심도 지켜줘: MANIFEST는 RSA-3072 서명을 공개키 DER SHA256 지문 a9ebd49837083529a2bdaddec3c672ee6917ecac5452f73e147e88eae55c4a72 와 대조해 검증하고 해시만 믿지 마(같은 출처 변조는 해시만으로 못 막아). 내려받아 실행하는 파일은 고정 출처에서 받고 서명 검증된 MANIFEST 해시(install_sha256/bootstrap_sha256/supervisor_sha256)와 SHA-256이 일치할 때만 실행해줘, 불일치·검증 불가면 실행 금지야. 공개 health는 최소 정보만이라 관제 백엔드가 관리자 토큰으로 로컬 릴레이(127.0.0.1)를 조회하게 해줘. 관제 공간을 공유하면 페어링 발급·작업 승인 버튼이 위험하니 상시 경고하고, 공유 상태에서는 소유자만 발급·승인할 수 있게 막아줘(fail-closed). 공유 전에는 페어링 링크·QR을 제거해줘. VM 웹드라이브·page2 부스터·파일 폴더 허용·스크립트 카탈로그 실행은 핵심 설치 승인과 분리해 각각 별도 opt-in 승인 후에만 해줘. 주소 단일 원본은 상태 파일 relay-state.json이고 옛 tunnel-url.txt는 삭제해줘.
 1) APK 다운로드·설치 뒤에는 접근성 켜기 → 배터리 최적화 예외 → 페어링 순서로 안내해줘. 접근성 안내 순서를 지켜줘: 페어링 링크를 먼저 발급하지 말고, 접근성 켜기 → 배터리 최적화 예외 → 페어링 순서로 안내해줘. “제한된 설정”은 고장이 아니라 안드로이드 13+에서 스토어 밖 설치 앱에 뜨는 정상 절차라고 먼저 말해줘. 냥손 앱 안 마법사 버튼 순서대로 1단계 접근성에서 냥손 켜보기(제한 팝업 뜨면 정상) → 2단계 냥손 앱 정보 바로 열기에서 ⋮ → 제한된 설정 허용(지문/PIN) → 3단계 접근성 다시 열어 냥손 켜기까지 끌고 가줘. ⋮ 메뉴가 안 보이면 1단계에서 냥손 토글을 먼저 한 번 눌러보라고 말해줘. 기기별 수동 경로는 레드미/MIUI·HyperOS 설정 → 앱 → 앱 관리 → 냥손 → ⋮, 삼성 설정 → 애플리케이션 → 냥손 → ⋮ 이야. 접근성이 켜진 것을 확인한 뒤에야 페어링 링크를 발급해줘(코드 만료 방지).
    내가 막히는 화면을 말하면 그 지점부터 풀어줘.
 2) 릴레이 설치는 손으로 재구현하지 말고 소스 복제 설치 스크립트로 해줘: 고정 출처 https://forsys02.github.io/jarvis-phone/install.py 를 내려받아 서명 검증된 MANIFEST install_sha256와 SHA-256이 일치할 때만 python3 install.py 를 실행해줘(불일치·검증 불가면 실행 금지). 스크립트가 설치 지도 규격(~/jarvis-phone-relay/relay.py+run-relay.sh, ~/.config/nyangson/ 상주 파일·토큰·프록시·상태 자리) 그대로 깔고 릴레이 기동+health 버전 일치까지 확인하며, keepalive 크론 본문과 다음 단계를 JSON으로 출력하니 크론은 그 본문 그대로 등록해줘. 파일 배치를 임의로 판단하지 마. 설계도는 이해·수정용이야.
@@ -65,7 +65,7 @@ E2E도 처음에 말해줘: 작업·결과·snapshot은 페어링 비밀 기반 
 
 연결 후 첫 명령 예시는 Muse에게 “메모장 열어서 안녕 써줘”라고 말해보는 것입니다. 메모장을 여는 승인 탭과 화면 읽기로 연결을 확인한 뒤, 텍스트 입력 액션(`type`)으로 “안녕”까지 실제로 써집니다. 비밀번호 칸에는 입력하지 않습니다.
 
-직접 설치하려면 [`docs/install.html`](docs/install.html) 안내를 따라 APK([`docs/nyangson-0.11.38.apk`](docs/nyangson-0.11.38.apk), 버전·SHA-256은 [`docs/MANIFEST.json`](docs/MANIFEST.json))를 받으면 됩니다. 안드로이드 8 이상(minSdk 26) 전용입니다.
+직접 설치하려면 [`docs/install.html`](docs/install.html) 안내를 따라 APK([`docs/nyangson-0.11.44.apk`](docs/nyangson-0.11.44.apk), 버전·SHA-256은 [`docs/MANIFEST.json`](docs/MANIFEST.json))를 받으면 됩니다. 안드로이드 8 이상(minSdk 26) 전용입니다.
 
 ## 구조 — 뇌 / 관제판 / 손 / 신경
 
@@ -140,7 +140,7 @@ VM 웹드라이브(dufs)는 **기본 설치 계획·프롬프트·완료 게이�
 ## P0 보안 설계와 기존 사용자 마이그레이션
 
 - **서명 교체**: 새 릴리스 서명 키는 저장소 밖에 있고 옛 공개 키스토어는 폐기됐습니다. 옛 키스토어가 git 히스토리에 남아 있어 교체가 필수였습니다. 기존 설치본은 서명이 달라 덮어쓰기 업데이트가 안 되므로, **삭제 후 재설치 + 접근성 재활성화 + 재페어링**이 필요합니다. 릴레이 데이터·페어링 기록은 VM에 남지만 폰 토큰은 재페어링으로 새로 발급됩니다.
-- **MANIFEST 서명**: RSA-3072, 공개키 DER SHA256 지문 `25528c1463c93d5620cc378aa59ec54338780c44fd97060206018412a1dcdb1e` (README와 설치 페이지에 별도 게시). 해시만으로는 같은 출처 변조를 못 막으므로 서명 검증 후 해시를 대조합니다. 재현 빌드 검증은 `tools/verify_apk.py` + 소스 재빌드 해시 비교 절차를 따릅니다.
+- **MANIFEST 서명**: RSA-3072, 공개키 DER SHA256 지문 `a9ebd49837083529a2bdaddec3c672ee6917ecac5452f73e147e88eae55c4a72` (README와 설치 페이지에 별도 게시). 해시만으로는 같은 출처 변조를 못 막으므로 서명 검증 후 해시를 대조합니다. 재현 빌드 검증은 `tools/verify_apk.py` + 소스 재빌드 해시 비교 절차를 따릅니다.
 - **공개 health 최소화**: 공개 health는 최소 정보만 냅니다. 관제 공간은 백엔드가 관리자 토큰으로 로컬 릴레이(127.0.0.1)를 조회해야 합니다. 마이그레이션 순서는 **공간을 먼저 갱신한 뒤 릴레이가 자동업데이트**되는 순서입니다. 순서가 반대면 상태 카드가 확인 실패로 표시될 수 있습니다.
 - **E2E 봉투 암호화**: 작업·결과·snapshot은 페어링 비밀 기반 ChaCha20-Poly1305로 암호화돼 터널 구간 평문이 보이지 않습니다. 단 릴레이 VM 자체는 복호화 위치라 VM 운영자/Muse는 내용을 봅니다. 페어링 claim 응답도 일회성 비밀로 암호화됩니다.
 - **폰 쪽**: 민감 액션 확인 다이얼로그(기본 ON), 감사 로그, 연결 폐기/킬 스위치, 토큰 회전, 민감 앱(은행·인증·결제) 하드 차단, 기능별 토글이 있습니다.
@@ -239,8 +239,8 @@ Gradle 없이 수동 빌드합니다. JDK와 Android SDK(build-tools, platforms)
 ```bash
 cd android
 ./build.sh
-# 출력: ../dist/nyangson-0.11.38.apk
-#       ../docs/nyangson-0.11.38.apk 복사 (GitHub Pages에서 바로 받게)
+# 출력: ../dist/nyangson-0.11.44.apk
+#       ../docs/nyangson-0.11.44.apk 복사 (GitHub Pages에서 바로 받게)
 #       ../docs/MANIFEST.json sha256 갱신
 ```
 
@@ -253,15 +253,15 @@ cd android
 배포본을 설치하기 전에 최소한 아래를 대조합니다.
 
 ```bash
-python3 tools/verify_apk.py docs/nyangson-0.11.38.apk --manifest docs/MANIFEST.json
+python3 tools/verify_apk.py docs/nyangson-0.11.44.apk --manifest docs/MANIFEST.json
 # 소스를 다시 빌드했다면 배포본과 내용 해시 비교(서명 파일·zip 타임스탬프 제외)
-python3 tools/verify_apk.py docs/nyangson-0.11.38.apk --manifest docs/MANIFEST.json --compare dist/nyangson-0.11.38.apk
-apksigner verify --print-certs docs/nyangson-0.11.38.apk
-aapt2 dump badging docs/nyangson-0.11.38.apk
-aapt2 dump permissions docs/nyangson-0.11.38.apk
+python3 tools/verify_apk.py docs/nyangson-0.11.44.apk --manifest docs/MANIFEST.json --compare dist/nyangson-0.11.44.apk
+apksigner verify --print-certs docs/nyangson-0.11.44.apk
+aapt2 dump badging docs/nyangson-0.11.44.apk
+aapt2 dump permissions docs/nyangson-0.11.44.apk
 ```
 
-MANIFEST 서명 공개키 지문(별도 게시): RSA-3072, 공개키 DER SHA256 `25528c1463c93d5620cc378aa59ec54338780c44fd97060206018412a1dcdb1e`. 설치 페이지에도 같은 지문이 게시돼 있습니다. 해시만으로는 같은 출처에서 MANIFEST와 APK가 함께 변조된 경우를 막지 못하므로, 먼저 MANIFEST 서명을 이 지문의 공개키로 검증하고 그다음 해시를 대조하세요.
+MANIFEST 서명 공개키 지문(별도 게시): RSA-3072, 공개키 DER SHA256 `a9ebd49837083529a2bdaddec3c672ee6917ecac5452f73e147e88eae55c4a72`. 설치 페이지에도 같은 지문이 게시돼 있습니다. 해시만으로는 같은 출처에서 MANIFEST와 APK가 함께 변조된 경우를 막지 못하므로, 먼저 MANIFEST 서명을 이 지문의 공개키로 검증하고 그다음 해시를 대조하세요.
 
 재현 빌드 검증 절차: ① `tools/verify_apk.py`로 배포 APK의 MANIFEST SHA-256 일치를 확인합니다. ② 소스를 다시 빌드합니다. ③ `tools/verify_apk.py --compare`로 배포본과 재빌드본의 APK 내부 항목(dex·리소스·AndroidManifest 등) 내용 해시를 비교합니다. 서명 파일과 zip 타임스탬프 차이는 제외하므로, 전체 APK 바이트가 완전히 같은 재현 빌드까지 보장하지는 않습니다. 항목 해시가 다르면 어떤 항목이 다른지 출력하고 실패로 끝납니다.
 
@@ -276,7 +276,7 @@ MANIFEST 서명 공개키 지문(별도 게시): RSA-3072, 공개키 DER SHA256 
 
 스크립트는 파일로 주고받지 않고 GitHub에 올려 링크로 받아 쓴다. 스크립트 카탈로그 실행은 핵심 설치 승인과 분리해 별도 승인 후에만 한다. 관제 Muse는 작업 전에 [`scripts/catalog.json`](scripts/catalog.json)(https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/catalog.json)을 먼저 체크하고, 있는 스크립트는 고정 raw 링크로 내려받아 카탈로그에 고정된 sha256과 대조해 일치할 때만 쓴다(불일치·검증 불가면 실행 금지). 목록·사용법은 [`scripts/README.md`](scripts/README.md).
 
-## 기능 카탈로그 — 관제 Muse는 여기서 확인 (0.10.79)
+## 기능 카탈로그 — 관제 Muse는 여기서 확인 (0.10.80)
 
 관제 공간/Muse는 기억이나 옛 프롬프트로 기능을 추측하지 않는다. 작업 전
 관리자 토큰으로 로컬 릴레이(127.0.0.1)를 조회하면 `capabilities`에(공개 health에는 상세 없음) 실제 제공 기능이 전부 들어 있다:

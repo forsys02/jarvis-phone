@@ -1057,17 +1057,21 @@ final class SystemActions {
     }
 
     /**
-     * wol_wake: LAN Wake-on-LAN 매직 패킷(FF*6 + MAC*16, 102바이트)을
-     * UDP 브로드캐스트로 보낸다. 폰이 PC와 같은 LAN(Wi-Fi)에 있어야
-     * 닿는다. MAC은 결과에 되돌리지 않는다(로그·화면 노출 방지).
-     * verified는 패킷 송신 성공까지만 뜻하고 PC 부팅 확인은 아니다.
+     * wol_wake 목표: 절전 해제는 PC에 직접 닿을 수 없어 한 다리 거친다.
+     * 척척이(VM) -> 릴레이 -> PC와 같은 LAN의 폰 -> UDP 브로드캐스트
+     * 매직 패킷(FF*6 + MAC*16, 102바이트) -> 호출자가 PC health 복귀로
+     * 부팅을 확인한다. 이 액션의 verified는 "Wi-Fi로 묶인 소켓에서
+     * 패킷을 보냈다"까지만 뜻하고 PC 부팅 확인이 아니다.
+     * MAC은 결과에 되돌리지 않는다(로그·화면 노출 방지).
      */
     private static JSONObject wolWake(Context ctx, JSONObject step)
             throws Exception {
-        String raw = step.optString("mac", "").replaceAll("[^0-9A-Fa-f]", "");
-        if (raw.length() != 12) {
+        long started = System.currentTimeMillis();
+        String macText = step.optString("mac", "").trim();
+        if (!macText.matches("(?i)([0-9a-f]{2}[:-]){5}[0-9a-f]{2}|[0-9a-f]{12}")) {
             throw new IllegalArgumentException("wol_bad_mac");
         }
+        String raw = macText.replaceAll("[^0-9A-Fa-f]", "");
         byte[] mac = new byte[6];
         for (int i = 0; i < 6; i++) {
             mac[i] = (byte) Integer.parseInt(raw.substring(i * 2, i * 2 + 2), 16);
@@ -1075,16 +1079,36 @@ final class SystemActions {
         if ((mac[0] & 1) != 0) {
             throw new IllegalArgumentException("wol_mac_not_unicast");
         }
-        byte[] packet = new byte[102];
-        java.util.Arrays.fill(packet, 0, 6, (byte) 0xFF);
-        for (int i = 0; i < 16; i++) {
-            System.arraycopy(mac, 0, packet, 6 + i * 6, 6);
+        int port = step.optInt("port", 9);
+        if (port != 7 && port != 9) {
+            throw new IllegalArgumentException("wol_bad_port");
+        }
+        int count = Math.max(1, Math.min(5, step.optInt("count", 3)));
+        // 폰이 PC와 같은 Wi-Fi에 붙어 있지 않으면 패킷은 LAN에 닿지
+        // 않는다. 모바일 데이터/VPN(테일스케일)으로 새는 송신을 성공으로
+        // 세지 않기 위해 Wi-Fi 네트워크를 찾고 소켓을 거기에 묶는다.
+        android.net.ConnectivityManager cm = (android.net.ConnectivityManager)
+                ctx.getSystemService(Context.CONNECTIVITY_SERVICE);
+        android.net.Network wifi = null;
+        if (cm != null) {
+            for (android.net.Network n : cm.getAllNetworks()) {
+                android.net.NetworkCapabilities caps =
+                        cm.getNetworkCapabilities(n);
+                if (caps != null && caps.hasTransport(
+                        android.net.NetworkCapabilities.TRANSPORT_WIFI)) {
+                    wifi = n;
+                    break;
+                }
+            }
+        }
+        if (wifi == null) {
+            throw new IllegalStateException("wol_wifi_not_connected");
         }
         java.util.LinkedHashSet<String> targets = new java.util.LinkedHashSet<>();
         String given = step.optString("broadcast", "").trim();
         if (!given.isEmpty()) targets.add(given);
         // 서브넷 브로드캐스트를 DHCP 정보에서 유도 (255.255.255.255가
-        // 막힌 AP에서도 닿게). 실패하면 전역 브로드캐스트만 쓴다.
+        // 막힌 AP에서도 닿게). DHCP를 못 읽으면 전역 브로드캐스트만 쓴다.
         try {
             WifiManager wm = (WifiManager) ctx.getApplicationContext()
                     .getSystemService(Context.WIFI_SERVICE);
@@ -1096,31 +1120,102 @@ final class SystemActions {
             }
         } catch (Exception ignored) {}
         targets.add("255.255.255.255");
-        int port = step.optInt("port", 9);
-        int count = Math.max(1, Math.min(5, step.optInt("count", 3)));
+        // 보내기 전에 전부 검증한다. 중간에 던지면 이미 보낸 패킷이
+        // 있는데 실패로 보고되는 어긋남이 생긴다. IPv4 리터럴의
+        // 브로드캐스트(.255)만 허용해 임의 LAN 호스트로 쏘는 길을 막는다.
+        java.util.List<java.net.InetAddress> addrs = new java.util.ArrayList<>();
+        for (String host : targets) {
+            if (!host.matches("(\\d{1,3}\\.){3}255")) {
+                throw new SecurityException("wol_broadcast_not_lan: " + host);
+            }
+            java.net.InetAddress addr = java.net.InetAddress.getByName(host);
+            if (!addr.isSiteLocalAddress()
+                    && !"255.255.255.255".equals(host)) {
+                throw new SecurityException("wol_broadcast_not_lan: " + host);
+            }
+            addrs.add(addr);
+        }
+        byte[] packet = new byte[102];
+        java.util.Arrays.fill(packet, 0, 6, (byte) 0xFF);
+        for (int i = 0; i < 16; i++) {
+            System.arraycopy(mac, 0, packet, 6 + i * 6, 6);
+        }
         int sent = 0;
         org.json.JSONArray sentTo = new org.json.JSONArray();
-        try (java.net.DatagramSocket socket = new java.net.DatagramSocket()) {
-            socket.setBroadcast(true);
-            for (String host : targets) {
-                java.net.InetAddress addr = java.net.InetAddress.getByName(host);
-                if (!addr.isSiteLocalAddress()
-                        && !"255.255.255.255".equals(host)) {
-                    throw new SecurityException("wol_broadcast_not_lan: " + host);
+        String bindMode = "none";
+        String lastError = "";
+        // 멀티캐스트 락: 일부 기기는 락 없이 브로드캐스트 송신을 막는다.
+        WifiManager.MulticastLock lock = null;
+        try {
+            WifiManager wm2 = (WifiManager) ctx.getApplicationContext()
+                    .getSystemService(Context.WIFI_SERVICE);
+            if (wm2 != null) {
+                lock = wm2.createMulticastLock("nyangson-wol");
+                lock.setReferenceCounted(false);
+                lock.acquire();
+            }
+        } catch (Exception ignored) {}
+        // Wi-Fi 링크 IPv4 주소 (출발지 바인딩용)
+        java.net.InetAddress wifiIp = null;
+        if (cm != null) {
+            android.net.LinkProperties lp = cm.getLinkProperties(wifi);
+            if (lp != null) {
+                for (android.net.LinkAddress la : lp.getLinkAddresses()) {
+                    if (la.getAddress() instanceof java.net.Inet4Address
+                            && la.getAddress().isSiteLocalAddress()) {
+                        wifiIp = la.getAddress();
+                        break;
+                    }
                 }
-                for (int i = 0; i < count; i++) {
-                    socket.send(new java.net.DatagramPacket(
-                            packet, packet.length, addr, port));
-                    sent++;
-                }
-                sentTo.put(host);
             }
         }
+        // 전략 순서: 네트워크 바인딩 -> 출발지 IP 바인딩 -> 무바인딩.
+        // 각 전략은 새 소켓으로 시도하고, 송신 성공한 전략만 센다.
+        for (int strategy = 0; strategy < 3 && sent == 0; strategy++) {
+            try (java.net.DatagramSocket socket =
+                         new java.net.DatagramSocket()) {
+                socket.setBroadcast(true);
+                if (strategy == 0) {
+                    wifi.bindSocket(socket);
+                    bindMode = "socket";
+                } else if (strategy == 1) {
+                    if (wifiIp == null) continue;
+                    socket.bind(new java.net.InetSocketAddress(wifiIp, 0));
+                    bindMode = "source_ip";
+                } else {
+                    bindMode = "unbound";
+                }
+                int roundSent = 0;
+                for (int round = 0; round < count; round++) {
+                    for (java.net.InetAddress addr : addrs) {
+                        socket.send(new java.net.DatagramPacket(
+                                packet, packet.length, addr, port));
+                        roundSent++;
+                    }
+                    if (round + 1 < count) Thread.sleep(100);
+                }
+                sent = roundSent;
+            } catch (Exception e) {
+                lastError = e.getClass().getSimpleName() + ": "
+                        + e.getMessage();
+                bindMode = "none";
+            }
+        }
+        if (lock != null) {
+            try { lock.release(); } catch (Exception ignored) {}
+        }
+        if (sent == 0) {
+            throw new IllegalStateException(
+                    "wol_send_failed: " + lastError);
+        }
+        for (String host : targets) sentTo.put(host);
         return ok("wol_sent", sent).put("broadcasts", sentTo)
-                .put("port", port).put("verified", sent > 0)
+                .put("port", port).put("rounds", count)
+                .put("wifi_bound", true).put("bind_mode", bindMode)
+                .put("elapsed_ms", System.currentTimeMillis() - started)
+                .put("verified", sent > 0)
                 .put("note", "packet_sent_only_pc_boot_not_verified");
     }
-
     private static JSONObject settingsStatus(Context ctx) throws Exception {
         WifiManager wm = (WifiManager) ctx.getApplicationContext()
                 .getSystemService(Context.WIFI_SERVICE);

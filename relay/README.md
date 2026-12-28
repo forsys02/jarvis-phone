@@ -2,7 +2,7 @@
 
 기능 카탈로그: 관리자 토큰 Bearer로 조회한 `GET /health`의 `capabilities`에 화면/시스템/루틴/page2 부스터 액션·payload·제한·속도 규칙·가드·미지원이 전부 들어 있다. 관제 Muse는 작업 전 이걸 읽는다.
 
-현재 릴레이 버전 — 릴레이 **0.10.88** · 관제 공간 안내 **0.10.79** · 프로토콜 **1.0** (`versions.json` 원본, `tools/sync_versions.py` 전파. health로 공간 업데이트 버튼에 제공)
+현재 릴레이 버전 — 릴레이 **0.10.89** · 관제 공간 안내 **0.10.80** · 프로토콜 **1.0** (`versions.json` 원본, `tools/sync_versions.py` 전파. health로 공간 업데이트 버튼에 제공)
 
 Muse ↔ 폰(APK) 사이 작업 큐. 폰이 밖으로 폴링하는 아웃바운드 방식이라
 폰에 인바운드 포트를 열지 않는다. Python 표준 라이브러리만 쓴다.
@@ -118,7 +118,7 @@ MANIFEST.json은 RSA-3072 PKCS#1 v1.5 + SHA-256(RS256)으로 서명된다.
 top-level 필드는 하위호환으로 유지하고 `signed_payload_b64`,
 `signature_b64`, `signature_alg: "RS256"`,
 `signing_key_fingerprint`(공개키 DER SHA256 지문
-`25528c1463c93d5620cc378aa59ec54338780c44fd97060206018412a1dcdb1e`)를
+`a9ebd49837083529a2bdaddec3c672ee6917ecac5452f73e147e88eae55c4a72`)를
 추가한다. 서명 대상 payload는 top-level에서 서명 계열 필드
 (`signature`/`signature_b64`/`signed_payload_b64`)를 뺀 전체를
 `sort_keys`, `separators=(",", ":")`, `ensure_ascii=False`로

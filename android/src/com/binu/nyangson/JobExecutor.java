@@ -635,9 +635,14 @@ final class JobExecutor {
                 step.put("action", action);
                 break;
             case "wol_wake": {
-                String mac = payload.optString("mac", "");
-                if (mac.replaceAll("[^0-9A-Fa-f]", "").length() != 12) {
+                String mac = payload.optString("mac", "").trim();
+                if (!mac.matches("(?i)([0-9a-f]{2}[:-]){5}[0-9a-f]{2}|[0-9a-f]{12}")) {
                     throw new IllegalArgumentException("wol_bad_mac");
+                }
+                String broadcast = payload.optString("broadcast", "").trim();
+                if (!broadcast.isEmpty()
+                        && !broadcast.matches("(\\d{1,3}\\.){3}255")) {
+                    throw new IllegalArgumentException("wol_bad_broadcast");
                 }
                 int port = payload.optInt("port", 9);
                 if (port != 7 && port != 9) {
@@ -645,7 +650,7 @@ final class JobExecutor {
                 }
                 step.put("action", action);
                 step.put("mac", mac);
-                step.put("broadcast", payload.optString("broadcast", ""));
+                step.put("broadcast", broadcast);
                 step.put("port", port);
                 step.put("count", Math.max(1, Math.min(5,
                         payload.optInt("count", 3))));

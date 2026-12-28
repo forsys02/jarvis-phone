@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.binu.nyangson"
-    android:versionCode="77"
-    android:versionName="0.11.39">
+    android:versionCode="82"
+    android:versionName="0.11.44">
 
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35" />
 
@@ -33,6 +33,11 @@
     <uses-permission android:name="android.permission.WRITE_SETTINGS" />
     <uses-permission android:name="android.permission.FLASHLIGHT" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- wol_wake: Wi-Fi 네트워크에 소켓을 묶어 LAN 브로드캐스트로만 쏜다.
+         없으면 bindSocket가 EPERM으로 막힌다(0.11.39 실측). -->
+    <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.NEARBY_WIFI_DEVICES"
+        android:usesPermissionFlags="neverForLocation" />
     <!-- page2 부스터 권한(CHANGE_WIFI_MULTICAST_STATE/WRITE_SECURE_SETTINGS)은
          기본 빌드에 넣지 않는다. 부스터 빌드 매니페스트를 build.sh가 생성한다. -->
     <!-- 고정 주소에서 새 APK를 가져와 설치 화면 열기 (설치 확인은 본인) -->
