@@ -873,7 +873,7 @@ fn https_serve(cfg: Config) {
         Ok(v) => v,
         Err(e) => { eprintln!("[pc-nyangson] HTTPS 인증서 실패: {}", e); return; }
     };
-    let certs: Vec<_> = match rustls_pemfile::certs(&mut cert_pem.as_bytes()).collect::<Result<_, _>>() {
+    let certs: Vec<rustls::pki_types::CertificateDer<'static>> = match rustls_pemfile::certs(&mut cert_pem.as_bytes()).collect::<Result<Vec<_>, _>>() {
         Ok(v) if !v.is_empty() => v,
         _ => { eprintln!("[pc-nyangson] HTTPS 인증서 파싱 실패"); return; }
     };
