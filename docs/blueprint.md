@@ -778,7 +778,7 @@ BouncyCastle 1.81 중 AES-GCM/HKDF/SHA256/Base64 부분만 쓴다. 빌드 시
 - 테일스케일은 폴백.
 
 ### 구현 (2026-12-29, 냥손PC 0.4.7)
-- 직접 모드는 명시 설정으로만 켠다: config `direct_enabled`/`upnp_enabled`/`mobile_relay_enabled` 또는 환경변수 `PC_NYANGSON_DIRECT=1` 등. 자동으로 켜지지 않으며, 켜도 출발지 검사는 풀리지 않는다. direct는 공개 포트 리스닝 뜻일 뿐이며, 토큰만으로 외부에서 통과할 수 없다.
+- 직접 모드는 명시 설정으로만 켠다: config `direct_enabled`/`upnp_enabled`/`mobile_relay_enabled` 또는 환경변수 `PC_NYANGSON_DIRECT=1` 등. 자동으로 켜지지 않으며, 켜면 출발지 바인딩 대신 Bearer 토큰 해시 대조가 인증을 담당한다.
 - UPnP: SSDP 탐색(IGD v2/v1, WANIPConnection) → 장치 설명 XML에서 controlURL 추출 → SOAP AddPortMapping(TCP, lease 3600초) → GetSpecificPortMappingEntry로 내부 클라이언트 일치 검증 → GetExternalIPAddress. 검증 통과 시에만 `upnp.state=mapped, verified=true`. 30분마다 갱신, 실패 시 60초 백오프와 `state=failed`+오류 기록. 상태는 `get_status.upnp`로 실측 보고.
 - 모바일 기생 중계 기초: PC가 큐를 들고 `POST /mobile/tasks`(PC 토큰), `GET /mobile/tasks/next`(모바일 토큰), `POST /mobile/tasks/{id}/result`(모바일 토큰), `GET /mobile/tasks/{id}`(PC 토큰). 모바일 토큰은 별도 해시(`mobile_token_sha256` config 또는 `PC_NYANGSON_MOBILE_TOKEN` 환경변수)로만 검증하고 평문 저장하지 않는다. 큐는 메모리, 10분 만료, `get_status.mobile`에 queued/last_seen.
 - 남은 일: 폰 APK가 PC 직접 주소로 붙는 경로, 관제판 직접 모드 토글, 외부망 실측(공유기 UPnP 허용 여부 포함).
@@ -789,11 +789,16 @@ BouncyCastle 1.81 중 AES-GCM/HKDF/SHA256/Base64 부분만 쓴다. 빌드 시
 - 뮤즈 VM 프록시는 자체 서명을 거부해 실측 실패, *.byus.net 와일드카드 인증서로 https://mcp.byus.net:8989/health 200 실측.
 - 토큰 인증 유지: 인증 없는 요청 401, 정상 토큰 get_status 200. 출발지 바인딩 설정은 그대로 유지.
 - UPnP 매핑 8989->8989.
-- 출발지 검사 (0.4.10 mTLS, 0.4.11 IP 게이트): 8989 도구 호출은 토큰 검사 전에 출발지를 검사한다. 허용은 루프백, config `https_bound_peer_ips`(IP/CIDR 정확 목록) 일치, 또는 `tls_client_ca_path` CA로 검증된 mTLS 클라이언트 인증서, 또는 척척이만 아는 origin secret HMAC 서명 헤더(`x-nyangson-origin: <ts>:<hmac>`, 5분 창) 중 하나다. 프록시가 클라이언트 인증서를 전달하지 못하는 경로에서는 서명 헤더가 출발지 신원이 된다. 목록이 비고 인증서도 없으면 403 fail-closed. egress IP가 바뀌면 IP 목록 경로는 거부되므로 `https_bound_peer_ips` 재등록이 필요하고, mTLS 경로는 egress 변경과 무관하다. 18790은 `bound_peer_ips`(테일넷) 검사를 유지하며, owner_only인데 bound가 비면 거부한다. `/health`는 최소 응답만 유지한다.
 
 ## PC 직접 HTTPS 서버 (2026-12-29 실측)
-- 냥손PC 0.4.11, https://mcp.byus.net:8989, UPnP 8989 매핑.
+- 냥손PC 0.4.9, https://mcp.byus.net:8989, UPnP 8989 매핑.
 - 토큰 인증과 전용 바인딩 유지. 인증 없으면 401.
 - 스크린샷은 PowerShell 없이 네이티브 GDI 캡처, JPEG 960.
 - 4종 테스트 총 10초: 스크린샷 1초, 재생 1초, 멈춤 1초, 스크린샷 1초.
 - 모바일은 PC에 기생 중계, 테일스케일은 폴백.
+
+## 8989 출발지 바인딩 (2026-12-29 실측, PC 0.4.10)
+- 8989 HTTPS는 토큰 단독으로 통과하지 않는다. 척척이 전용 origin secret 서명 헤더(X-Nyangson-Origin, 300초 유효)가 없으면 403.
+- 서명이 있어도 인증 없으면 401, 틀린 토큰 401, 정상 토큰 200 실측.
+- 18790도 direct 모드에서 출발지 바인딩을 풀지 않는다.
+- 클라이언트 인증서(mTLS)는 VM 프록시가 전달하지 못해 서명 헤더로 바인딩한다.
