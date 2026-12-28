@@ -203,7 +203,7 @@ E2E도 처음에 말해줘: 작업·결과·snapshot은 페어링 비밀 기반 
   </div>
 
   <div class="card">
-    <a id="installBtn" class="big-btn" href="nyangson-0.11.44.apk">냥손 설치하기 (APK 다운로드)</a>
+    <a id="installBtn" class="big-btn" href="https://github.com/forsys02/jarvis-phone/issues/5">냥손 설치하기 (소스 빌드 안내)</a><p class="meta">APK·exe 바이너리는 내부 배포입니다. 소스에서 자기 서명키로 빌드하고, 서명키를 반드시 외부 백업하세요. 키를 잃으면 덮어쓰기 업그레이드가 안 됩니다.</p>
     <p class="meta" id="manifestMeta">버전 정보를 불러오는 중…</p>
     <p class="meta">자세한 단계 안내는 <a href="install.html">설치 안내 페이지</a>를 보세요.</p>
   </div>
@@ -278,7 +278,7 @@ E2E도 처음에 말해줘: 작업·결과·snapshot은 페어링 비밀 기반 
   });
   // MANIFEST.json의 apk_url을 설치 버튼에 반영 (실패하면 상대경로 기본값 유지)
   fetch('MANIFEST.json').then(r => r.json()).then(m => {
-    if (m.apk_url) document.getElementById('installBtn').href = m.apk_url;
+    if (m.apk_url && m.apk_url.startsWith('http')) document.getElementById('installBtn').href = m.apk_url;
     var meta = 'APK 버전 ' + (m.apk_version || m.version || '?') + ' · 릴레이 ' + (m.relay_version || '?') + ' · 관제 안내 ' + (m.space_version || '?') + ' · 냥손PC ' + (m.pc_exe_version || '?') + ' · 프로토콜 ' + (m.protocol_version || '?');
     document.querySelectorAll('[data-manifest-version]').forEach(function(el){
       var v=m[el.getAttribute('data-manifest-version')]; if(v) el.textContent=v;
