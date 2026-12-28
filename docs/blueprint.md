@@ -782,3 +782,10 @@ BouncyCastle 1.81 중 AES-GCM/HKDF/SHA256/Base64 부분만 쓴다. 빌드 시
 - UPnP: SSDP 탐색(IGD v2/v1, WANIPConnection) → 장치 설명 XML에서 controlURL 추출 → SOAP AddPortMapping(TCP, lease 3600초) → GetSpecificPortMappingEntry로 내부 클라이언트 일치 검증 → GetExternalIPAddress. 검증 통과 시에만 `upnp.state=mapped, verified=true`. 30분마다 갱신, 실패 시 60초 백오프와 `state=failed`+오류 기록. 상태는 `get_status.upnp`로 실측 보고.
 - 모바일 기생 중계 기초: PC가 큐를 들고 `POST /mobile/tasks`(PC 토큰), `GET /mobile/tasks/next`(모바일 토큰), `POST /mobile/tasks/{id}/result`(모바일 토큰), `GET /mobile/tasks/{id}`(PC 토큰). 모바일 토큰은 별도 해시(`mobile_token_sha256` config 또는 `PC_NYANGSON_MOBILE_TOKEN` 환경변수)로만 검증하고 평문 저장하지 않는다. 큐는 메모리, 10분 만료, `get_status.mobile`에 queued/last_seen.
 - 남은 일: 폰 APK가 PC 직접 주소로 붙는 경로, 관제판 직접 모드 토글, 외부망 실측(공유기 UPnP 허용 여부 포함).
+
+
+## 냥손PC HTTPS 8989 (2026-12-29)
+- exe가 8989 포트에서 TLS 서버를 연다. 자체 서명 인증서 자동 생성(config 폴더 보관), 실제 인증서 경로(tls_cert_path/tls_key_path) 지정 시 우선 사용.
+- 뮤즈 VM 프록시는 자체 서명을 거부해 실측 실패, *.byus.net 와일드카드 인증서로 https://mcp.byus.net:8989/health 200 실측.
+- 토큰 인증 유지: 인증 없는 요청 401, 정상 토큰 get_status 200. 출발지 바인딩 설정은 그대로 유지.
+- UPnP 매핑 8989->8989.
