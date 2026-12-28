@@ -4687,7 +4687,7 @@ box-shadow:0 8px 22px var(--accent-glow),inset 0 1px 0 rgba(255,255,255,.45)}
 <details style="margin-top:14px;border-top:1px solid var(--border);padding-top:12px"><summary style="cursor:pointer"><b>새로 설치·재설치할 때만</b> — 냥손PC exe 받기</summary>
 <div class="muted">exe를 받아 PC에서 실행하면 바로 활성화되고 토큰이 클립보드에 복사돼요. 위 토큰 등록 칸에 한 번 붙여넣으면 연결이 끝나요(1시간 안에 실행, 공유 금지). 처음 설치하면 바탕화면에 냥손PC 바로가기가 생기고 트레이에 상주해요.</div>
 <div class="row" style="margin-top:8px"><button class="primary" id="pcExePersonalized" type="button">냥손PC exe 받기</button></div>
-<div class="muted" id="pcMsg" style="margin-top:8px">네트워크는 테일스케일 전용으로 고정돼요. 고르는 메뉴는 없어요 — LAN으로는 안 열리고, 출발지는 소유자 Muse 테일넷 주소로 자동 고정돼 토큰이 새도 다른 기기·다른 Muse는 못 써요. 실행 뒤 토큰을 위 등록 칸에 한 번 붙여넣으면 연결이 끝나요.</div>
+<div class="muted" id="pcMsg" style="margin-top:8px">PC는 릴레이에 SSE로 붙어요. PC 포트는 열지 않고, 같은 네트워크가 아니어도 명령이 닿아요. 트레이 아이콘이 녹색이면 릴레이 연결됨, 주황색이면 끊김이에요. 실행 뒤 토큰을 위 등록 칸에 한 번 붙여넣으면 연결이 끝나요.</div>
 </details></section>
 <div class="section-head"><h2>🐾 공통</h2><div class="muted">냥손mobile·냥손PC 둘 다에 걸리는 관리와 설치 주소예요.</div></div>
 <section class="card t-purple"><h2><span class="ic purple">🛠</span>관리</h2>
