@@ -710,6 +710,7 @@ fn handle_rpc(cfg: &Config, req: &Value, peer: &str) -> Value {
 /// 실제 열린 포트는 runtime.json에 기록해 공간 앱·뮤즈가 읽어갈 수 있게 한다.
 const PORT_CANDIDATES: [u16; 3] = [18790, 18791, 18792];
 
+static SEEN_IDS: std::sync::Mutex<Option<std::collections::HashSet<String>>> = std::sync::Mutex::new(None);
 fn relay_poll_loop(cfg: Config) {
     // 모바일처럼 릴레이에 붙는다: PC가 먼저 나가서 명령을 받아온다.
     // 같은 네트워크가 아니어도 되고, PC 포트를 열지 않는다.
@@ -731,10 +732,17 @@ fn relay_poll_loop(cfg: Config) {
                         let id = task.get("id").and_then(|x| x.as_str()).unwrap_or("").to_string();
                         let tool = task.get("tool").and_then(|x| x.as_str()).unwrap_or("").to_string();
                         let args = task.get("arguments").cloned().unwrap_or(json!({}));
-                        let result = match call_tool(&cfg, &tool, &args) {
+                        let dup = {
+                            let mut g = SEEN_IDS.lock().unwrap();
+                            let set = g.get_or_insert_with(Default::default);
+                            !set.insert(id.clone())
+                        };
+                        let result = if dup {
+                            json!({"ok": true, "result": {"duplicate": true, "id": id}})
+                        } else { match call_tool(&cfg, &tool, &args) {
                             Ok(r) => json!({"ok": true, "result": r}),
                             Err(e) => json!({"ok": false, "error": e}),
-                        };
+                        } };
                         let _ = ureq::post(&format!("{}/pc/result", relay))
                             .set("Authorization", &format!("Bearer {}", token))
                             .send_json(json!({"id": id, "result": result}));
