@@ -1250,9 +1250,9 @@ fn pc_action(action: &str) -> Result<Value, String> {
 /// 화면 스크린샷: PowerShell로 캡처해 PNG base64 반환
 #[cfg(windows)]
 fn screenshot() -> Result<Value, String> {
-    let path = std::env::temp_dir().join("nyangsonpc-shot.png");
+    let path = std::env::temp_dir().join("nyangsonpc-shot.jpg");
     let script = format!(
-        "Add-Type -AssemblyName System.Windows.Forms,System.Drawing;          $b=[System.Windows.Forms.SystemInformation]::VirtualScreen;          $bmp=New-Object System.Drawing.Bitmap($b.Width,$b.Height);          $g=[System.Drawing.Graphics]::FromImage($bmp);          $g.CopyFromScreen($b.Location,[System.Drawing.Point]::Empty,$b.Size);          $bmp.Save('{}',[System.Drawing.Imaging.ImageFormat]::Png)",
+        "Add-Type -AssemblyName System.Windows.Forms,System.Drawing;          $b=[System.Windows.Forms.SystemInformation]::VirtualScreen;          $bmp=New-Object System.Drawing.Bitmap($b.Width,$b.Height);          $g=[System.Drawing.Graphics]::FromImage($bmp);          $g.CopyFromScreen($b.Location,[System.Drawing.Point]::Empty,$b.Size);          $w=1280; $h=[int]($b.Height*$w/$b.Width); $small=New-Object System.Drawing.Bitmap($bmp,$w,$h); $enc=[System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders()|Where-Object{$_.MimeType -eq 'image/jpeg'}; $ep=New-Object System.Drawing.Imaging.EncoderParameters(1); $ep.Param[0]=New-Object System.Drawing.Imaging.EncoderParameter([System.Drawing.Imaging.Encoder]::Quality,[long]70); $small.Save('{}',$enc,$ep)",
         path.display());
     let out = { let mut c = Command::new("powershell"); c.args(["-NoProfile", "-Command", &script]); no_window(&mut c);
         c.output().map_err(|e| e.to_string())? };
@@ -1260,7 +1260,7 @@ fn screenshot() -> Result<Value, String> {
         return Err(String::from_utf8_lossy(&out.stderr).to_string());
     }
     let bytes = fs::read(&path).map_err(|e| e.to_string())?;
-    Ok(json!({"png_base64": base64_encode(&bytes), "bytes": bytes.len()}))
+    Ok(json!({"jpeg_base64": base64_encode(&bytes), "bytes": bytes.len(), "width": 1280}))
 }
 
 #[cfg(not(windows))]
