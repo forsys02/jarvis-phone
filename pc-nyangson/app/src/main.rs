@@ -518,9 +518,9 @@ fn health_allowed(ip: &std::net::IpAddr, allow_lan: bool, bound: &[String]) -> b
 /// 직접 서버 모드 출발지 판정. direct를 명시로 켰을 때만 공인 IP를
 /// 허용하고, 실제 인증은 Bearer 토큰 해시 대조가 담당한다.
 fn peer_allowed_direct(ip: &std::net::IpAddr, allow_lan: bool, bound: &[String], direct: bool) -> bool {
-    if direct { return true; }
-    let _ = ip;
-    peer_allowed(ip, allow_lan, bound)
+    // direct 모드여도 출발지 바인딩은 풀지 않는다. 토큰만으로 통과 금지.
+    let _ = direct;
+    ip.is_loopback() || peer_allowed(ip, allow_lan, bound)
 }
 
 const MANUAL_VERSION: &str = "2026-12-28.1";
@@ -899,8 +899,32 @@ fn https_serve(cfg: Config) {
         Ok(Some(k)) => k,
         _ => { eprintln!("[pc-nyangson] HTTPS 개인키 파싱 실패"); return; }
     };
-    let tls_cfg = match rustls::ServerConfig::builder()
-        .with_no_client_auth().with_single_cert(certs, key) {
+    // 출발지 바인딩: config의 tls_client_ca_path가 있으면 그 CA로 서명된
+    // 클라이언트 인증서(척척이 전용)를 가진 출발지만 TLS가 성립한다.
+    // 토큰만으로는 외부에서 통과할 수 없다.
+    let client_ca = std::env::var("PC_NYANGSON_TLS_CLIENT_CA").ok().or_else(|| {
+        let cfg_text = fs::read_to_string(config_dir().join("config.json")).unwrap_or_default();
+        let cfg_v: Value = serde_json::from_str(&cfg_text).unwrap_or(json!({}));
+        cfg_v.get("tls_client_ca_path").and_then(|v| v.as_str()).map(|v| v.to_string())
+    });
+    let builder = rustls::ServerConfig::builder();
+    let builder = match client_ca.and_then(|path| fs::read_to_string(path).ok()) {
+        Some(ca_pem) => {
+            let mut roots = rustls::RootCertStore::empty();
+            let mut ok = false;
+            for cert in rustls_pemfile::certs(&mut ca_pem.as_bytes()).flatten() {
+                if roots.add(cert).is_ok() { ok = true; }
+            }
+            if ok {
+                match rustls::server::WebPkiClientVerifier::builder(std::sync::Arc::new(roots)).build() {
+                    Ok(verifier) => { println!("[pc-nyangson] HTTPS 출발지 바인딩: 클라이언트 인증서 필수"); builder.with_client_cert_verifier(verifier) }
+                    Err(e) => { eprintln!("[pc-nyangson] 클라이언트 인증 설정 실패: {}", e); return; }
+                }
+            } else { eprintln!("[pc-nyangson] 클라이언트 CA 파싱 실패"); return; }
+        }
+        None => builder.with_no_client_auth(),
+    };
+    let tls_cfg = match builder.with_single_cert(certs, key) {
         Ok(v) => std::sync::Arc::new(v),
         Err(e) => { eprintln!("[pc-nyangson] HTTPS 설정 실패: {}", e); return; }
     };
@@ -1021,7 +1045,7 @@ fn serve(cfg: Config) {
         let peer = req.remote_addr().map(|a| a.ip());
         let peer_str = peer.map(|ip| ip.to_string()).unwrap_or_else(|| "unknown".into());
         if req.url() == "/health" {
-            if cfg.direct_enabled || peer.map(|ip| health_allowed(&ip, ALLOW_LAN.load(Ordering::Relaxed), &cfg.bound_peer_ips)).unwrap_or(false) {
+            if peer.map(|ip| health_allowed(&ip, ALLOW_LAN.load(Ordering::Relaxed), &cfg.bound_peer_ips)).unwrap_or(false) {
                 let _ = req.respond(tiny_http::Response::from_string("{\"ok\":true}"));
             } else {
                 audit(&cfg, "peer", &format!("peer={} health_forbidden", peer_str), false);
