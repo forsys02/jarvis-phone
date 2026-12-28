@@ -85,6 +85,7 @@ final class SystemActions {
             case "settings_status": return settingsStatus(ctx);
             case "screen_off": return screenOff(ctx);
             case "wol_wake": return wolWake(ctx, step);
+            case "http_post": return httpPost(ctx, step);
             // 눈귀손 귀·입: 소리 재생(뮤즈 음성/TTS)·듣기(마이크)·정지
             case "audio_play": case "audio_listen": case "audio_stop":
             case "camera_capture":
@@ -100,6 +101,66 @@ final class SystemActions {
      * 활성 세션이 없으면 재생 계열은 아무 일도 없을 수 있어
      * music_active 전/후와 verified로 정직하게 보고한다.
      */
+
+    /** http_post: 폰에서 사설망(테일넷/LAN) 주소로 POST. 릴레이로 폰까지 와서
+     * 폰 테일스케일로 PC에 닿는 우회 경로용. 공개 주소는 막는다. */
+    private static JSONObject httpPost(Context ctx, JSONObject step) throws Exception {
+        String url = step.optString("url", "");
+        java.net.URL u = new java.net.URL(url);
+        String host = u.getHost();
+        if (!"http".equals(u.getProtocol()) || !isPrivateHost(host))
+            throw new SecurityException("http_post_private_only: " + host);
+        int port = u.getPort() > 0 ? u.getPort() : 80;
+        String path = u.getPath().isEmpty() ? "/" : u.getPath();
+        byte[] body = step.optString("body", "").getBytes("UTF-8");
+        int timeout = step.optInt("timeout_ms", 15000);
+        long t0 = System.currentTimeMillis();
+        StringBuilder req = new StringBuilder();
+        req.append("POST ").append(path).append(" HTTP/1.1\r\n");
+        req.append("Host: ").append(host).append(":").append(port).append("\r\n");
+        req.append("Content-Length: ").append(body.length).append("\r\n");
+        req.append("Connection: close\r\n");
+        JSONObject headers = step.optJSONObject("headers");
+        if (headers != null) {
+            java.util.Iterator<String> keys = headers.keys();
+            while (keys.hasNext()) { String k = keys.next();
+                req.append(k).append(": ").append(headers.optString(k, "")).append("\r\n"); }
+        }
+        req.append("\r\n");
+        String raw;
+        try (java.net.Socket s = new java.net.Socket()) {
+            s.connect(new java.net.InetSocketAddress(host, port), timeout);
+            s.setSoTimeout(timeout);
+            java.io.OutputStream os = s.getOutputStream();
+            os.write(req.toString().getBytes("UTF-8")); os.write(body); os.flush();
+            java.io.ByteArrayOutputStream buf = new java.io.ByteArrayOutputStream();
+            byte[] chunk = new byte[8192]; int n;
+            java.io.InputStream in = s.getInputStream();
+            while ((n = in.read(chunk)) > 0 && buf.size() < 2000000) buf.write(chunk, 0, n);
+            raw = new String(buf.toByteArray(), "UTF-8");
+        }
+        int code = 0; String text = raw;
+        int sp = raw.indexOf(' ');
+        if (sp > 0) try { code = Integer.parseInt(raw.substring(sp + 1, sp + 4)); } catch (Exception e) {}
+        int split = raw.indexOf("\r\n\r\n");
+        if (split >= 0) text = raw.substring(split + 4);
+        JSONObject out = new JSONObject();
+        out.put("http_status", code);
+        out.put("body", text);
+        out.put("elapsed_ms", System.currentTimeMillis() - t0);
+        out.put("via", "phone_tailscale");
+        return out;
+    }
+    private static boolean isPrivateHost(String host) {
+        try {
+            String[] p = host.split("\\.");
+            if (p.length != 4) return false;
+            int a = Integer.parseInt(p[0]), b = Integer.parseInt(p[1]);
+            return a == 10 || a == 192 && b == 168 || a == 172 && b >= 16 && b <= 31
+                || a == 100 && b >= 64 && b <= 127;
+        } catch (Exception e) { return false; }
+    }
+
     private static JSONObject mediaKey(Context ctx, String action)
             throws Exception {
         AudioManager am = ctx.getSystemService(AudioManager.class);

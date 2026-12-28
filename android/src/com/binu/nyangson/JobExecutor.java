@@ -656,6 +656,16 @@ final class JobExecutor {
                         payload.optInt("count", 3))));
                 break;
             }
+            case "http_post": {
+                step.put("action", action);
+                step.put("url", payload.optString("url", ""));
+                step.put("body", payload.optString("body", ""));
+                JSONObject hdrs = payload.optJSONObject("headers");
+                if (hdrs != null) step.put("headers", hdrs);
+                step.put("timeout_ms", Math.max(1000, Math.min(60000,
+                        payload.optInt("timeout_ms", 15000))));
+                break;
+            }
             case "screenshot": {
                 int maxWidth = payload.optInt("max_width", 720);
                 int quality = payload.optInt("quality", 70);
@@ -1349,7 +1359,7 @@ final class JobExecutor {
             case "media_volume_mute": case "media_shuffle_all":
             case "youtube_play": case "dnd_on": case "dnd_off":
             case "screenshot": case "audio_play": case "audio_listen":
-            case "audio_stop": case "camera_capture": case "screen_off": case "wol_wake":
+            case "audio_stop": case "camera_capture": case "screen_off": case "wol_wake": case "http_post":
             case "search_text": case "tap_best": case "scroll_find_tap":
             case "scroll_find": case "scroll_find_toggle":
                 return 0;
@@ -1488,7 +1498,7 @@ final class JobExecutor {
             case "location_on": case "location_off":
             case "mobile_data_on": case "mobile_data_off":
             case "hotspot_on": case "hotspot_off":
-            case "settings_open": case "settings_status": case "screen_off": case "wol_wake":
+            case "settings_open": case "settings_status": case "screen_off": case "wol_wake": case "http_post":
             case "audio_play": case "audio_listen": case "audio_stop":
             case "camera_capture":
                 return true;

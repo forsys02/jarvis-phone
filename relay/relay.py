@@ -1108,7 +1108,7 @@ ALLOWED_ACTIONS = {"snapshot", "tap", "type", "search", "tap_best", "pick_and_ta
                    "brightness_auto_on", "brightness_auto_off",
                    "airplane_on", "airplane_off", "location_on", "location_off",
                    "mobile_data_on", "mobile_data_off", "hotspot_on",
-                   "hotspot_off", "settings_open", "settings_status", "screen_off", "wol_wake",
+                   "hotspot_off", "settings_open", "settings_status", "screen_off", "wol_wake", "http_post",
                    # 눈귀손: 캡쳐(눈)·소리 재생/듣기/정지(귀·입)
                    "screenshot", "audio_play", "audio_listen", "audio_stop", "camera_capture",
                    "label_cache_get", "label_cache_put",
