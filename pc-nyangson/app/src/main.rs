@@ -890,7 +890,7 @@ fn tray_and_serve(cfg: Config) {
     // 16x16 단색 아이콘 (RGBA)
     let rgba: Vec<u8> = (0..16 * 16).flat_map(|_| [0xE8u8, 0x8B, 0x3A, 0xFF]).collect();
     let icon = Icon::from_rgba(rgba, 16, 16).expect("icon");
-    let _tray = TrayIconBuilder::new()
+    let tray = TrayIconBuilder::new()
         .with_menu(Box::new(menu))
         .with_tooltip("냥손PC")
         .with_icon(icon)
@@ -907,8 +907,14 @@ fn tray_and_serve(cfg: Config) {
     let _ = event_loop.run(move |_event, elwt| {
         elwt.set_control_flow(ControlFlow::WaitUntil(
             std::time::Instant::now() + std::time::Duration::from_secs(2)));
-        relay_item.set_text(if RELAY_CONNECTED.load(Ordering::Relaxed) {
+        let connected = RELAY_CONNECTED.load(Ordering::Relaxed);
+        relay_item.set_text(if connected {
             "릴레이 ● 연결됨 (SSE)" } else { "릴레이 ○ 끊김" });
+        let rgba: Vec<u8> = (0..16 * 16).flat_map(|_| if connected {
+            [0x2Eu8, 0xCC, 0x71, 0xFF] } else { [0xE8u8, 0x8B, 0x3A, 0xFF] }).collect();
+        if let Ok(icon) = Icon::from_rgba(rgba, 16, 16) {
+            let _ = tray.set_icon(Some(icon));
+        }
         if let Ok(ev) = MenuEvent::receiver().try_recv() {
             if ev.id == pause_id {
                 let now_paused = !PAUSED.load(Ordering::Relaxed);
