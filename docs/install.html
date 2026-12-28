@@ -303,7 +303,7 @@ E2E도 처음에 말해줘: 작업·결과·snapshot은 페어링 비밀 기반 
     if (m.sha256) meta += ' · SHA-256 ' + m.sha256;
     document.getElementById('manifestMeta').textContent = meta;
   }).catch(() => {
-    document.getElementById('manifestMeta').textContent = 'APK 버전 0.11.45';
+    document.getElementById('manifestMeta').textContent = 'APK 버전 0.11.46';
   });
   document.getElementById('copyBtn').addEventListener('click', function () {
     copyText(document.getElementById('promptText').textContent.trim(),this,'복사됐어요 ✓ Muse 채팅에 붙여넣으세요');

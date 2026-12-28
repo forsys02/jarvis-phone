@@ -2,7 +2,7 @@
 
 
 > 배포 방식 (2026-12-28): APK·exe 바이너리는 내부 배포이며 GitHub에 올리지 않는다. GitHub에는 현재 소스 코드와 설계도만 반영한다. 새 설치자는 소스에서 자기 서명키로 빌드하고, 서명키를 백업한다. 공개 MANIFEST는 소스·릴레이 버전과 스크립트 해시 기준이며, 내부 APK 해시는 공개 다운로드 보장이 아니다.
-구성요소 버전 — APK **0.11.45** · 릴레이 **0.10.89** · 관제 공간 안내 **0.10.80** · 프로토콜 **1.0**. 숫자는 서로 같을 필요가 없고 바뀐 것만 올린다. 관제 메뉴 안내는 안내 버전이 바뀔 때만 공간을 갱신한다.
+구성요소 버전 — APK **0.11.46** · 릴레이 **0.10.89** · 관제 공간 안내 **0.10.80** · 프로토콜 **1.0**. 숫자는 서로 같을 필요가 없고 바뀐 것만 올린다. 관제 메뉴 안내는 안내 버전이 바뀔 때만 공간을 갱신한다.
 버전 원본은 루트 `versions.json`, 전파는 `tools/sync_versions.py`다. 최신 대조는 서명 검증된 `docs/MANIFEST.json`의 구성요소별 필드와 관리자 토큰으로 로컬 조회한 릴레이 상태로 한다(공개 health는 최소 정보만). 표시가 뒤처져 보여도 APK 해시가 일치하면 그 APK로 진행하고, 멈추는 경우는 MANIFEST와 APK 해시가 서로 다를 때만이다.
 
 2026-12-28 추가: 냥손mobile `wol_wake`. 목표는 절전 해제 한 다리 거치기다 — 절전은 VM이 테일넷으로 PC에 직접 신호를 쏘면 되지만, 절전 해제는 PC가 잠들어 테일넷 노드가 죽어 있어 직접 닿을 수 없으므로 척척이(VM) -> 릴레이 -> PC와 같은 LAN의 폰 -> Wi-Fi로 묶인 소켓에서 UDP 브로드캐스트 매직 패킷 -> 호출자가 PC health 복귀로 부팅 확인까지가 한 흐름이다. 폰이 같은 Wi-Fi에 없으면 `wol_wifi_not_connected`로 거부하고 모바일 데이터/VPN으로 샌 송신을 성공으로 세지 않는다. 브로드캐스트는 IPv4 `.255` 리터럴만, 포트는 7/9만, MAC은 엄격 형식·유니캐스트만 허용하고 결과에 MAC을 되돌리지 않는다. 액션 결과 verified=패킷 송신까지만·PC 부팅 확인 아님, 부팅 확인은 `tools/wol.py wake`가 PC 응답 복귀와 걸린 시간을 값으로 보고한다(이미 깨어 있었으면 그 사실을 그대로 보고)와 냥손PC `pc_type`(본문 전체 붙여넣기 한 번 또는 유니코드 SendInput 한 번, 호출마다 PowerShell 없음, 화면 확인은 마지막 한 번). 관제 PC 토큰은 토큰만 받고 PC 주소는 발행 때 고정, 출발지는 소유자 Muse 주소 자동 고정. 공식 서명 릴리스(MANIFEST 재서명)는 릴리스 키 보유 환경에서만 하며, 그 전 개발 키 빌드는 삭제·재설치·접근성 재활성화가 필요할 수 있다.
@@ -778,7 +778,7 @@ BouncyCastle 1.81 중 AES-GCM/HKDF/SHA256/Base64 부분만 쓴다. 빌드 시
 - 테일스케일은 폴백.
 
 ### 구현 (2026-12-29, 냥손PC 0.4.7)
-- 직접 모드는 명시 설정으로만 켠다: config `direct_enabled`/`upnp_enabled`/`mobile_relay_enabled` 또는 환경변수 `PC_NYANGSON_DIRECT=1` 등. 자동으로 켜지지 않으며, 켜면 출발지 바인딩 대신 Bearer 토큰 해시 대조가 인증을 담당한다.
+- 직접 모드는 명시 설정으로만 켠다: config `direct_enabled`/`upnp_enabled`/`mobile_relay_enabled` 또는 환경변수 `PC_NYANGSON_DIRECT=1` 등. 자동으로 켜지지 않으며, 켜도 출발지 검사는 풀리지 않는다. direct는 공개 포트 리스닝 뜻일 뿐이며, 토큰만으로 외부에서 통과할 수 없다.
 - UPnP: SSDP 탐색(IGD v2/v1, WANIPConnection) → 장치 설명 XML에서 controlURL 추출 → SOAP AddPortMapping(TCP, lease 3600초) → GetSpecificPortMappingEntry로 내부 클라이언트 일치 검증 → GetExternalIPAddress. 검증 통과 시에만 `upnp.state=mapped, verified=true`. 30분마다 갱신, 실패 시 60초 백오프와 `state=failed`+오류 기록. 상태는 `get_status.upnp`로 실측 보고.
 - 모바일 기생 중계 기초: PC가 큐를 들고 `POST /mobile/tasks`(PC 토큰), `GET /mobile/tasks/next`(모바일 토큰), `POST /mobile/tasks/{id}/result`(모바일 토큰), `GET /mobile/tasks/{id}`(PC 토큰). 모바일 토큰은 별도 해시(`mobile_token_sha256` config 또는 `PC_NYANGSON_MOBILE_TOKEN` 환경변수)로만 검증하고 평문 저장하지 않는다. 큐는 메모리, 10분 만료, `get_status.mobile`에 queued/last_seen.
 - 남은 일: 폰 APK가 PC 직접 주소로 붙는 경로, 관제판 직접 모드 토글, 외부망 실측(공유기 UPnP 허용 여부 포함).
@@ -789,9 +789,10 @@ BouncyCastle 1.81 중 AES-GCM/HKDF/SHA256/Base64 부분만 쓴다. 빌드 시
 - 뮤즈 VM 프록시는 자체 서명을 거부해 실측 실패, *.byus.net 와일드카드 인증서로 https://mcp.byus.net:8989/health 200 실측.
 - 토큰 인증 유지: 인증 없는 요청 401, 정상 토큰 get_status 200. 출발지 바인딩 설정은 그대로 유지.
 - UPnP 매핑 8989->8989.
+- 출발지 검사 (0.4.10 mTLS, 0.4.11 IP 게이트): 8989 도구 호출은 토큰 검사 전에 출발지를 검사한다. 허용은 루프백, config `https_bound_peer_ips`(IP/CIDR 정확 목록) 일치, 또는 `tls_client_ca_path` CA로 검증된 mTLS 클라이언트 인증서(척척이 전용) 중 하나다. 목록이 비고 인증서도 없으면 403 fail-closed. egress IP가 바뀌면 IP 목록 경로는 거부되므로 `https_bound_peer_ips` 재등록이 필요하고, mTLS 경로는 egress 변경과 무관하다. 18790은 `bound_peer_ips`(테일넷) 검사를 유지하며, owner_only인데 bound가 비면 거부한다. `/health`는 최소 응답만 유지한다.
 
 ## PC 직접 HTTPS 서버 (2026-12-29 실측)
-- 냥손PC 0.4.9, https://mcp.byus.net:8989, UPnP 8989 매핑.
+- 냥손PC 0.4.11, https://mcp.byus.net:8989, UPnP 8989 매핑.
 - 토큰 인증과 전용 바인딩 유지. 인증 없으면 401.
 - 스크린샷은 PowerShell 없이 네이티브 GDI 캡처, JPEG 960.
 - 4종 테스트 총 10초: 스크린샷 1초, 재생 1초, 멈춤 1초, 스크린샷 1초.

@@ -41,6 +41,7 @@ struct Config {
     network_mode: String,
     owner_only: bool,
     bound_peer_ips: Vec<String>,
+    https_bound_peer_ips: Vec<String>,
     bound_label: String,
     direct_enabled: bool,
     upnp_enabled: bool,
@@ -125,6 +126,55 @@ fn normalize_bound_ips(v: Option<&Value>) -> Vec<String> {
         }
     }
     out
+}
+
+/// 8989(공개 HTTPS) 출발지 허용 목록 정규화: IP 또는 CIDR, 최대 8개.
+/// 테일넷 바인딩과 분리한다. 공개 HTTPS에서는 출발지가 egress IP로
+/// 보이므로 테일넷 IP와 다르다. 형식이 틀린 항목은 버린다.
+fn normalize_https_bound_ips(v: Option<&Value>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    if let Some(arr) = v.and_then(|x| x.as_array()) {
+        for item in arr.iter().take(32) {
+            if let Some(text) = item.as_str() {
+                let t = text.trim();
+                let ok = if let Some((addr, prefix)) = t.split_once('/') {
+                    addr.parse::<std::net::IpAddr>().is_ok()
+                        && prefix.parse::<u8>().map(|n| n <= 128).unwrap_or(false)
+                } else {
+                    t.parse::<std::net::IpAddr>().is_ok()
+                };
+                if ok && !out.contains(&t.to_string()) { out.push(t.to_string()); }
+            }
+            if out.len() >= 8 { break; }
+        }
+    }
+    out
+}
+
+/// 8989 출발지 판정: 루프백, 허용 목록 정확 일치/CIDR 포함,
+/// 또는 mTLS 클라이언트 인증서가 검증된 출발지만 허용.
+/// 목록이 비어 있고 인증서도 없으면 전부 거부(fail-closed).
+/// egress IP가 바뀌면 거부되며 https_bound_peer_ips 재등록이 필요하다.
+fn https_peer_allowed(ip: &std::net::IpAddr, bound: &[String], client_cert_verified: bool) -> bool {
+    if ip.is_loopback() || client_cert_verified { return true; }
+    bound.iter().any(|entry| {
+        if let Some((addr, prefix)) = entry.split_once('/') {
+            let (Ok(net), Ok(bits)) = (addr.parse::<std::net::IpAddr>(), prefix.parse::<u8>()) else { return false };
+            match (ip, &net) {
+                (std::net::IpAddr::V4(a), std::net::IpAddr::V4(n)) if bits <= 32 => {
+                    let mask = if bits == 0 { 0u32 } else { u32::MAX << (32 - bits) };
+                    (u32::from(*a) & mask) == (u32::from(*n) & mask)
+                }
+                (std::net::IpAddr::V6(a), std::net::IpAddr::V6(n)) if bits <= 128 => {
+                    let mask = if bits == 0 { 0u128 } else { u128::MAX << (128 - bits) };
+                    (u128::from(*a) & mask) == (u128::from(*n) & mask)
+                }
+                _ => false,
+            }
+        } else {
+            entry == &ip.to_string()
+        }
+    })
 }
 
 fn read_overlay() -> Option<Overlay> {
@@ -360,6 +410,7 @@ fn load_config() -> Config {
     let mut token_sha256 = String::new();
     let mut owner_only = false;
     let mut bound_peer_ips: Vec<String> = Vec::new();
+    let mut https_bound_peer_ips: Vec<String> = Vec::new();
     let mut bound_label = String::new();
     let env_flag = |k: &str| std::env::var(k).map(|v| matches!(v.trim(), "1"|"true"|"yes"|"on")).unwrap_or(false);
     let mut direct_enabled = env_flag("PC_NYANGSON_DIRECT");
@@ -378,6 +429,7 @@ fn load_config() -> Config {
             if network_mode == "lan" { allow_lan = true; }
             if let Some(t) = v.get("token_sha256").and_then(|x| x.as_str()) { token_sha256 = t.into(); }
             bound_peer_ips = normalize_bound_ips(v.get("bound_peer_ips"));
+            https_bound_peer_ips = normalize_https_bound_ips(v.get("https_bound_peer_ips"));
             owner_only = !bound_peer_ips.is_empty()
                 || v.get("owner_only").and_then(|x| x.as_bool()).unwrap_or(false);
             if let Some(l) = v.get("bound_label").and_then(|x| x.as_str()) {
@@ -480,7 +532,7 @@ fn load_config() -> Config {
     if direct_enabled { network_mode = "direct".into(); }
     if upnp_enabled { direct_enabled = true; network_mode = "direct".into(); }
     Config { bind, token_sha256, allow_write, allow_lan, network_mode,
-             owner_only, bound_peer_ips, bound_label,
+             owner_only, bound_peer_ips, https_bound_peer_ips, bound_label,
              direct_enabled, upnp_enabled, mobile_relay_enabled, mobile_token_sha256,
              log_path: dir.join("audit.log"), started: now() }
 }
@@ -495,7 +547,8 @@ fn audit(cfg: &Config, tool: &str, detail: &str, ok: bool) {
 /// 바인딩이 있으면 바인딩된 테일넷 IP(/32)와 정확히 일치할 때만 허용 —
 /// 루프백·LAN·다른 테일넷 노드는 토큰이 맞아도 거부된다.
 /// 바인딩이 없으면 기존 규칙(테일넷 대역 또는 루프백, LAN은 명시 허용 시).
-fn peer_allowed(ip: &std::net::IpAddr, allow_lan: bool, bound: &[String]) -> bool {
+fn peer_allowed(ip: &std::net::IpAddr, allow_lan: bool, bound: &[String], owner_only: bool) -> bool {
+    if bound.is_empty() && owner_only { return false; }
     if !bound.is_empty() {
         return bound.iter().any(|b| b == &ip.to_string());
     }
@@ -511,16 +564,16 @@ fn peer_allowed(ip: &std::net::IpAddr, allow_lan: bool, bound: &[String]) -> boo
 
 /// /health는 도구 호출이 아니라 상태 확인이라, 바인딩 모드에서도
 /// 루프백(PC 본인 확인)과 바인딩 기기에서만 허용한다.
-fn health_allowed(ip: &std::net::IpAddr, allow_lan: bool, bound: &[String]) -> bool {
-    ip.is_loopback() || peer_allowed(ip, allow_lan, bound)
+fn health_allowed(ip: &std::net::IpAddr, allow_lan: bool, bound: &[String], owner_only: bool) -> bool {
+    ip.is_loopback() || peer_allowed(ip, allow_lan, bound, owner_only)
 }
 
 /// 직접 서버 모드 출발지 판정. direct를 명시로 켰을 때만 공인 IP를
 /// 허용하고, 실제 인증은 Bearer 토큰 해시 대조가 담당한다.
-fn peer_allowed_direct(ip: &std::net::IpAddr, allow_lan: bool, bound: &[String], direct: bool) -> bool {
-    // direct 모드여도 출발지 바인딩은 풀지 않는다. 토큰만으로 통과 금지.
+fn peer_allowed_direct(ip: &std::net::IpAddr, allow_lan: bool, bound: &[String], direct: bool, owner_only: bool) -> bool {
+    // direct는 공개 포트 리스닝 뜻일 뿐 출발지 검사를 풀지 않는다.
     let _ = direct;
-    ip.is_loopback() || peer_allowed(ip, allow_lan, bound)
+    ip.is_loopback() || peer_allowed(ip, allow_lan, bound, owner_only)
 }
 
 const MANUAL_VERSION: &str = "2026-12-28.1";
@@ -637,6 +690,7 @@ fn call_tool(cfg: &Config, name: &str, args: &Value) -> Result<Value, String> {
             "paused": PAUSED.load(Ordering::Relaxed), "allow_lan": ALLOW_LAN.load(Ordering::Relaxed),
             "network_mode": cfg.network_mode,
             "owner_only": cfg.owner_only, "bound_peer_ips": cfg.bound_peer_ips,
+            "https_bound_peer_ips": cfg.https_bound_peer_ips,
             "bound_label": cfg.bound_label, "manual_version": MANUAL_VERSION,
             "direct_enabled": cfg.direct_enabled, "upnp_enabled": cfg.upnp_enabled,
             "upnp": upnp_status_json(),
@@ -916,8 +970,8 @@ fn https_serve(cfg: Config) {
                 if roots.add(cert).is_ok() { ok = true; }
             }
             if ok {
-                match rustls::server::WebPkiClientVerifier::builder(std::sync::Arc::new(roots)).build() {
-                    Ok(verifier) => { println!("[pc-nyangson] HTTPS 출발지 바인딩: 클라이언트 인증서 필수"); builder.with_client_cert_verifier(verifier) }
+                match rustls::server::WebPkiClientVerifier::builder(std::sync::Arc::new(roots)).allow_unauthenticated().build() {
+                    Ok(verifier) => { println!("[pc-nyangson] HTTPS 출발지 바인딩: 클라이언트 인증서 또는 허용 IP 필수 (없으면 403)"); builder.with_client_cert_verifier(verifier) }
                     Err(e) => { eprintln!("[pc-nyangson] 클라이언트 인증 설정 실패: {}", e); return; }
                 }
             } else { eprintln!("[pc-nyangson] 클라이언트 CA 파싱 실패"); return; }
@@ -960,7 +1014,7 @@ fn origin_ok(header: &str, body: &str) -> bool {
     // 프록시가 클라이언트 인증서를 전달하지 못해 서명 헤더로 바인딩한다.
     let cfg_text = fs::read_to_string(config_dir().join("config.json")).unwrap_or_default();
     let cfg_v: Value = serde_json::from_str(&cfg_text).unwrap_or(json!({}));
-    let Some(secret) = cfg_v.get("origin_secret").and_then(|v| v.as_str()) else { return true };
+    let Some(secret) = cfg_v.get("origin_secret").and_then(|v| v.as_str()).filter(|v| !v.is_empty()) else { return false };
     let Some((ts, sig)) = header.split_once(':') else { return false };
     let Ok(ts) = ts.parse::<u64>() else { return false };
     if now().abs_diff(ts) > 300 { return false; }
@@ -1010,11 +1064,17 @@ fn https_handle(cfg: Config, tls_cfg: std::sync::Arc<rustls::ServerConfig>,
     }
     let body = String::from_utf8_lossy(
         &buf[header_end..(header_end + content_length).min(buf.len())]).to_string();
-    let (code, payload) = if !origin_ok(&origin, &body) {
-        audit(&cfg, "origin", &format!("peer={} origin_forbidden", peer), false);
-        (403, "forbidden: bound origin only".to_string())
-    } else if path == "/health" {
+    let client_cert_verified = stream.conn.peer_certificates()
+        .map(|certs| !certs.is_empty()).unwrap_or(false);
+    let peer_ip: Option<std::net::IpAddr> = peer.parse().ok();
+    let (code, payload) = if path == "/health" {
         (200, "{\"ok\":true,\"https\":true}".to_string())
+    } else if !(peer_ip.map(|ip| https_peer_allowed(&ip, &cfg.https_bound_peer_ips, client_cert_verified)).unwrap_or(false) || origin_ok(&origin, &body)) {
+        // 출발지 검사가 토큰 검사보다 먼저다. 토큰만으로 외부 통과 금지.
+        // /mobile/*는 모바일 토큰 경로로 출발지 규칙을 분리할 수 있게
+        // 여기서도 같은 게이트를 거치되, 규칙 분리는 후속 작업이다.
+        audit(&cfg, "peer", &format!("peer={} https_forbidden", peer), false);
+        (403, "forbidden: bound peer only".to_string())
     } else {
         let auth_ok = auth.strip_prefix("Bearer ").map(|t| {
             let current = TOKEN_HASH.lock().unwrap().clone()
@@ -1074,7 +1134,7 @@ fn serve(cfg: Config) {
         let peer = req.remote_addr().map(|a| a.ip());
         let peer_str = peer.map(|ip| ip.to_string()).unwrap_or_else(|| "unknown".into());
         if req.url() == "/health" {
-            if peer.map(|ip| health_allowed(&ip, ALLOW_LAN.load(Ordering::Relaxed), &cfg.bound_peer_ips)).unwrap_or(false) {
+            if peer.map(|ip| health_allowed(&ip, ALLOW_LAN.load(Ordering::Relaxed), &cfg.bound_peer_ips, cfg.owner_only)).unwrap_or(false) {
                 let _ = req.respond(tiny_http::Response::from_string("{\"ok\":true}"));
             } else {
                 audit(&cfg, "peer", &format!("peer={} health_forbidden", peer_str), false);
@@ -1082,7 +1142,7 @@ fn serve(cfg: Config) {
             }
             continue;
         }
-        if !peer.map(|ip| peer_allowed_direct(&ip, ALLOW_LAN.load(Ordering::Relaxed), &cfg.bound_peer_ips, cfg.direct_enabled)).unwrap_or(false) {
+        if !peer.map(|ip| peer_allowed_direct(&ip, ALLOW_LAN.load(Ordering::Relaxed), &cfg.bound_peer_ips, cfg.direct_enabled, cfg.owner_only)).unwrap_or(false) {
             audit(&cfg, "peer", &format!("peer={} forbidden", peer_str), false);
             let _ = req.respond(tiny_http::Response::from_string("forbidden: bound peer only").with_status_code(403));
             continue;
@@ -1830,23 +1890,23 @@ mod tests {
     #[test]
     fn bound_peer_only_exact_match() {
         let bound = vec!["100.88.10.20".to_string()];
-        assert!(peer_allowed(&ip("100.88.10.20"), false, &bound));
+        assert!(peer_allowed(&ip("100.88.10.20"), false, &bound, true));
         // 다른 테일넷 노드(구름이 VM 등), 루프백, LAN은 토큰과 무관하게 거부
-        assert!(!peer_allowed(&ip("100.88.10.21"), false, &bound));
-        assert!(!peer_allowed(&ip("127.0.0.1"), false, &bound));
-        assert!(!peer_allowed(&ip("192.168.0.10"), true, &bound));
+        assert!(!peer_allowed(&ip("100.88.10.21"), false, &bound, true));
+        assert!(!peer_allowed(&ip("127.0.0.1"), false, &bound, true));
+        assert!(!peer_allowed(&ip("192.168.0.10"), true, &bound, true));
         // health는 루프백만 예외
-        assert!(health_allowed(&ip("127.0.0.1"), false, &bound));
-        assert!(!health_allowed(&ip("100.88.10.21"), false, &bound));
+        assert!(health_allowed(&ip("127.0.0.1"), false, &bound, true));
+        assert!(!health_allowed(&ip("100.88.10.21"), false, &bound, true));
     }
 
     #[test]
     fn unbound_keeps_old_rules() {
-        assert!(peer_allowed(&ip("100.100.1.2"), false, &[]));
-        assert!(peer_allowed(&ip("127.0.0.1"), false, &[]));
-        assert!(!peer_allowed(&ip("192.168.0.10"), false, &[]));
-        assert!(peer_allowed(&ip("192.168.0.10"), true, &[]));
-        assert!(!peer_allowed(&ip("8.8.8.8"), true, &[]));
+        assert!(peer_allowed(&ip("100.100.1.2"), false, &[], false));
+        assert!(peer_allowed(&ip("127.0.0.1"), false, &[], false));
+        assert!(!peer_allowed(&ip("192.168.0.10"), false, &[], false));
+        assert!(peer_allowed(&ip("192.168.0.10"), true, &[], false));
+        assert!(!peer_allowed(&ip("8.8.8.8"), true, &[], false));
     }
 
     #[test]
@@ -1862,8 +1922,32 @@ mod tests {
 
     #[test]
     fn direct_peer_gate() {
-        assert!(peer_allowed_direct(&ip("8.8.8.8"), false, &[], true));
-        assert!(!peer_allowed_direct(&ip("8.8.8.8"), false, &[], false));
+        // direct를 켜도 출발지 검사는 풀리지 않는다.
+        assert!(!peer_allowed_direct(&ip("8.8.8.8"), false, &[], true, true));
+        assert!(!peer_allowed_direct(&ip("8.8.8.8"), false, &[], true, false));
+        let bound = vec!["100.88.10.20".to_string()];
+        assert!(peer_allowed_direct(&ip("100.88.10.20"), false, &bound, true, true));
+        assert!(!peer_allowed_direct(&ip("100.88.10.21"), false, &bound, true, true));
+        // owner_only인데 bound가 비면 fail-closed
+        assert!(!peer_allowed(&ip("100.100.1.2"), false, &[], true));
+    }
+
+    #[test]
+    fn https_peer_gate() {
+        // 목록 비고 인증서 없으면 전부 거부, 루프백만 예외
+        assert!(!https_peer_allowed(&ip("8.8.8.8"), &[], false));
+        assert!(https_peer_allowed(&ip("127.0.0.1"), &[], false));
+        // mTLS 인증서 검증된 출발지는 egress IP와 무관하게 허용
+        assert!(https_peer_allowed(&ip("8.8.8.8"), &[], true));
+        // 정확 일치와 CIDR
+        let bound = vec!["203.0.113.7".to_string(), "198.51.100.0/24".to_string()];
+        assert!(https_peer_allowed(&ip("203.0.113.7"), &bound, false));
+        assert!(https_peer_allowed(&ip("198.51.100.9"), &bound, false));
+        assert!(!https_peer_allowed(&ip("203.0.113.8"), &bound, false));
+        assert!(!https_peer_allowed(&ip("198.51.101.9"), &bound, false));
+        let v = json!(["203.0.113.7", "junk", "198.51.100.0/24", "203.0.113.7"]);
+        assert_eq!(normalize_https_bound_ips(Some(&v)),
+                   vec!["203.0.113.7".to_string(), "198.51.100.0/24".to_string()]);
     }
 
     #[test]
