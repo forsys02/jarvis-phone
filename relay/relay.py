@@ -139,7 +139,7 @@ class _NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
 
-VERSION = "0.10.86"
+VERSION = "0.10.87"
 BLUEPRINT_VERSION = "0.10.79"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
 SPACE_VERSION = BLUEPRINT_VERSION  # 같은 값의 별칭
 PROTOCOL_VERSION = "1.0"  # APK-릴레이 규약. 메이저가 다르면 호환 불가
@@ -4733,13 +4733,21 @@ def _proxy_candidates(proxy_file=None, etc_path="/etc/environment"):
 
 def _fetch_bytes(url, max_bytes, timeout=15):
     # 리다이렉트 금지: MANIFEST/릴레이 파일은 지정 주소에서만 받는다.
+    def read_full(resp):
+        data = resp.read(max_bytes + 1)
+        declared = resp.headers.get("Content-Length")
+        # 프록시가 본문을 잘라 주면 해시 불일치로만 보여 원인이 숨는다.
+        # 선언 길이보다 짧으면 실패로 보고 다음 프록시 후보로 재시도한다.
+        if declared and declared.isdigit() and len(data) < int(declared):
+            raise URLError("incomplete_body_%d_of_%s" % (len(data), declared))
+        return data
     req = Request(url, headers={"User-Agent": "nyangson-relay-autoupdate",
                          "Accept-Encoding": "identity"})
     try:
         opener = build_opener(_NoRedirect())
         with opener.open(req, timeout=timeout) as resp:
-            data = resp.read(max_bytes + 1)
-    except URLError:
+            data = read_full(resp)
+    except (URLError, OSError):
         # 서비스 환경 프록시가 없거나 낡았을 수 있다: 프록시 파일→
         # 시스템 설정 재읽기→직접 순으로 다시 시도한다.
         # 어느 경로든 HTTPS+해시 검증을 거치므로 안전 규칙은 그대로다.
@@ -4751,9 +4759,9 @@ def _fetch_bytes(url, max_bytes, timeout=15):
                     "User-Agent": "nyangson-relay-autoupdate",
                     "Accept-Encoding": "identity"})
                 with opener.open(req, timeout=timeout) as resp:
-                    data = resp.read(max_bytes + 1)
+                    data = read_full(resp)
                 break
-            except URLError as exc:
+            except (URLError, OSError) as exc:
                 last_exc = exc
         else:
             raise last_exc
