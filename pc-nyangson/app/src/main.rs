@@ -710,6 +710,7 @@ fn handle_rpc(cfg: &Config, req: &Value, peer: &str) -> Value {
 /// 실제 열린 포트는 runtime.json에 기록해 공간 앱·뮤즈가 읽어갈 수 있게 한다.
 const PORT_CANDIDATES: [u16; 3] = [18790, 18791, 18792];
 
+static RELAY_CONNECTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static SEEN_IDS: std::sync::Mutex<Option<std::collections::HashSet<String>>> = std::sync::Mutex::new(None);
 fn relay_poll_loop(cfg: Config) {
     // 모바일처럼 릴레이에 붙는다: PC가 먼저 나가서 명령을 받아온다.
@@ -727,6 +728,7 @@ fn relay_poll_loop(cfg: Config) {
             .timeout(std::time::Duration::from_secs(3600)).call();
         match next {
             Ok(resp) => {
+                RELAY_CONNECTED.store(true, std::sync::atomic::Ordering::Relaxed);
                 {
                     use std::io::BufRead;
                     let reader = std::io::BufReader::new(resp.into_reader());
@@ -758,7 +760,7 @@ fn relay_poll_loop(cfg: Config) {
                 }
                 std::thread::sleep(std::time::Duration::from_secs(2));
             }
-            Err(_) => std::thread::sleep(std::time::Duration::from_secs(5)),
+            Err(_) => { RELAY_CONNECTED.store(false, std::sync::atomic::Ordering::Relaxed); std::thread::sleep(std::time::Duration::from_secs(5)) }
         }
     }
 }
@@ -855,6 +857,7 @@ fn tray_and_serve(cfg: Config) {
     // 맨 위 상태 줄(누를 수 없음): 지금 실행 중인지 일시정지인지 바로 보인다.
     let status_item = MenuItem::new(
         format!("냥손PC {} · 실행 중", env!("CARGO_PKG_VERSION")), false, None);
+    let relay_item = MenuItem::new("릴레이 ○ 끊김", false, None);
     let pause_item = CheckMenuItem::new(
         toggle_label("일시정지", PAUSED.load(Ordering::Relaxed)),
         true, PAUSED.load(Ordering::Relaxed), None);
@@ -874,6 +877,7 @@ fn tray_and_serve(cfg: Config) {
     let token_item = MenuItem::new("토큰 갱신 → 클립보드 복사 (옛 토큰 즉시 무효)", true, None);
     let quit_item = MenuItem::new("종료", true, None);
     let _ = menu.append(&status_item);
+    let _ = menu.append(&relay_item);
     let _ = menu.append(&PredefinedMenuItem::separator());
     let _ = menu.append(&pause_item);
     let _ = menu.append(&lan_item);
@@ -901,7 +905,10 @@ fn tray_and_serve(cfg: Config) {
     let quit_id = quit_item.id().clone();
     #[allow(deprecated)]
     let _ = event_loop.run(move |_event, elwt| {
-        elwt.set_control_flow(ControlFlow::Wait);
+        elwt.set_control_flow(ControlFlow::WaitUntil(
+            std::time::Instant::now() + std::time::Duration::from_secs(2)));
+        relay_item.set_text(if RELAY_CONNECTED.load(Ordering::Relaxed) {
+            "릴레이 ● 연결됨 (SSE)" } else { "릴레이 ○ 끊김" });
         if let Ok(ev) = MenuEvent::receiver().try_recv() {
             if ev.id == pause_id {
                 let now_paused = !PAUSED.load(Ordering::Relaxed);
