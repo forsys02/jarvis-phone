@@ -789,7 +789,7 @@ BouncyCastle 1.81 중 AES-GCM/HKDF/SHA256/Base64 부분만 쓴다. 빌드 시
 - 뮤즈 VM 프록시는 자체 서명을 거부해 실측 실패, *.byus.net 와일드카드 인증서로 https://mcp.byus.net:8989/health 200 실측.
 - 토큰 인증 유지: 인증 없는 요청 401, 정상 토큰 get_status 200. 출발지 바인딩 설정은 그대로 유지.
 - UPnP 매핑 8989->8989.
-- 출발지 검사 (0.4.10 mTLS, 0.4.11 IP 게이트): 8989 도구 호출은 토큰 검사 전에 출발지를 검사한다. 허용은 루프백, config `https_bound_peer_ips`(IP/CIDR 정확 목록) 일치, 또는 `tls_client_ca_path` CA로 검증된 mTLS 클라이언트 인증서(척척이 전용) 중 하나다. 목록이 비고 인증서도 없으면 403 fail-closed. egress IP가 바뀌면 IP 목록 경로는 거부되므로 `https_bound_peer_ips` 재등록이 필요하고, mTLS 경로는 egress 변경과 무관하다. 18790은 `bound_peer_ips`(테일넷) 검사를 유지하며, owner_only인데 bound가 비면 거부한다. `/health`는 최소 응답만 유지한다.
+- 출발지 검사 (0.4.10 mTLS, 0.4.11 IP 게이트): 8989 도구 호출은 토큰 검사 전에 출발지를 검사한다. 허용은 루프백, config `https_bound_peer_ips`(IP/CIDR 정확 목록) 일치, 또는 `tls_client_ca_path` CA로 검증된 mTLS 클라이언트 인증서, 또는 척척이만 아는 origin secret HMAC 서명 헤더(`x-nyangson-origin: <ts>:<hmac>`, 5분 창) 중 하나다. 프록시가 클라이언트 인증서를 전달하지 못하는 경로에서는 서명 헤더가 출발지 신원이 된다. 목록이 비고 인증서도 없으면 403 fail-closed. egress IP가 바뀌면 IP 목록 경로는 거부되므로 `https_bound_peer_ips` 재등록이 필요하고, mTLS 경로는 egress 변경과 무관하다. 18790은 `bound_peer_ips`(테일넷) 검사를 유지하며, owner_only인데 bound가 비면 거부한다. `/health`는 최소 응답만 유지한다.
 
 ## PC 직접 HTTPS 서버 (2026-12-29 실측)
 - 냥손PC 0.4.11, https://mcp.byus.net:8989, UPnP 8989 매핑.
