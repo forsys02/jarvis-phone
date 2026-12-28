@@ -42,6 +42,10 @@ struct Config {
     owner_only: bool,
     bound_peer_ips: Vec<String>,
     bound_label: String,
+    direct_enabled: bool,
+    upnp_enabled: bool,
+    mobile_relay_enabled: bool,
+    mobile_token_sha256: String,
     log_path: PathBuf,
     started: u64,
 }
@@ -357,6 +361,12 @@ fn load_config() -> Config {
     let mut owner_only = false;
     let mut bound_peer_ips: Vec<String> = Vec::new();
     let mut bound_label = String::new();
+    let env_flag = |k: &str| std::env::var(k).map(|v| matches!(v.trim(), "1"|"true"|"yes"|"on")).unwrap_or(false);
+    let mut direct_enabled = env_flag("PC_NYANGSON_DIRECT");
+    let mut upnp_enabled = env_flag("PC_NYANGSON_UPNP");
+    let mut mobile_relay_enabled = env_flag("PC_NYANGSON_MOBILE_RELAY");
+    let mut mobile_token_sha256 = std::env::var("PC_NYANGSON_MOBILE_TOKEN")
+        .ok().filter(|v| !v.is_empty()).map(|v| sha256_hex(&v)).unwrap_or_default();
     if let Ok(text) = fs::read_to_string(&path) {
         if let Ok(v) = serde_json::from_str::<Value>(&text) {
             if let Some(b) = v.get("bind").and_then(|x| x.as_str()) { bind = b.into(); }
@@ -373,6 +383,15 @@ fn load_config() -> Config {
             if let Some(l) = v.get("bound_label").and_then(|x| x.as_str()) {
                 bound_label = l.chars().take(64).collect();
             }
+            if let Some(x) = v.get("direct_enabled").and_then(|x| x.as_bool()) { direct_enabled = x; }
+            if let Some(x) = v.get("upnp_enabled").and_then(|x| x.as_bool()) { upnp_enabled = x; }
+            if let Some(x) = v.get("mobile_relay_enabled").and_then(|x| x.as_bool()) { mobile_relay_enabled = x; }
+            if mobile_token_sha256.is_empty() {
+                if let Some(x) = v.get("mobile_token_sha256").and_then(|x| x.as_str()) {
+                    if x.len() == 64 && x.bytes().all(|b| b.is_ascii_hexdigit()) { mobile_token_sha256 = x.into(); }
+                }
+            }
+            if v.get("network_mode").and_then(|x| x.as_str()) == Some("direct") { direct_enabled = true; }
         }
     }
     if token_sha256.is_empty() {
@@ -451,13 +470,18 @@ fn load_config() -> Config {
             }
         }
     }
-    if owner_only {
+    if owner_only && !direct_enabled {
         // 바인딩 모드에서는 LAN을 어떤 설정으로도 열지 않는다.
+        // direct는 사용자가 명시로 켠 경우에만 출발지 바인딩 대신
+        // 토큰 인증으로 직접 서버를 연다(자동으로 켜지지 않는다).
         allow_lan = false;
         network_mode = "tailscale".into();
     }
+    if direct_enabled { network_mode = "direct".into(); }
+    if upnp_enabled { direct_enabled = true; network_mode = "direct".into(); }
     Config { bind, token_sha256, allow_write, allow_lan, network_mode,
              owner_only, bound_peer_ips, bound_label,
+             direct_enabled, upnp_enabled, mobile_relay_enabled, mobile_token_sha256,
              log_path: dir.join("audit.log"), started: now() }
 }
 
@@ -489,6 +513,14 @@ fn peer_allowed(ip: &std::net::IpAddr, allow_lan: bool, bound: &[String]) -> boo
 /// 루프백(PC 본인 확인)과 바인딩 기기에서만 허용한다.
 fn health_allowed(ip: &std::net::IpAddr, allow_lan: bool, bound: &[String]) -> bool {
     ip.is_loopback() || peer_allowed(ip, allow_lan, bound)
+}
+
+/// 직접 서버 모드 출발지 판정. direct를 명시로 켰을 때만 공인 IP를
+/// 허용하고, 실제 인증은 Bearer 토큰 해시 대조가 담당한다.
+fn peer_allowed_direct(ip: &std::net::IpAddr, allow_lan: bool, bound: &[String], direct: bool) -> bool {
+    if direct { return true; }
+    let _ = ip;
+    peer_allowed(ip, allow_lan, bound)
 }
 
 const MANUAL_VERSION: &str = "2026-12-28.1";
@@ -606,6 +638,11 @@ fn call_tool(cfg: &Config, name: &str, args: &Value) -> Result<Value, String> {
             "network_mode": cfg.network_mode,
             "owner_only": cfg.owner_only, "bound_peer_ips": cfg.bound_peer_ips,
             "bound_label": cfg.bound_label, "manual_version": MANUAL_VERSION,
+            "direct_enabled": cfg.direct_enabled, "upnp_enabled": cfg.upnp_enabled,
+            "upnp": upnp_status_json(),
+            "mobile_relay_enabled": cfg.mobile_relay_enabled,
+            "mobile": mobile_status_json(),
+            "relay_connected": RELAY_CONNECTED.load(Ordering::Relaxed),
         })),
         "view_file" => {
             let p = s("file_path");
@@ -813,6 +850,9 @@ fn serve(cfg: Config) {
         }
     }
     let (server, addr, port) = bound.expect("후보 포트 전부 사용 불가");
+    if cfg.upnp_enabled {
+        std::thread::spawn(move || upnp_renew_loop(port));
+    }
     let runtime = json!({"bind": addr, "port": port, "pid": std::process::id(),
                          "port_candidates": PORT_CANDIDATES, "started": cfg.started});
     let _ = fs::write(config_dir().join("runtime.json"), runtime.to_string());
@@ -821,7 +861,7 @@ fn serve(cfg: Config) {
         let peer = req.remote_addr().map(|a| a.ip());
         let peer_str = peer.map(|ip| ip.to_string()).unwrap_or_else(|| "unknown".into());
         if req.url() == "/health" {
-            if peer.map(|ip| health_allowed(&ip, ALLOW_LAN.load(Ordering::Relaxed), &cfg.bound_peer_ips)).unwrap_or(false) {
+            if cfg.direct_enabled || peer.map(|ip| health_allowed(&ip, ALLOW_LAN.load(Ordering::Relaxed), &cfg.bound_peer_ips)).unwrap_or(false) {
                 let _ = req.respond(tiny_http::Response::from_string("{\"ok\":true}"));
             } else {
                 audit(&cfg, "peer", &format!("peer={} health_forbidden", peer_str), false);
@@ -829,9 +869,14 @@ fn serve(cfg: Config) {
             }
             continue;
         }
-        if !peer.map(|ip| peer_allowed(&ip, ALLOW_LAN.load(Ordering::Relaxed), &cfg.bound_peer_ips)).unwrap_or(false) {
+        if !peer.map(|ip| peer_allowed_direct(&ip, ALLOW_LAN.load(Ordering::Relaxed), &cfg.bound_peer_ips, cfg.direct_enabled)).unwrap_or(false) {
             audit(&cfg, "peer", &format!("peer={} forbidden", peer_str), false);
             let _ = req.respond(tiny_http::Response::from_string("forbidden: bound peer only").with_status_code(403));
+            continue;
+        }
+        // 모바일 기생 중계: 폰은 별도 모바일 토큰으로 큐를 폴링한다.
+        if cfg.mobile_relay_enabled && req.url().starts_with("/mobile/") {
+            handle_mobile(&cfg, req, &peer_str);
             continue;
         }
         let auth_ok = req.headers().iter()
@@ -1550,6 +1595,23 @@ mod tests {
     }
 
     #[test]
+    fn ssdp_and_upnp_parse() {
+        let resp = "HTTP/1.1 200 OK\r\nLOCATION: http://192.168.0.1:1900/rootDesc.xml\r\nST: x\r\n";
+        assert_eq!(ssdp_location(resp).unwrap(), "http://192.168.0.1:1900/rootDesc.xml");
+        let xml = "<service><serviceType>urn:schemas-upnp-org:service:WANIPConnection:1</serviceType><controlURL>/ctl/IPConn</controlURL></service>";
+        let (url, svc) = upnp_control(xml, "http://192.168.0.1:1900/rootDesc.xml").unwrap();
+        assert_eq!(url, "http://192.168.0.1:1900/ctl/IPConn");
+        assert!(svc.contains("WANIPConnection"));
+        assert_eq!(xml_tag("<NewInternalClient>192.168.0.10</NewInternalClient>", "NewInternalClient"), Some("192.168.0.10"));
+    }
+
+    #[test]
+    fn direct_peer_gate() {
+        assert!(peer_allowed_direct(&ip("8.8.8.8"), false, &[], true));
+        assert!(!peer_allowed_direct(&ip("8.8.8.8"), false, &[], false));
+    }
+
+    #[test]
     fn normalize_bound_ips_tailnet_only() {
         let v = json!(["100.88.10.20", "192.168.0.1", "8.8.8.8",
                        "100.88.10.20", "fd7a:115c:a1e0::1", "junk"]);
@@ -1559,17 +1621,262 @@ mod tests {
     }
 }
 
-// UPnP 포트 자동 열기: 공유기에 포트 매핑 요청
-fn upnp_open_port(port: u16) {
-    use std::net::UdpSocket;
-    let sock = match UdpSocket::bind("0.0.0.0:0") { Ok(s) => s, Err(_) => return };
-    let _ = sock.set_read_timeout(Some(std::time::Duration::from_secs(3)));
-    let msg = "M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\nMX: 2\r\nST: urn:schemas-upnp-org:device:InternetGatewayDevice:1\r\n\r\n";
-    let _ = sock.send_to(msg.as_bytes(), "239.255.255.250:1900");
-    let mut buf = [0u8; 4096];
-    if let Ok((n, _)) = sock.recv_from(&mut buf) {
-        let text = String::from_utf8_lossy(&buf[..n]).to_string();
-        println!("[pc-nyangson] UPnP gateway found, port {}", port);
-        let _ = text;
+
+// ---- 직접 서버: UPnP 포트 매핑 + 모바일 기생 중계 ----
+// UPnP IGD: SSDP 탐색 -> 장치 설명 XML -> WANIP/WANPPPConnection
+// SOAP AddPortMapping -> GetSpecificPortMapping 검증 -> 주기 갱신.
+// 성공은 검증 응답으로만 표시한다(거짓 성공 금지).
+
+static UPNP_STATUS: std::sync::Mutex<Option<Value>> = std::sync::Mutex::new(None);
+
+fn upnp_status_json() -> Value {
+    UPNP_STATUS.lock().unwrap().clone()
+        .unwrap_or_else(|| json!({"state": "off"}))
+}
+fn set_upnp_status(v: Value) {
+    *UPNP_STATUS.lock().unwrap() = Some(v);
+}
+
+fn xml_tag<'a>(xml: &'a str, tag: &str) -> Option<&'a str> {
+    let open = format!("<{}>", tag);
+    let close = format!("</{}>", tag);
+    let s = xml.find(&open)? + open.len();
+    let e = xml[s..].find(&close)? + s;
+    Some(xml[s..e].trim())
+}
+
+/// SSDP 응답에서 LOCATION 헤더 추출(순수 함수, 테스트 대상).
+fn ssdp_location(resp: &str) -> Option<String> {
+    for line in resp.lines() {
+        let mut parts = line.splitn(2, ':');
+        if let (Some(k), Some(v)) = (parts.next(), parts.next()) {
+            if k.trim().eq_ignore_ascii_case("location") {
+                let v = v.trim();
+                if v.starts_with("http://") || v.starts_with("https://") {
+                    return Some(v.to_string());
+                }
+            }
+        }
     }
+    None
+}
+
+/// 장치 설명 XML에서 WAN 연결 서비스의 controlURL과 서비스 타입 추출.
+fn upnp_control(xml: &str, base: &str) -> Option<(String, String)> {
+    for svc in ["urn:schemas-upnp-org:service:WANIPConnection:1",
+                "urn:schemas-upnp-org:service:WANIPConnection:2",
+                "urn:schemas-upnp-org:service:WANPPPConnection:1"] {
+        if let Some(pos) = xml.find(svc) {
+            let tail = &xml[pos..];
+            if let Some(ctrl) = xml_tag(tail, "controlURL") {
+                let url = if ctrl.starts_with("http") { ctrl.to_string() }
+                    else if let Some(scheme_end) = base.find("://") {
+                        let rest = &base[scheme_end + 3..];
+                        let host = rest.split('/').next().unwrap_or("");
+                        format!("{}://{}{}", &base[..scheme_end], host,
+                                if ctrl.starts_with('/') { ctrl.to_string() }
+                                else { format!("/{}", ctrl) })
+                    } else { return None; };
+                return Some((url, svc.to_string()));
+            }
+        }
+    }
+    None
+}
+
+fn local_ip_toward(gateway_host: &str) -> Option<String> {
+    use std::net::UdpSocket;
+    let sock = UdpSocket::bind("0.0.0.0:0").ok()?;
+    sock.connect(gateway_host).ok()?;
+    Some(sock.local_addr().ok()?.ip().to_string())
+}
+
+fn soap_call(control: &str, service: &str, action: &str, args: &str)
+    -> Result<String, String> {
+    let body = format!(
+        "<?xml version=\"1.0\"?><s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\" s:encodingStyle=\"http://schemas.xmlsoap.org/soap/encoding/\"><s:Body><u:{a} xmlns:u=\"{svc}\">{args}</u:{a}></s:Body></s:Envelope>",
+        a = action, svc = service, args = args);
+    let resp = ureq::post(control)
+        .set("Content-Type", "text/xml; charset=\"utf-8\"")
+        .set("SOAPAction", &format!("\"{}#{}\"", service, action))
+        .timeout(std::time::Duration::from_secs(8))
+        .send_string(&body)
+        .map_err(|e| format!("soap_{}: {}", action, e))?;
+    resp.into_string().map_err(|e| e.to_string())
+}
+
+/// UPnP 매핑 1회 시도. 검증(GetSpecificPortMapping)까지 통과해야 ok.
+fn upnp_map_once(port: u16) -> Result<Value, String> {
+    use std::net::UdpSocket;
+    let sock = UdpSocket::bind("0.0.0.0:0").map_err(|e| e.to_string())?;
+    sock.set_read_timeout(Some(std::time::Duration::from_secs(3)))
+        .map_err(|e| e.to_string())?;
+    let mut location = None;
+    for st in ["urn:schemas-upnp-org:device:InternetGatewayDevice:2",
+               "urn:schemas-upnp-org:device:InternetGatewayDevice:1",
+               "urn:schemas-upnp-org:service:WANIPConnection:1"] {
+        let msg = format!("M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\nMX: 2\r\nST: {}\r\n\r\n", st);
+        let _ = sock.send_to(msg.as_bytes(), "239.255.255.250:1900");
+        let mut buf = [0u8; 8192];
+        if let Ok((n, _)) = sock.recv_from(&mut buf) {
+            if let Some(loc) = ssdp_location(&String::from_utf8_lossy(&buf[..n])) {
+                location = Some(loc);
+                break;
+            }
+        }
+    }
+    let location = location.ok_or("upnp_gateway_not_found")?;
+    let desc = ureq::get(&location)
+        .timeout(std::time::Duration::from_secs(8)).call()
+        .map_err(|e| format!("upnp_desc: {}", e))?
+        .into_string().map_err(|e| e.to_string())?;
+    let (control, service) = upnp_control(&desc, &location)
+        .ok_or("upnp_control_url_not_found")?;
+    let hostport = location.split("://").nth(1)
+        .and_then(|r| r.split('/').next()).unwrap_or("").to_string();
+    let internal = local_ip_toward(&hostport).ok_or("upnp_local_ip_unknown")?;
+    let lease = 3600u32;
+    soap_call(&control, &service, "AddPortMapping", &format!(
+        "<NewRemoteHost></NewRemoteHost><NewExternalPort>{p}</NewExternalPort><NewProtocol>TCP</NewProtocol><NewInternalPort>{p}</NewInternalPort><NewInternalClient>{ip}</NewInternalClient><NewEnabled>1</NewEnabled><NewPortMappingDescription>nyangson-pc</NewPortMappingDescription><NewLeaseDuration>{lease}</NewLeaseDuration>",
+        p = port, ip = internal, lease = lease))?;
+    // 검증: 매핑이 실제로 조회되고 내부 클라이언트가 우리인지 확인.
+    let check = soap_call(&control, &service, "GetSpecificPortMappingEntry", &format!(
+        "<NewRemoteHost></NewRemoteHost><NewExternalPort>{}</NewExternalPort><NewProtocol>TCP</NewProtocol>", port))?;
+    let got_client = xml_tag(&check, "NewInternalClient").unwrap_or("");
+    if got_client != internal {
+        return Err(format!("upnp_verify_mismatch: {}", got_client));
+    }
+    let external_ip = soap_call(&control, &service, "GetExternalIPAddress", "")
+        .ok().and_then(|x| xml_tag(&x, "NewExternalIPAddress").map(|s| s.to_string()))
+        .unwrap_or_default();
+    Ok(json!({"state": "mapped", "external_port": port,
+              "external_ip": external_ip, "internal_client": internal,
+              "lease_sec": lease, "verified": true, "at": now()}))
+}
+
+fn upnp_renew_loop(port: u16) {
+    loop {
+        match upnp_map_once(port) {
+            Ok(v) => {
+                println!("[pc-nyangson] UPnP 매핑 검증 완료 port={}", port);
+                set_upnp_status(v);
+                std::thread::sleep(std::time::Duration::from_secs(1800));
+            }
+            Err(e) => {
+                eprintln!("[pc-nyangson] UPnP 매핑 실패: {}", e);
+                set_upnp_status(json!({"state": "failed", "error": e, "at": now()}));
+                std::thread::sleep(std::time::Duration::from_secs(60));
+            }
+        }
+    }
+}
+
+// 모바일 기생 중계 큐: PC가 릴레이 역할을 한다.
+// POST /mobile/tasks (PC 토큰) 작업 투입, GET /mobile/tasks/next
+// (모바일 토큰) 폰 폴링, POST /mobile/tasks/{id}/result (모바일 토큰),
+// GET /mobile/tasks/{id} (PC 토큰) 결과 조회. 메모리 큐, 만료 10분.
+struct MobileQueue {
+    tasks: Vec<Value>,
+    last_seen: u64,
+}
+static MOBILE_QUEUE: std::sync::Mutex<Option<MobileQueue>> =
+    std::sync::Mutex::new(None);
+
+fn mobile_status_json() -> Value {
+    let g = MOBILE_QUEUE.lock().unwrap();
+    match &*g {
+        Some(q) => json!({"queued": q.tasks.iter()
+                .filter(|t| t["status"] == "queued").count(),
+            "total": q.tasks.len(), "last_seen": q.last_seen}),
+        None => json!({"queued": 0, "total": 0, "last_seen": 0}),
+    }
+}
+
+fn bearer_ok(req: &tiny_http::Request, hash: &str) -> bool {
+    if hash.is_empty() { return false; }
+    req.headers().iter()
+        .find(|h| h.field.as_str().to_ascii_lowercase() == "authorization")
+        .and_then(|h| h.value.as_str().strip_prefix("Bearer "))
+        .map(|t| digest_eq(&sha256_hex(t), hash))
+        .unwrap_or(false)
+}
+
+fn respond_json(req: tiny_http::Request, code: u16, v: &Value) {
+    let _ = req.respond(tiny_http::Response::from_string(v.to_string())
+        .with_status_code(code)
+        .with_header(tiny_http::Header::from_bytes(
+            &b"Content-Type"[..], &b"application/json"[..]).unwrap()));
+}
+
+fn handle_mobile(cfg: &Config, mut req: tiny_http::Request, peer: &str) {
+    let url = req.url().to_string();
+    let method = format!("{:?}", req.method());
+    let pc_hash = TOKEN_HASH.lock().unwrap().clone()
+        .unwrap_or_else(|| cfg.token_sha256.clone());
+    let is_pc = bearer_ok(&req, &pc_hash);
+    let is_mobile = bearer_ok(&req, &cfg.mobile_token_sha256);
+    let mut body = String::new();
+    let _ = req.as_reader().take(4_000_000).read_to_string(&mut body);
+    let parsed: Value = serde_json::from_str(&body).unwrap_or(json!({}));
+    let mut g = MOBILE_QUEUE.lock().unwrap();
+    let q = g.get_or_insert_with(|| MobileQueue { tasks: Vec::new(), last_seen: 0 });
+    let cutoff = now().saturating_sub(600);
+    q.tasks.retain(|t| t["created_at"].as_u64().unwrap_or(0) >= cutoff);
+
+    if method == "Post" && url == "/mobile/tasks" {
+        if !is_pc { drop(g); return respond_json(req, 401, &json!({"ok": false, "error": "unauthorized"})); }
+        let id = random_token()[..32].to_string();
+        let task = json!({"id": id, "status": "queued",
+            "action": parsed.get("action").cloned().unwrap_or(json!(null)),
+            "payload": parsed.get("payload").cloned().unwrap_or(json!({})),
+            "created_at": now(), "result": null});
+        q.tasks.push(task.clone());
+        audit(cfg, "mobile_task", &format!("peer={} id={}", peer, id), true);
+        drop(g);
+        return respond_json(req, 200, &json!({"ok": true, "task": task}));
+    }
+    if method == "Get" && url.starts_with("/mobile/tasks/next") {
+        if !is_mobile { drop(g); return respond_json(req, 401, &json!({"ok": false, "error": "unauthorized"})); }
+        q.last_seen = now();
+        if let Some(task) = q.tasks.iter_mut().find(|t| t["status"] == "queued") {
+            task["status"] = json!("delivered");
+            task["delivered_at"] = json!(now());
+            let out = task.clone();
+            drop(g);
+            return respond_json(req, 200, &json!({"ok": true, "task": out}));
+        }
+        drop(g);
+        return respond_json(req, 204, &json!({"ok": true, "task": null}));
+    }
+    if method == "Post" && url.starts_with("/mobile/tasks/") && url.ends_with("/result") {
+        if !is_mobile { drop(g); return respond_json(req, 401, &json!({"ok": false, "error": "unauthorized"})); }
+        q.last_seen = now();
+        let id = url.trim_start_matches("/mobile/tasks/")
+            .trim_end_matches("/result").to_string();
+        if let Some(task) = q.tasks.iter_mut().find(|t| t["id"] == id.as_str()) {
+            if task["status"] != "done" {
+                task["status"] = json!("done");
+                task["result"] = parsed.get("result").cloned().unwrap_or(parsed.clone());
+                task["completed_at"] = json!(now());
+            }
+            let out = task.clone();
+            drop(g);
+            return respond_json(req, 200, &json!({"ok": true, "task": out}));
+        }
+        drop(g);
+        return respond_json(req, 404, &json!({"ok": false, "error": "task_not_found"}));
+    }
+    if method == "Get" && url.starts_with("/mobile/tasks/") {
+        if !is_pc { drop(g); return respond_json(req, 401, &json!({"ok": false, "error": "unauthorized"})); }
+        let id = url.trim_start_matches("/mobile/tasks/").to_string();
+        if let Some(task) = q.tasks.iter().find(|t| t["id"] == id.as_str()) {
+            let out = task.clone();
+            drop(g);
+            return respond_json(req, 200, &json!({"ok": true, "task": out}));
+        }
+        drop(g);
+        return respond_json(req, 404, &json!({"ok": false, "error": "task_not_found"}));
+    }
+    drop(g);
+    respond_json(req, 404, &json!({"ok": false, "error": "mobile_route_not_found"}))
 }
