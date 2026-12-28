@@ -5676,6 +5676,26 @@ def make_handler(relay: Relay, local_control=False):
                         "shell_version": BLUEPRINT_VERSION,
                         "html": CONTROL_UI_HTML})
                 return self._send(200, relay.control_state())
+            if path == "/pc/stream":
+                if not relay.pc_token_ok(self._token()):
+                    return self._send(401, {"error": "bad_pc_token"})
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.send_header("Cache-Control", "no-cache")
+                self.end_headers()
+                try:
+                    while True:
+                        PC_LAST_SEEN[0] = time.time()
+                        if PC_QUEUE:
+                            task = PC_QUEUE.pop(0)
+                            self.wfile.write(("data: " + json.dumps(task) + "\n\n").encode())
+                        else:
+                            self.wfile.write(b": heartbeat\n\n")
+                        self.wfile.flush()
+                        time.sleep(0.2 if PC_QUEUE else 5)
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
+                return
             if path == "/pc/next":
                 if not relay.pc_token_ok(self._token()):
                     return self._send(401, {"error": "bad_pc_token"})
