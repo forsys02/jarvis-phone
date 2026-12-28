@@ -1464,17 +1464,59 @@ fn pc_action(action: &str) -> Result<Value, String> {
 /// 화면 스크린샷: PowerShell로 캡처해 PNG base64 반환
 #[cfg(windows)]
 fn screenshot() -> Result<Value, String> {
-    let path = std::env::temp_dir().join("nyangsonpc-shot.jpg");
-    let script = format!(
-        "Add-Type -AssemblyName System.Windows.Forms,System.Drawing;          $b=[System.Windows.Forms.SystemInformation]::VirtualScreen;          $bmp=New-Object System.Drawing.Bitmap($b.Width,$b.Height);          $g=[System.Drawing.Graphics]::FromImage($bmp);          $g.CopyFromScreen($b.Location,[System.Drawing.Point]::Empty,$b.Size);          $w=960; $h=[int]($b.Height*$w/$b.Width); $small=New-Object System.Drawing.Bitmap($bmp,$w,$h); $enc=[System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders()|Where-Object{{$_.MimeType -eq 'image/jpeg'}}; $ep=New-Object System.Drawing.Imaging.EncoderParameters(1); $ep.Param[0]=New-Object System.Drawing.Imaging.EncoderParameter([System.Drawing.Imaging.Encoder]::Quality,[long]55); $small.Save('{}',$enc,$ep)",
-        path.display());
-    let out = { let mut c = Command::new("powershell"); c.args(["-NoProfile", "-Command", &script]); no_window(&mut c);
-        c.output().map_err(|e| e.to_string())? };
-    if !out.status.success() {
-        return Err(String::from_utf8_lossy(&out.stderr).to_string());
+    // 네이티브 GDI 캡처: PowerShell을 거치지 않아 백신 AMSI에 막히지 않는다.
+    use windows_sys::Win32::Graphics::Gdi::*;
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetSystemMetrics;
+    unsafe {
+        let x = GetSystemMetrics(76); // SM_XVIRTUALSCREEN
+        let y = GetSystemMetrics(77); // SM_YVIRTUALSCREEN
+        let w = GetSystemMetrics(78); // SM_CXVIRTUALSCREEN
+        let h = GetSystemMetrics(79); // SM_CYVIRTUALSCREEN
+        if w <= 0 || h <= 0 { return Err("screenshot_bad_screen_size".into()); }
+        let screen_dc = GetDC(std::ptr::null_mut());
+        if screen_dc.is_null() { return Err("screenshot_getdc_failed".into()); }
+        let mem_dc = CreateCompatibleDC(screen_dc);
+        let bmp = CreateCompatibleBitmap(screen_dc, w, h);
+        let old = SelectObject(mem_dc, bmp as _);
+        let ok = BitBlt(mem_dc, 0, 0, w, h, screen_dc, x, y, SRCCOPY | CAPTUREBLT);
+        if ok == 0 {
+            SelectObject(mem_dc, old); DeleteObject(bmp as _); DeleteDC(mem_dc);
+            ReleaseDC(std::ptr::null_mut(), screen_dc);
+            return Err("screenshot_bitblt_failed".into());
+        }
+        let mut info: BITMAPINFO = std::mem::zeroed();
+        info.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
+        info.bmiHeader.biWidth = w;
+        info.bmiHeader.biHeight = -h; // top-down
+        info.bmiHeader.biPlanes = 1;
+        info.bmiHeader.biBitCount = 32;
+        info.bmiHeader.biCompression = BI_RGB;
+        let mut pixels = vec![0u8; (w * h * 4) as usize];
+        let lines = GetDIBits(mem_dc, bmp, 0, h as u32, pixels.as_mut_ptr() as *mut _, &mut info, DIB_RGB_COLORS);
+        SelectObject(mem_dc, old); DeleteObject(bmp as _); DeleteDC(mem_dc);
+        ReleaseDC(std::ptr::null_mut(), screen_dc);
+        if lines == 0 { return Err("screenshot_getdibits_failed".into()); }
+        // 960 너비로 축소 (nearest) + BGRA -> RGB
+        let tw = 960i32.min(w);
+        let th = ((h as i64 * tw as i64) / w as i64).max(1) as i32;
+        let mut rgb = vec![0u8; (tw * th * 3) as usize];
+        for ty in 0..th {
+            let sy = (ty as i64 * h as i64 / th as i64) as i32;
+            for tx in 0..tw {
+                let sx = (tx as i64 * w as i64 / tw as i64) as i32;
+                let si = ((sy * w + sx) * 4) as usize;
+                let di = ((ty * tw + tx) * 3) as usize;
+                rgb[di] = pixels[si + 2];
+                rgb[di + 1] = pixels[si + 1];
+                rgb[di + 2] = pixels[si];
+            }
+        }
+        let mut jpeg: Vec<u8> = Vec::new();
+        jpeg_encoder::Encoder::new(&mut jpeg, 55)
+            .encode(&rgb, tw as u16, th as u16, jpeg_encoder::ColorType::Rgb)
+            .map_err(|e| e.to_string())?;
+        Ok(json!({"jpeg_base64": base64_encode(&jpeg), "bytes": jpeg.len(), "width": tw, "height": th, "native": true}))
     }
-    let bytes = fs::read(&path).map_err(|e| e.to_string())?;
-    Ok(json!({"jpeg_base64": base64_encode(&bytes), "bytes": bytes.len(), "width": 960}))
 }
 
 #[cfg(not(windows))]
