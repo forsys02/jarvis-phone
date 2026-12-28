@@ -544,7 +544,18 @@ fn call_tool(cfg: &Config, name: &str, args: &Value) -> Result<Value, String> {
     }
     let s = |k: &str| args.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
     match name {
-        "get_manual" => Ok(json!({"manual_version": MANUAL_VERSION, "manual": MANUAL})),
+        "get_manual" => {
+            // 지정 파일(기본 c:\agents.md)이 있으면 그 내용을, 없으면 내장 매뉴얼을 쓴다.
+            let path = std::env::var("PC_NYANGSON_MANUAL_PATH")
+                .unwrap_or_else(|_| "c:\\agents.md".to_string());
+            match fs::read_to_string(&path) {
+                Ok(text) if !text.trim().is_empty() =>
+                    Ok(json!({"manual_version": MANUAL_VERSION, "manual": text,
+                              "manual_source": path})),
+                _ => Ok(json!({"manual_version": MANUAL_VERSION, "manual": MANUAL,
+                               "manual_source": "embedded"})),
+            }
+        }
         "get_status" => Ok(json!({
             "name": "pc-nyangson", "version": env!("CARGO_PKG_VERSION"),
             "uptime_sec": now() - cfg.started, "allow_write": ALLOW_WRITE.load(Ordering::Relaxed),
