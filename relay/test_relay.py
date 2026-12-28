@@ -303,7 +303,7 @@ class RelayTest(unittest.TestCase):
             self.relay.admin_token = None
         self.assertEqual(status, 200)
         self.assertTrue(body["ok"])
-        self.assertEqual(body["version"], "0.10.83")
+        self.assertEqual(body["version"], "0.10.84")
         self.assertEqual(body["blueprint_version"], "0.10.77")
         self.assertEqual(body["space_prompt_version"], "0.10.77")
         self.assertTrue(body["update_manifest_url"].endswith("/MANIFEST.json"))
@@ -629,6 +629,40 @@ class RelayTest(unittest.TestCase):
         # queue now empty -> 204 after short poll
         status, empty = call(self.base, "GET", "/tasks/next?timeout=0", token=device)
         self.assertEqual(status, 204)
+
+    def test_origin_binding_muse_and_admin(self):
+        created, claimed = self.pair()
+        muse, device = created["muse_token"], claimed["device_token"]
+        proxied = {"X-Forwarded-For": "203.0.113.9",
+                   "Host": "relay.example-tunnel.test"}
+        # 토큰이 맞아도 터널·프록시 경유 뮤즈 API는 403
+        status, body = call(self.base, "POST", "/tasks",
+                            {"action": "snapshot"}, token=muse,
+                            headers=proxied)
+        self.assertEqual((status, body["error"]), (403, "origin_not_bound"))
+        status, body = call(self.base, "GET", "/checkpoints", token=muse,
+                            headers={"Cf-Connecting-Ip": "203.0.113.9"})
+        self.assertEqual((status, body["error"]), (403, "origin_not_bound"))
+        # 관리자 API도 마찬가지 (루프백으로 보여도 프록시 헤더면 거부)
+        status, _ = call(self.base, "POST", "/pair/new", {}, headers=proxied)
+        self.assertEqual(status, 403)
+        status, _ = call(self.base, "GET", "/status", headers=proxied)
+        self.assertEqual(status, 403)
+        # 직접 로컬 뮤즈 호출은 정상, 폰 기기 API는 터널 경유도 정상
+        status, task = call(self.base, "POST", "/tasks",
+                            {"action": "snapshot"}, token=muse)
+        self.assertEqual(status, 201)
+        status, nxt = call(self.base, "GET", "/tasks/next?timeout=2",
+                           token=device, headers=proxied)
+        self.assertEqual(status, 200)
+        self.assertEqual(nxt["id"], task["id"])
+        # 판정 함수 단위: 비루프백·공개 Host 거부, 로컬 Host 허용
+        self.assertFalse(relay_mod.local_origin_ok("192.168.0.5", {}))
+        self.assertFalse(relay_mod.local_origin_ok(
+            "127.0.0.1", {"Host": "relay.example-tunnel.test"}))
+        self.assertTrue(relay_mod.local_origin_ok(
+            "127.0.0.1", {"Host": "127.0.0.1:8787"}))
+        self.assertTrue(relay_mod.local_origin_ok("::1", {"Host": "[::1]:8787"}))
 
     def test_code_single_use_and_bad_tokens(self):
         created, _ = self.pair()

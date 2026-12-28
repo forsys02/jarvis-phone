@@ -33,6 +33,12 @@ Env:
                         and no re-pairing. 0 disables the board.
   RELAY_BOARD_URL       board RTDB base URL (default: nyangson-board)
   RELAY_BOARD_API_KEY   Firebase web API key (public identifier)
+  RELAY_ALLOW_REMOTE_MUSE
+                        1이면 뮤즈·관리자 API의 출발지 바인딩을 끈다
+                        (기본 0=켜짐: 직접 로컬 출발지만 허용. 터널·
+                        프록시를 거쳐 온 요청은 muse_token·관리자
+                        토큰이 맞아도 403 origin_not_bound. 폰 기기
+                        API는 터널 경유가 정상이라 바인딩 대상 아님)
 
 API (JSON, Authorization: Bearer <token>):
   GET  /health                     -> 무인증: {ok, version, relay_version,
@@ -133,7 +139,7 @@ class _NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
 
-VERSION = "0.10.83"
+VERSION = "0.10.84"
 BLUEPRINT_VERSION = "0.10.77"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
 SPACE_VERSION = BLUEPRINT_VERSION  # 같은 값의 별칭
 PROTOCOL_VERSION = "1.0"  # APK-릴레이 규약. 메이저가 다르면 호환 불가
@@ -172,6 +178,42 @@ STATE_FILE = os.environ.get(
     "RELAY_STATE_FILE",
     os.path.join(os.path.expanduser("~"), ".config", "nyangson",
                  "relay-state.json"))
+
+# 출발지 바인딩(2026-12-28): 뮤즈·관리자 API는 릴레이가 사는 VM 안의
+# 소유자 Muse만 쓴다. 터널(cloudflared 등)·프록시를 거쳐 온 요청도
+# client_address는 루프백으로 보이므로 IP만으로는 못 가른다. 직접 로컬
+# 호출은 (1) 루프백 출발지 (2) 로컬 Host (3) 프록시 헤더 없음, 셋 다
+# 만족한다. 터널 경유는 Host가 공개 도메인이거나 X-Forwarded-*/Cf-*
+# 헤더가 붙어 탈락한다 — 공격자가 헤더를 지울 수는 없고(프록시가
+# 붙인다), Host를 루프백으로 위조하면 터널 라우팅 자체가 닿지 않는다.
+# 토큰이 새도 다른 Muse·외부에서는 못 쓴다. 폰 기기 API는 터널
+# 경유가 정상이라 대상이 아니다.
+_PROXY_HEADERS = ("x-forwarded-for", "x-forwarded-host",
+                  "x-forwarded-proto", "forwarded", "cf-connecting-ip",
+                  "true-client-ip", "x-real-ip")
+_LOOPBACK_HOSTS = ("127.0.0.1", "::1", "localhost")
+
+
+def local_origin_ok(client_ip, headers):
+    """직접 로컬 출발지인가. headers는 매핑(get) 또는 None."""
+    if os.environ.get("RELAY_ALLOW_REMOTE_MUSE") == "1":
+        return True
+    if client_ip not in _LOOPBACK_HOSTS:
+        return False
+    if headers is None:
+        return True
+    get = headers.get
+    for name in _PROXY_HEADERS:
+        if get(name) or get(name.title()):
+            return False
+    host = (get("Host") or get("host") or "").strip().lower()
+    if host:
+        hostname = host[1:].split("]")[0] if host.startswith("[") \
+            else host.split(":")[0]
+        if hostname.rstrip(".") not in _LOOPBACK_HOSTS:
+            return False
+    return True
+
 
 # 플레이스홀더(example.com 등) 주소는 실제 주소가 아니다. 배경 작업이
 # 예시 주소로 연결을 시도해 허가 요청/피싱 표면을 만들지 않게 거부한다.
@@ -1040,6 +1082,7 @@ CAPABILITIES = {
         "keyword_limit": "아이콘/이미지 버튼·다른 표현은 키워드 가드가 놓칠 수 있음. 승인 카드에 대상 앱·라벨 표시",
     },
     "security": {
+        "origin_binding": "뮤즈 API(작업 생성·조회, 체크포인트 목록·결정)와 관리자 API(페어링 발급·상태·관제·상세 health)는 출발지 바인딩: 직접 로컬 출발지(루프백+로컬 Host+프록시 헤더 없음)만 허용하고 터널·프록시 경유는 토큰이 맞아도 403 origin_not_bound. muse_token·관리자 토큰이 새도 다른 Muse·외부에서는 못 쓴다. 폰 기기 API는 터널 경유가 정상이라 대상 아님. 끄려면 RELAY_ALLOW_REMOTE_MUSE=1(권장 안 함)",
         "health_minimal": "무인증 GET /health와 /health?lite=1은 {ok,version,relay_version,protocol_version,lite}만 반환한다. 상세(device_summary/board/supervisor/capabilities/public_url/counts/autoupdate/safeguards)는 관리자 토큰 Bearer가 맞을 때만. 관리자 토큰을 터널 너머 공개 주소로 보내지 않는다(로컬 주소+토큰 파일로 조회)",
         "pair_revoke_rotate": "POST /pair/revoke(기기 토큰=자기 페어링, 관리자 토큰+pair_id=해당 페어링)는 페어링·비밀·대기 작업·체크포인트를 삭제한다. POST /pair/rotate(기기 토큰)는 새 device_token과 rendezvous_secret을 발급하고 옛것을 즉시 무효화한다. GET /pairs·POST /pairs/cleanup은 관리자 전용(미claim 만료+90일 무접속 정리)",
         "e2e_envelope": "ChaCha20-Poly1305(RFC 8439) 봉투 {e2e:1,nonce:b64(12B),ct:b64(암호문+태그16)}. 키=SHA256(secret_bytes+b'nyangson-e2e-v1'), secret_bytes=rendezvous_secret hex 디코드(claim은 SHA256(pairing_secret utf8) 원본). AAD=(pair_id+'|'+direction) utf8, direction=task/result/hello/claim(rotate 응답은 hello). 폰이 X-Nyangson-E2E: 1로 폴링하면 작업 응답이 봉투, 결과/hello는 봉투로 보내고 응답도 봉투, claim은 e2e_claim=1이면 pairing_link의 s 비밀로 응답 암호화(봉투에 pair_id 동봉). 복호화 실패는 400, 평문 폴백 없음. 헤더 없는 옛 폰은 기존 평문 경로",
@@ -1621,12 +1664,15 @@ class Relay:
                                       "verified": None, "address": None,
                                       "failures": 0, "next_retry_at": None}
 
-    def admin_ok(self, token, client_ip):
-        """Pairing-code issuance is admin-only: Bearer RELAY_ADMIN_TOKEN if
-        configured, otherwise loopback callers only. Never public."""
+    def admin_ok(self, token, client_ip, headers=None):
+        """Pairing-code issuance is admin-only: direct local origin
+        (출발지 바인딩) plus Bearer RELAY_ADMIN_TOKEN if configured.
+        Tunnel/proxied callers are rejected even with the token."""
+        if not local_origin_ok(client_ip, headers):
+            return False
         if self.admin_token:
             return bool(token) and hmac.compare_digest(token, self.admin_token)
-        return client_ip in ("127.0.0.1", "::1", "localhost")
+        return True
 
     def admin_token_ok(self, token):
         """관리자 토큰 Bearer가 정확히 맞을 때만 True(루프백만으로는 아님).
@@ -4967,6 +5013,17 @@ def make_handler(relay: Relay, local_control=False):
             auth = self.headers.get("Authorization", "")
             return auth[7:].strip() if auth.lower().startswith("bearer ") else None
 
+        def _muse_pair(self):
+            """뮤즈 API 공통 가드: 출발지 바인딩 + muse_token.
+            실패하면 오류 응답을 보내고 None을 돌려준다."""
+            if not local_origin_ok(self.client_address[0], self.headers):
+                self._send(403, {"error": "origin_not_bound"})
+                return None
+            pair = relay.pair_for_muse(self._token())
+            if not pair:
+                self._send(401, {"error": "bad_muse_token"})
+            return pair
+
         def do_GET(self):
             parsed = urlparse(self.path)
             path = parsed.path.rstrip("/") or "/"
@@ -4976,7 +5033,9 @@ def make_handler(relay: Relay, local_control=False):
                 # 상세는 관리자 토큰 Bearer가 맞을 때만. 루프백만으로는
                 # 열지 않는다(터널 너머 요청도 루프백으로 보일 수 있다).
                 return self._send(200, relay.health(
-                    lite=lite, admin=relay.admin_token_ok(self._token())))
+                    lite=lite, admin=relay.admin_token_ok(self._token())
+                    and local_origin_ok(self.client_address[0],
+                                        self.headers)))
             if path == "/identity":
                 # 토큰 없이 호출한다(신원 확인이 토큰 전송보다 먼저다).
                 # proof는 nonce HMAC이라 재사용할 수 없다.
@@ -4993,7 +5052,9 @@ def make_handler(relay: Relay, local_control=False):
                 # 127.0.0.1 바인딩·터널 미연결)에서는 토큰 없이 연다:
                 # 공간 샌드박스는 토큰 파일을 못 읽고 토큰은 수시로
                 # 바뀌어 버튼이 폰에 닿지 않았다(2026-12-25 실측).
-                if not local_control and not relay.admin_token_ok(self._token()):
+                if not local_control and not (relay.admin_token_ok(self._token())
+                        and local_origin_ok(self.client_address[0],
+                                            self.headers)):
                     return self._send(403, {"error": "admin_only"})
                 if path == "/control/ui":
                     return self._send(200, {
@@ -5003,11 +5064,11 @@ def make_handler(relay: Relay, local_control=False):
                         "html": CONTROL_UI_HTML})
                 return self._send(200, relay.control_state())
             if path == "/pairs":
-                if not relay.admin_ok(self._token(), self.client_address[0]):
+                if not relay.admin_ok(self._token(), self.client_address[0], self.headers):
                     return self._send(403, {"error": "admin_only"})
                 return self._send(200, relay.pairs_list())
             if path == "/status":
-                if not relay.admin_ok(self._token(), self.client_address[0]):
+                if not relay.admin_ok(self._token(), self.client_address[0], self.headers):
                     return self._send(403, {"error": "admin_only"})
                 return self._send(200, relay.status())
             if path == "/tasks/next":
@@ -5043,9 +5104,9 @@ def make_handler(relay: Relay, local_control=False):
             except ValueError:
                 timeout = 0.0
             if path == "/checkpoints":
-                pair = relay.pair_for_muse(self._token())
+                pair = self._muse_pair()
                 if not pair:
-                    return self._send(401, {"error": "bad_muse_token"})
+                    return
                 return self._send(200, {"checkpoints":
                                         relay.checkpoint_list(pair, timeout)})
             if path.startswith("/checkpoints/"):
@@ -5057,9 +5118,9 @@ def make_handler(relay: Relay, local_control=False):
                     pair, path[len("/checkpoints/"):], timeout)
                 return self._send(err[0], {"error": err[1]}) if err else self._send(200, cp)
             if path.startswith("/tasks/"):
-                pair = relay.pair_for_muse(self._token())
+                pair = self._muse_pair()
                 if not pair:
-                    return self._send(401, {"error": "bad_muse_token"})
+                    return
                 task, err = relay.task_get(pair, path[len("/tasks/"):], timeout)
                 return self._send(err[0], {"error": err[1]}) if err else self._send(200, task)
             return self._send(404, {"error": "not_found"})
@@ -5072,20 +5133,22 @@ def make_handler(relay: Relay, local_control=False):
             if local_control and path != "/control/action":
                 return self._send(404, {"error": "not_found"})
             if path == "/control/action":
-                if not local_control and not relay.admin_token_ok(self._token()):
+                if not local_control and not (relay.admin_token_ok(self._token())
+                        and local_origin_ok(self.client_address[0],
+                                            self.headers)):
                     return self._send(403, {"error": "admin_only"})
                 result, err = relay.control_action(
                     body.get("action"), body)
                 return self._send(err[0], {"error": err[1]}) if err \
                     else self._send(200, result)
             if path == "/pair/new":
-                if not relay.admin_ok(self._token(), self.client_address[0]):
+                if not relay.admin_ok(self._token(), self.client_address[0], self.headers):
                     return self._send(403, {"error": "admin_only"})
                 return self._send(201, relay.pair_new(
                     body.get("relay_url"), body.get("rendezvous_url")))
             if path == "/rendezvous/pointer":
                 # Admin-only like /pair/new: never expose via public proxy.
-                if not relay.admin_ok(self._token(), self.client_address[0]):
+                if not relay.admin_ok(self._token(), self.client_address[0], self.headers):
                     return self._send(403, {"error": "admin_only"})
                 pointer, err = relay.rendezvous_pointer(
                     body.get("relay_url"), body.get("pair_id"))
@@ -5093,7 +5156,7 @@ def make_handler(relay: Relay, local_control=False):
             if path == "/autoupdate/check":
                 # 관제 백엔드가 옛 버전을 봤을 때 30분 주기를 기다리지
                 # 않고 즉시 확인을 찌른다. 관리자 전용, 공개 금지.
-                if not relay.admin_ok(self._token(), self.client_address[0]):
+                if not relay.admin_ok(self._token(), self.client_address[0], self.headers):
                     return self._send(403, {"error": "admin_only"})
                 trigger = getattr(relay, "autoupdate_trigger", None)
                 if trigger is None:
@@ -5106,21 +5169,21 @@ def make_handler(relay: Relay, local_control=False):
                                         "autoupdate": dict(relay.autoupdate_state)})
             if path == "/rendezvous/publish":
                 # keepalive/ensure용 전체 재송출. 관리자 전용, 공개 금지.
-                if not relay.admin_ok(self._token(), self.client_address[0]):
+                if not relay.admin_ok(self._token(), self.client_address[0], self.headers):
                     return self._send(403, {"error": "admin_only"})
                 public = (body.get("relay_url")
                           or os.environ.get("RELAY_PUBLIC_URL") or "")
                 return self._send(200, relay.publish_all_board(
                     public, force=bool(body.get("force"))))
             if path == "/pairs/cleanup":
-                if not relay.admin_ok(self._token(), self.client_address[0]):
+                if not relay.admin_ok(self._token(), self.client_address[0], self.headers):
                     return self._send(403, {"error": "admin_only"})
                 return self._send(200, relay.pairs_cleanup())
             if path == "/pair/revoke":
                 pair = relay.pair_for_device(self._token())
                 if pair:
                     result, err = relay.pair_revoke(pair["pair_id"])
-                elif relay.admin_ok(self._token(), self.client_address[0]):
+                elif relay.admin_ok(self._token(), self.client_address[0], self.headers):
                     if not body.get("pair_id"):
                         return self._send(400, {"error": "pair_id_required"})
                     result, err = relay.pair_revoke(body.get("pair_id"))
@@ -5184,16 +5247,16 @@ def make_handler(relay: Relay, local_control=False):
                 relay.touch_device(pair, self.headers.get("X-Nyangson-Version"))
                 return self._send(201, relay.checkpoint_create(pair, body))
             if path.startswith("/checkpoints/") and path.endswith("/decision"):
-                pair = relay.pair_for_muse(self._token())
+                pair = self._muse_pair()
                 if not pair:
-                    return self._send(401, {"error": "bad_muse_token"})
+                    return
                 cp_id = path[len("/checkpoints/"):-len("/decision")]
                 cp, err = relay.checkpoint_decide(pair, cp_id, body)
                 return self._send(err[0], {"error": err[1]}) if err else self._send(200, cp)
             if path == "/tasks":
-                pair = relay.pair_for_muse(self._token())
+                pair = self._muse_pair()
                 if not pair:
-                    return self._send(401, {"error": "bad_muse_token"})
+                    return
                 task, err = relay.task_create(pair, body)
                 return self._send(err[0], {"error": err[1]}) if err else self._send(201, task)
             if path.startswith("/tasks/") and path.endswith("/result"):
