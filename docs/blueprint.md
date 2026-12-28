@@ -768,3 +768,4 @@ BouncyCastle 1.81 중 AES-GCM/HKDF/SHA256/Base64 부분만 쓴다. 빌드 시
 - 랑데부 포인터 서명 검증 실패 시 붙지 않고 기다린다.
 - PC 폴링 간격 2초(빈 큐), 실패 백오프 5초. pc_last_seen 갱신은 폴링마다.
 - 명령 id 멱등 처리: 같은 id 재수신 시 실행하지 않고 duplicate 반환.
+- PC 연결은 SSE(`/pc/stream`)로 전환: 하트비트 5초, 명령 즉시 푸시, 끊기면 자동 재연결. 폴링(`/pc/next`)은 폴백으로 유지.
