@@ -2540,7 +2540,7 @@ class Relay:
                             fetch=None, manifest_url=None, exe_path=None):
         """공식 냥손PC exe에 출발지 바인딩+네트워크 설정을 심어 돌려준다.
 
-        네트워크는 테일스케일 전용(allow_lan=False)으로 고정이다.
+        네트워크는 직접 HTTPS 8989(출발지 서명+토큰), allow_lan=False 고정이다.
         고르는 메뉴가 없고, network_mode="lan" 요청도 거부한다. 최초 설치
         비밀번호는 없으며, 첫 실행 토큰을 관제판에 한 번 등록한다. 공식
         exe는 서명 MANIFEST의 pc_exe_url·pc_exe_sha256 검증을 통과한
@@ -4671,7 +4671,7 @@ box-shadow:0 8px 22px var(--accent-glow),inset 0 1px 0 rgba(255,255,255,.45)}
 <div id="pairArea"></div>
 <div class="muted" style="margin-top:8px">키 심어진 APK는 1시간·1회용이라 공유 금지예요. 페어링 코드 발급은 APK를 바로 못 받을 때 쓰는 폴백이에요.</div>
 </section>
-<div class="section-head"><h2>💻 냥손PC</h2><div class="muted">윈도우 PC를 움직이는 손이에요. 폰 빠른 실행과는 별개로, 자기 Muse가 테일넷으로 PC에 붙어 파일·앱·창·미디어를 다뤄요. 테일스케일 전용이고, 출발지는 소유자 Muse 주소로 자동 고정돼 그 Muse만 쓸 수 있어요.</div></div>
+<div class="section-head"><h2>💻 냥손PC</h2><div class="muted">윈도우 PC를 움직이는 손이에요. 폰 빠른 실행과는 별개로, 자기 Muse가 PC exe 직접 HTTPS 서버 8989로 붙어 파일·앱·창·미디어를 다뤄요. 출발지 서명 헤더와 토큰이 둘 다 있어야 통과하고(서명 없으면 403, 인증 없거나 틀리면 401), 18790 테일넷은 바인딩된 출발지만 허용해요.</div></div>
 <section class="card t-blue"><h2><span class="ic blue">💻</span>냥손PC 연결 · 토큰 등록</h2>
 <div class="muted">비밀번호는 없어요. PC 첫 실행 때 생긴 토큰을 아래에 한 번 등록하면 연결이 끝나요.</div>
 <div style="margin-top:10px"><b>PC 토큰 등록 (척척이 전용)</b>
@@ -4687,7 +4687,7 @@ box-shadow:0 8px 22px var(--accent-glow),inset 0 1px 0 rgba(255,255,255,.45)}
 <details style="margin-top:14px;border-top:1px solid var(--border);padding-top:12px"><summary style="cursor:pointer"><b>새로 설치·재설치할 때만</b> — 냥손PC exe 받기</summary>
 <div class="muted">exe를 받아 PC에서 실행하면 바로 활성화되고 토큰이 클립보드에 복사돼요. 위 토큰 등록 칸에 한 번 붙여넣으면 연결이 끝나요(1시간 안에 실행, 공유 금지). 처음 설치하면 바탕화면에 냥손PC 바로가기가 생기고 트레이에 상주해요.</div>
 <div class="row" style="margin-top:8px"><button class="primary" id="pcExePersonalized" type="button">냥손PC exe 받기</button></div>
-<div class="muted" id="pcMsg" style="margin-top:8px">PC는 릴레이에 SSE로 붙어요. PC 포트는 열지 않고, 같은 네트워크가 아니어도 명령이 닿아요. 트레이 아이콘이 녹색이면 릴레이 연결됨, 주황색이면 끊김이에요. 실행 뒤 토큰을 위 등록 칸에 한 번 붙여넣으면 연결이 끝나요.</div>
+<div class="muted" id="pcMsg" style="margin-top:8px">PC는 직접 HTTPS 8989가 1순위예요. 트레이 아이콘은 다이렉트 파랑·릴레이 녹색·끊김 주황이고 툴팁/메뉴에 글자로도 표시돼요. 모바일은 PC를 쓸 수 있으면 PC 먼저, 아니면 life 릴레이로 붙는 설계 방향이며 PC 우선 전체 경로는 아직 미완이에요. 실행 뒤 토큰을 위 등록 칸에 한 번 붙여넣으면 연결이 끝나요.</div>
 </details></section>
 <div class="section-head"><h2>🐾 공통</h2><div class="muted">냥손mobile·냥손PC 둘 다에 걸리는 관리와 설치 주소예요.</div></div>
 <section class="card t-purple"><h2><span class="ic purple">🛠</span>관리</h2>
@@ -4869,7 +4869,7 @@ function downloadPersonalizedPcExe(){
     a.download=r.filename||"pc-nyangson-personalized.exe";
     document.body.appendChild(a);a.click();a.remove();
     setTimeout(function(){URL.revokeObjectURL(url);},60000);
-    if(msg)msg.textContent="받았어요 — 1시간 안에 PC에서 실행하세요. 토큰이 복사되면 위 등록 칸에 한 번 붙여넣어 주세요. 네트워크: 테일스케일 전용(고정)"+(r.owner_only?". 출발지는 소유자 Muse 주소로 고정됐어요":"")+". 이 파일은 공유하지 마세요.";
+    if(msg)msg.textContent="받았어요 — 1시간 안에 PC에서 실행하세요. 토큰이 복사되면 위 등록 칸에 한 번 붙여넣어 주세요. 네트워크: 직접 HTTPS 8989(출발지 서명+토큰)"+(r.owner_only?". 출발지는 소유자 Muse 주소로 고정됐어요":"")+". 이 파일은 공유하지 마세요.";
     btn.disabled=false;
   }).catch(function(e){
     // 직접 다운로드가 막히면 척척이에게 요청해 채팅방 파일로 받는다.
