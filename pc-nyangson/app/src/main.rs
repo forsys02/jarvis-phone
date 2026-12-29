@@ -618,7 +618,7 @@ fn peer_allowed_direct(ip: &std::net::IpAddr, allow_lan: bool, bound: &[String],
     ip.is_loopback() || peer_allowed(ip, allow_lan, bound, owner_only)
 }
 
-const MANUAL_VERSION: &str = "2026-12-28.1";
+const MANUAL_VERSION: &str = "2026-12-29.1";
 const MANUAL: &str = include_str!("../../../docs/nyangson-pc-manual.md");
 const INSTRUCTIONS: &str = "냥손PC에 접속했습니다. 작업 전에 get_manual 도구를 호출해 기초 매뉴얼을 정독하세요. PC 작업 폴더의 규칙 파일도 먼저 확인하세요: 1) 작업 폴더 루트의 포인터 문서(예: DOCS_SUMMARY.md)가 가리키는 요약 문서의 핵심 규칙과 최근 기록, 2) 실수 기록 문서(예: CMD_MISTAKES.md). 원본 규칙 문서(예: AGENTS.md)가 있으면 그 내용이 우선하고, 아카이브 문서는 검색으로만 꺼냅니다. 토큰·비밀번호 같은 비밀값은 로그·채팅·파일에 남기지 마세요. 쓰기 도구 호출에는 ack_manual_version에 매뉴얼 버전을 함께 보내야 하며, 없으면 서버가 거부합니다. 구매·결제·삭제·송금·비밀번호 입력은 자동으로 실행하지 마세요. 결과는 실제 값으로 보고하세요.";
 
@@ -660,6 +660,7 @@ fn tool_list() -> Value {
         t("pc_key", "키 입력을 보낸다(쓰기 등급, SendKeys 형식). 포커스된 창에 들어간다.", json!({"keys": {"type": "string", "description": "SendKeys 문자열"}}), json!(["keys"])),
         t("pc_type", "본문 전체 한 번에 입력 (쓰기). mode=paste(기본): 클립보드 복사 후 Ctrl+V 한 번, 이전 클립보드 복원. mode=type: 유니코드 키 이벤트를 한 번의 SendInput으로 전송. PowerShell을 띄우지 않음", json!({"text": {"type": "string", "description": "입력할 본문 전체"}, "mode": {"type": "string", "enum": ["paste", "type"], "description": "paste=클립보드 붙여넣기(기본), type=유니코드 키 이벤트"}, "restore_clipboard": {"type": "boolean", "description": "paste 후 이전 클립보드 복원 여부"}}), json!(["text"])),
         t("autostart_set", "로그인 시 자동시작을 켜거나 끈다(쓰기 등급).", json!({"enabled": {"type": "boolean", "description": "true면 켜기, false면 끄기"}}), json!(["enabled"])),
+        t("relay_config_set", "릴레이 주소 자동 발견용 설정 기록(쓰기 등급): exe 옆 relay.json에 url(https만, 루프백 http 허용)을 병합 기록한다. token을 주면 exe 토큰 해시와 일치할 때만 함께 기록하고 불일치면 거부한다. token을 생략하면 기존 토큰을 유지한다. 릴레이가 주소 회전·토큰 등록 때 테일넷 RPC로 푸시하는 경로이며, 사용자는 relay.json을 직접 수정하지 않는다.", json!({"url": {"type": "string", "description": "현재 릴레이 공개 주소(https)"}, "token": {"type": "string", "description": "PC 토큰 원문(선택). 해시가 exe와 일치할 때만 기록됨"}}), json!(["url"])),
         t("cua_observe", "CUA 관찰(읽기 등급): 스크린샷+창 목록+manual_version을 한 번에 반환한다. 화면에 비밀값이 보일 수 있으니 공유에 주의하라.", json!({}), json!([])),
         t("cua_act", "CUA 실행(쓰기 등급): steps 배열(최대 50)로 pc_click/pc_type/pc_key/wait를 순차 실행하고 단계별 결과를 반환한다. 실패 단계에서 멈춘다.", json!({"steps": {"type": "array", "description": "action 필드를 가진 단계 객체 배열"}}), json!(["steps"])),
         t("bg_status", "병렬 작업 애드온(CUA Driver) 상태(읽기 등급): 고정 버전·설치 여부·경로·실행 중 여부. 드라이버는 네트워크 포트를 열지 않고 exe 자식 프로세스 stdio로만 붙는다.", json!({}), json!([])),
@@ -670,7 +671,7 @@ fn tool_list() -> Value {
 }
 
 fn is_write_tool(name: &str) -> bool {
-    matches!(name, "write_to_file" | "run_command" | "pc_action" | "file_upload" | "session_start" | "session_input" | "session_close" | "git" | "clipboard_set" | "window_focus" | "app_launch" | "open_url" | "volume_set" | "sleep_pc" | "adb_shell" | "pc_click" | "pc_key" | "pc_type" | "autostart_set" | "cua_act" | "bg_call")
+    matches!(name, "write_to_file" | "run_command" | "pc_action" | "file_upload" | "session_start" | "session_input" | "session_close" | "git" | "clipboard_set" | "window_focus" | "app_launch" | "open_url" | "volume_set" | "sleep_pc" | "adb_shell" | "pc_click" | "pc_key" | "pc_type" | "autostart_set" | "cua_act" | "bg_call" | "relay_config_set")
 }
 
 fn call_tool(cfg: &Config, name: &str, args: &Value) -> Result<Value, String> {
@@ -748,6 +749,9 @@ fn call_tool(cfg: &Config, name: &str, args: &Value) -> Result<Value, String> {
             "mobile_relay_enabled": cfg.mobile_relay_enabled,
             "mobile": mobile_status_json(),
             "relay_connected": RELAY_CONNECTED.load(Ordering::Relaxed),
+            "relay_url_set": relay_url_status().0,
+            "relay_token_set": relay_url_status().1,
+            "relay_config_source": relay_url_status().2,
             "tray_state": tray_state(RELAY_CONNECTED.load(Ordering::Relaxed),
                 LAST_DIRECT_OK.load(Ordering::Relaxed),
                 LAST_TAILSCALE_OK.load(Ordering::Relaxed), now()).0,
@@ -766,6 +770,19 @@ fn call_tool(cfg: &Config, name: &str, args: &Value) -> Result<Value, String> {
             "port_check": external_port_check_cached(),
             "bg_addon": cua_addon::status(),
         })),
+        "relay_config_set" => {
+            let token_arg = args.get("token");
+            let token = match token_arg {
+                None | Some(Value::Null) => None,
+                Some(Value::String(t)) if !t.is_empty() => Some(t.as_str()),
+                Some(_) => return Err("relay_token_format".into()),
+            };
+            let expected = TOKEN_HASH.lock().unwrap().clone()
+                .unwrap_or_else(|| cfg.token_sha256.clone());
+            let path = relay_config_path()
+                .ok_or_else(|| "relay_config_path_unknown".to_string())?;
+            merge_relay_config(&path, &s("url"), token, &expected)
+        }
         "view_file" => {
             let p = s("file_path");
             let data = fs::read(&p).map_err(|e| e.to_string())?;
@@ -862,7 +879,7 @@ fn handle_rpc(cfg: &Config, req: &Value, peer: &str) -> Value {
             let name = params.get("name").and_then(|v| v.as_str()).unwrap_or("");
             let args = params.get("arguments").cloned().unwrap_or(json!({}));
             match call_tool(cfg, name, &args) {
-                Ok(v) => { audit(cfg, name, &format!("peer={} {}", peer, args), true);
+                Ok(v) => { audit(cfg, name, &format!("peer={} {}", peer, redact_args_for_audit(&args)), true);
                            json!({"content": [{"type": "text", "text": v.to_string()}], "isError": false}) }
                 Err(e) => { audit(cfg, name, &format!("peer={} {}", peer, e), false);
                             json!({"content": [{"type": "text", "text": e}], "isError": true}) }
@@ -881,44 +898,210 @@ const PORT_CANDIDATES: [u16; 3] = [18790, 18791, 18792];
 
 static RELAY_CONNECTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static SEEN_IDS: std::sync::Mutex<Option<std::collections::HashSet<String>>> = std::sync::Mutex::new(None);
+
+/// exe 옆 relay.json 경로. 릴레이 주소·토큰은 사용자가 직접 수정하지
+/// 않고, 릴레이가 relay_config_set 도구로 푸시하거나 토큰 갱신 때
+/// exe가 직접 심는다.
+fn relay_config_path() -> Option<PathBuf> {
+    std::env::current_exe().ok()
+        .and_then(|e| e.parent().map(|d| d.join("relay.json")))
+}
+
+/// 릴레이 주소 검증·정규화. https만 허용하고 http는 루프백만 허용한다
+/// (로컬 테스트용). 자격 정보(userinfo)·쿼리·프래그먼트·공백은 거부해
+/// 가짜 릴레이로 토큰이 새는 표면을 줄인다.
+fn valid_relay_url(url: &str) -> Option<String> {
+    let url = url.trim().trim_end_matches('/');
+    if url.is_empty() || url.len() > 2048
+        || url.chars().any(|c| c.is_whitespace() || c.is_control())
+        || url.contains('?') || url.contains('#') {
+        return None;
+    }
+    let (scheme, rest) = url.split_once("://")?;
+    if scheme != "https" && scheme != "http" { return None; }
+    let authority = rest.split('/').next().unwrap_or("");
+    if authority.is_empty() || authority.contains('@') { return None; }
+    let host = if let Some(stripped) = authority.strip_prefix('[') {
+        stripped.split(']').next().unwrap_or("")
+    } else {
+        authority.rsplit_once(':').map(|(h, _)| h).unwrap_or(authority)
+    };
+    if host.is_empty()
+        || !host.chars().all(|c| c.is_ascii_alphanumeric()
+            || matches!(c, '.' | '-' | '_' | ':')) {
+        return None;
+    }
+    if scheme == "http"
+        && !matches!(host, "localhost" | "127.0.0.1" | "::1") {
+        return None;
+    }
+    Some(url.to_string())
+}
+
+struct RelayConfig {
+    url: String,
+    token: String,
+    source: &'static str,
+}
+
+fn read_relay_file() -> Value {
+    relay_config_path()
+        .and_then(|f| std::fs::read_to_string(f).ok())
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or(json!({}))
+}
+
+/// 지금 유효한 릴레이 설정(환경변수 우선, 없으면 relay.json).
+/// 주소·토큰이 둘 다 있고 주소가 유효할 때만 Some이다.
+fn read_relay_config() -> Option<RelayConfig> {
+    let file_cfg = read_relay_file();
+    let env_url = std::env::var("PC_NYANGSON_RELAY_URL").ok()
+        .filter(|v| !v.trim().is_empty());
+    let (raw_url, source) = match &env_url {
+        Some(u) => (u.clone(), "env"),
+        None => (file_cfg.get("url").and_then(|v| v.as_str())
+            .unwrap_or("").to_string(), "relay_json"),
+    };
+    let url = valid_relay_url(&raw_url)?;
+    let token = std::env::var("PC_NYANGSON_RELAY_TOKEN").ok()
+        .filter(|v| !v.is_empty())
+        .or_else(|| file_cfg.get("token").and_then(|v| v.as_str())
+            .map(|s| s.to_string()))
+        .unwrap_or_default();
+    if token.is_empty() { return None; }
+    Some(RelayConfig { url, token, source })
+}
+
+/// get_status용 비밀 아닌 값: (url 설정 여부, token 설정 여부, 출처).
+fn relay_url_status() -> (bool, bool, &'static str) {
+    let file_cfg = read_relay_file();
+    let env_url = std::env::var("PC_NYANGSON_RELAY_URL").ok()
+        .filter(|v| !v.trim().is_empty());
+    let (raw_url, source) = match &env_url {
+        Some(u) => (u.clone(), "env"),
+        None => (file_cfg.get("url").and_then(|v| v.as_str())
+            .unwrap_or("").to_string(), "relay_json"),
+    };
+    let url_set = valid_relay_url(&raw_url).is_some();
+    let token_set = std::env::var("PC_NYANGSON_RELAY_TOKEN")
+        .map(|v| !v.is_empty()).unwrap_or(false)
+        || file_cfg.get("token").and_then(|v| v.as_str())
+            .map(|t| !t.is_empty()).unwrap_or(false);
+    (url_set, token_set, if url_set { source } else { "none" })
+}
+
+/// relay.json 병합 기록. token을 주면 해시가 exe 토큰 해시와 일치할
+/// 때만 기록하고, 불일치면 아무것도 쓰지 않고 거부한다. token을
+/// 생략하면 기존 토큰을 유지한다. 토큰 원문은 반환값·오류에 넣지 않는다.
+fn merge_relay_config(path: &Path, url: &str, token: Option<&str>,
+                      expected_token_sha256: &str)
+    -> Result<Value, String> {
+    let url = valid_relay_url(url)
+        .ok_or_else(|| "relay_url_must_be_https".to_string())?;
+    if let Some(t) = token {
+        if expected_token_sha256.is_empty()
+            || !digest_eq(&sha256_hex(t), expected_token_sha256) {
+            return Err("relay_token_mismatch".into());
+        }
+    }
+    let existing_text = fs::read_to_string(path).ok();
+    let mut v: Value = match &existing_text {
+        Some(text) => match serde_json::from_str::<Value>(
+            text.trim_start_matches('\u{feff}')) {
+            Ok(v) if v.is_object() => v,
+            _ if token.is_some() => json!({}),
+            _ => return Err("relay_config_corrupt".into()),
+        },
+        None => json!({}),
+    };
+    v["url"] = json!(url);
+    if let Some(t) = token {
+        v["token"] = json!(t);
+    }
+    v["updated_at"] = json!(now());
+    let token_set = v.get("token").and_then(|x| x.as_str())
+        .map(|t| !t.is_empty()).unwrap_or(false);
+    // 임시 파일에 쓰고 교체해, 쓰는 도중 폴 루프가 반쪽 JSON을
+    // 읽는 창을 없앤다. 교체가 안 되면 직접 쓰기로 폴백한다.
+    let tmp = path.with_extension(format!("json.tmp-{}", std::process::id()));
+    fs::write(&tmp, v.to_string()).map_err(|e| e.to_string())?;
+    if fs::rename(&tmp, path).is_err() {
+        let _ = fs::remove_file(&tmp);
+        fs::write(path, v.to_string()).map_err(|e| e.to_string())?;
+    }
+    Ok(json!({"ok": true, "relay_url": url, "relay_url_set": true,
+              "relay_token_set": token_set,
+              "relay_config_source": "relay_json"}))
+}
+
+/// 감사 로그용 인자 가리기: token/password/secret 계열 키 값은
+/// 재귀적으로 가린다. relay_config_set 토큰이 audit.log에 남지 않게 한다.
+fn redact_args_for_audit(args: &Value) -> Value {
+    match args {
+        Value::Object(map) => {
+            let mut out = serde_json::Map::new();
+            for (k, v) in map {
+                let lower = k.to_ascii_lowercase();
+                if lower.contains("token") || lower.contains("password")
+                    || lower.contains("secret") {
+                    out.insert(k.clone(), json!("<redacted>"));
+                } else {
+                    out.insert(k.clone(), redact_args_for_audit(v));
+                }
+            }
+            Value::Object(out)
+        }
+        Value::Array(items) => Value::Array(
+            items.iter().map(redact_args_for_audit).collect()),
+        other => other.clone(),
+    }
+}
+
 fn relay_poll_loop(cfg: Config) {
     // 모바일처럼 릴레이에 붙는다: PC가 먼저 나가서 명령을 받아온다.
     // 같은 네트워크가 아니어도 되고, PC 포트를 열지 않는다.
-    // exe 옆 relay.json {"url": "...", "token": "..."} 또는 환경변수.
-    let file_cfg: Value = std::env::current_exe().ok()
-        .and_then(|e| e.parent().map(|d| d.join("relay.json")))
-        .and_then(|f| std::fs::read_to_string(f).ok())
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or(json!({}));
-    let relay = std::env::var("PC_NYANGSON_RELAY_URL").ok()
-        .filter(|v| !v.trim().is_empty())
-        .or_else(|| file_cfg.get("url").and_then(|v| v.as_str()).map(|s| s.to_string()))
-        .map(|v| v.trim().trim_end_matches('/').to_string());
-    let relay = match relay { Some(r) if !r.is_empty() => r, _ => return };
-    let token = std::env::var("PC_NYANGSON_RELAY_TOKEN").ok()
-        .filter(|v| !v.is_empty())
-        .or_else(|| file_cfg.get("token").and_then(|v| v.as_str()).map(|s| s.to_string()))
-        .unwrap_or_default();
-    if token.is_empty() { return; }
-    println!("[pc-nyangson] relay poll: {}", relay);
+    // 설정이 없어도 종료하지 않는다: relay.json/env를 5초마다 다시
+    // 읽어, 릴레이가 relay_config_set으로 주소·토큰을 푸시하면
+    // 재시작 없이 붙는다. SSE가 끊기거나 주소가 회전하면 재연결
+    // 전에 설정을 다시 읽어 새 주소를 반영한다.
+    let mut last_logged_url = String::new();
     loop {
-        let next = ureq::get(&format!("{}/pc/stream", relay))
-            .set("Authorization", &format!("Bearer {}", token))
+        let Some(rc) = read_relay_config() else {
+            RELAY_CONNECTED.store(false, Ordering::Relaxed);
+            std::thread::sleep(std::time::Duration::from_secs(5));
+            continue;
+        };
+        if rc.url != last_logged_url {
+            println!("[pc-nyangson] relay poll: {} ({})", rc.url, rc.source);
+            last_logged_url = rc.url.clone();
+        }
+        let next = ureq::get(&format!("{}/pc/stream", rc.url))
+            .set("Authorization", &format!("Bearer {}", rc.token))
             .timeout(std::time::Duration::from_secs(3600)).call();
         match next {
             Ok(resp) => {
-                RELAY_CONNECTED.store(true, std::sync::atomic::Ordering::Relaxed);
+                RELAY_CONNECTED.store(true, Ordering::Relaxed);
                 {
                     use std::io::BufRead;
                     let reader = std::io::BufReader::new(resp.into_reader());
                     for line in reader.lines() {
                         let line = match line { Ok(l) => l, Err(_) => break };
+                        // 하트비트(5초)마다 설정 변경을 확인해, 주소가
+                        // 회전하면 옛 SSE를 버리고 새 주소로 갈아탄다.
+                        if line.is_empty() || line.starts_with(':') {
+                            match read_relay_config() {
+                                Some(cur) if cur.url == rc.url
+                                    && cur.token == rc.token => {}
+                                _ => break,
+                            }
+                            continue;
+                        }
                         let Some(data) = line.strip_prefix("data: ") else { continue };
                         let Ok(task_v) = serde_json::from_str::<Value>(data) else { continue };
                         let task_v2 = task_v.clone();
                         let cfg2 = cfg.clone();
-                        let relay2 = relay.clone();
-                        let token2 = token.clone();
+                        let relay2 = rc.url.clone();
+                        let token2 = rc.token.clone();
                         std::thread::spawn(move || {
                         let task = &task_v2;
                         let cfg = &cfg2;
@@ -936,8 +1119,15 @@ fn relay_poll_loop(cfg: Config) {
                         let result = if dup {
                             json!({"ok": true, "result": {"duplicate": true, "id": id}})
                         } else { match call_tool(&cfg, &tool, &args) {
-                            Ok(r) => json!({"ok": true, "result": r}),
-                            Err(e) => json!({"ok": false, "error": e}),
+                            Ok(r) => {
+                                audit(cfg, &tool, &format!("peer=relay {}",
+                                    redact_args_for_audit(&args)), true);
+                                json!({"ok": true, "result": r})
+                            }
+                            Err(e) => {
+                                audit(cfg, &tool, &format!("peer=relay {}", e), false);
+                                json!({"ok": false, "error": e})
+                            }
                         } };
                         let _ = ureq::post(&format!("{}/pc/result", relay))
                             .set("Authorization", &format!("Bearer {}", token))
@@ -946,9 +1136,13 @@ fn relay_poll_loop(cfg: Config) {
                         });
                     }
                 }
+                RELAY_CONNECTED.store(false, Ordering::Relaxed);
                 std::thread::sleep(std::time::Duration::from_secs(2));
             }
-            Err(_) => { RELAY_CONNECTED.store(false, std::sync::atomic::Ordering::Relaxed); std::thread::sleep(std::time::Duration::from_secs(5)) }
+            Err(_) => {
+                RELAY_CONNECTED.store(false, Ordering::Relaxed);
+                std::thread::sleep(std::time::Duration::from_secs(5));
+            }
         }
     }
 }
@@ -2038,6 +2232,77 @@ mod tests {
         let (s, c, t) = tray_state(false, 0, 0, 5000);
         assert_eq!(s, "disconnected"); assert_eq!(c, [0xE8, 0x8B, 0x3A, 0xFF]);
         assert!(t.contains("끊김"));
+    }
+
+    #[test]
+    fn relay_url_validation() {
+        assert_eq!(valid_relay_url("https://abc.lhr.life/").as_deref(),
+                   Some("https://abc.lhr.life"));
+        assert_eq!(valid_relay_url("http://127.0.0.1:8787").as_deref(),
+                   Some("http://127.0.0.1:8787"));
+        assert_eq!(valid_relay_url("http://localhost:8787").as_deref(),
+                   Some("http://localhost:8787"));
+        // http 공개 주소·자격 정보·쿼리는 거부
+        assert!(valid_relay_url("http://abc.lhr.life").is_none());
+        assert!(valid_relay_url("https://user:pw@abc.lhr.life").is_none());
+        assert!(valid_relay_url("https://abc.lhr.life/?x=1").is_none());
+        assert!(valid_relay_url("").is_none());
+        assert!(valid_relay_url("ftp://abc.lhr.life").is_none());
+    }
+
+    #[test]
+    fn relay_config_merge_token_gate() {
+        let dir = std::env::temp_dir().join(format!(
+            "nyangson-relay-test-{}", std::process::id()));
+        let _ = fs::create_dir_all(&dir);
+        let path = dir.join("relay.json");
+        let _ = fs::remove_file(&path);
+        let token = "a".repeat(64);
+        let hash = sha256_hex(&token);
+        // 토큰 불일치는 아무것도 쓰지 않고 거부
+        assert_eq!(merge_relay_config(&path, "https://a.lhr.life",
+                                      Some(&"b".repeat(64)), &hash)
+                   .unwrap_err(), "relay_token_mismatch");
+        assert!(!path.exists());
+        // http 공개 주소 거부
+        assert!(merge_relay_config(&path, "http://a.lhr.life",
+                                   Some(&token), &hash).is_err());
+        assert!(!path.exists());
+        // 일치하면 url+token 기록, 반환값에 토큰 없음
+        let out = merge_relay_config(&path, "https://a.lhr.life/",
+                                     Some(&token), &hash).unwrap();
+        assert_eq!(out["relay_url"], "https://a.lhr.life");
+        assert_eq!(out["relay_token_set"], true);
+        assert!(!out.to_string().contains(&token));
+        // 토큰 생략 시 기존 토큰 유지하고 주소만 교체
+        let out = merge_relay_config(&path, "https://b.lhr.life",
+                                     None, &hash).unwrap();
+        assert_eq!(out["relay_token_set"], true);
+        let saved: Value = serde_json::from_str(
+            &fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(saved["url"], "https://b.lhr.life");
+        assert_eq!(saved["token"], token);
+        // 도구 등록·쓰기 등급
+        let tools = tool_list();
+        let names: Vec<&str> = tools["tools"].as_array().unwrap().iter()
+            .filter_map(|t| t["name"].as_str()).collect();
+        assert!(names.contains(&"relay_config_set"));
+        assert!(is_write_tool("relay_config_set"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn audit_redacts_token_keys() {
+        let args = json!({"url": "https://a.lhr.life",
+                          "token": "deadbeef",
+                          "nested": {"pc_token": "cafe", "ok": 1},
+                          "list": [{"password": "pw"}]});
+        let redacted = redact_args_for_audit(&args).to_string();
+        assert!(!redacted.contains("deadbeef"));
+        assert!(!redacted.contains("cafe"));
+        assert!(!redacted.contains("\"pw\""));
+        assert!(redacted.contains("https://a.lhr.life"));
+        assert!(redacted.contains("<redacted>"));
     }
 
     #[test]

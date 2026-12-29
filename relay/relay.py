@@ -142,7 +142,7 @@ class _NoRedirect(HTTPRedirectHandler):
 PC_QUEUE = []
 PC_RESULTS = {}
 PC_LAST_SEEN = [0]
-VERSION = "0.10.89"
+VERSION = "0.10.90"
 BLUEPRINT_VERSION = "0.10.80"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
 SPACE_VERSION = BLUEPRINT_VERSION  # 같은 값의 별칭
 PROTOCOL_VERSION = "1.0"  # APK-릴레이 규약. 메이저가 다르면 호환 불가
@@ -1857,6 +1857,11 @@ class Relay:
         self.board_advertise_state = {"last_advertised_at": None,
                                       "verified": None, "address": None,
                                       "failures": 0, "next_retry_at": None}
+        # PC 릴레이 주소 푸시 상태(값만, 토큰 없음). 주소 회전 때
+        # exe relay.json을 relay_config_set으로 갱신한 마지막 결과.
+        self.pc_relay_push_state = {"ok": None, "url": None, "at": None,
+                                    "error": None, "reason": None}
+        self._pc_relay_push_lock = threading.Lock()
 
     def admin_ok(self, token, client_ip, headers=None):
         """Pairing-code issuance is admin-only: direct local origin
@@ -2164,6 +2169,10 @@ class Relay:
                     self.store.data["public_url"] = public
                     self.store.data["public_url_updated_at"] = _now()
                     self.store.save_locked()
+        if self._valid_https_url(public):
+            # 주소 회전 신호: PC exe relay.json도 새 주소로 갈아탄다.
+            # 비콘 송출과 독립이라 실패해도 송출 결과를 바꾸지 않는다.
+            self._pc_relay_push_async(public, reason="rendezvous_publish")
         if not self.board or not self._valid_https_url(public):
             return {"ok": False, "published": 0, "skipped": 0, "failed": 0,
                     "error": "board_disabled" if not self.board
@@ -2828,6 +2837,7 @@ class Relay:
         if self.board:
             pointer["board"] = self.publish_board_pointer(
                 target_pair, public, seq=seq, issued_at=issued_at)
+        self._pc_relay_push_async(public, reason="rendezvous_pointer")
         return pointer, None
 
     # ---- tasks --------------------------------------------------------
@@ -4070,7 +4080,8 @@ class Relay:
                 "pc_port": cfg.get("pc_port"),
                 "registered_at": cfg.get("registered_at"),
                 "last_verified_at": cfg.get("last_verified_at"),
-                "pc_version": cfg.get("pc_version")}
+                "pc_version": cfg.get("pc_version"),
+                "relay_push": dict(self.pc_relay_push_state)}
 
     def pc_token_register(self, body):
         """소유자가 관제판에 붙여넣은 PC 토큰을 검증 후 로컬 저장.
@@ -4120,7 +4131,12 @@ class Relay:
                          "pc_port": port, "registered_at": now,
                          "last_verified_at": now,
                          "pc_version": info.get("version")})
+        # 등록 직후 현재 릴레이 주소를 exe에 심어 재시작 없이 붙게 한다.
+        # 푸시 실패는 등록 실패가 아니다(값으로만 보고).
+        relay_push = self.pc_relay_config_push(reason="pc_token_register",
+                                               force=True)
         return {"ok": True, "registered": True, "pc_host": host,
+                "relay_push": relay_push,
                 "pc_port": port, "pc_version": info.get("version"),
                 "owner_only": info.get("owner_only"),
                 "bound_peer_ips": info.get("bound_peer_ips"),
@@ -4148,7 +4164,10 @@ class Relay:
         cfg["bound_peer_ips"] = info.get("bound_peer_ips")
         _remember_owner_bound_peer_ips(info.get("bound_peer_ips"))
         _pc_config_save(cfg)
+        relay_push = self.pc_relay_config_push(reason="pc_token_verify",
+                                               force=True)
         return {"ok": True, "registered": True,
+                "relay_push": relay_push,
                 "pc_host": cfg.get("pc_host"),
                 "pc_port": cfg.get("pc_port"),
                 "pc_version": info.get("version"),
@@ -4190,6 +4209,90 @@ class Relay:
         except OSError:
             pass
         return {"ok": True, "registered": False}
+
+    def _current_public_url(self):
+        """지금 공개 주소(스토어/상태 파일/비콘 광고 대조 결과)."""
+        with self.store.lock:
+            info = self._address_info_locked(self._supervisor_summary())
+        return info.get("public_url")
+
+    def pc_relay_config_push(self, public_url=None, reason="manual",
+                             force=False):
+        """현재 공개 주소+등록 토큰을 테일넷 RPC로 exe에 푸시한다.
+
+        exe는 relay_config_set으로 relay.json을 병합 기록하고 폴
+        루프가 5초 안에 다시 읽어 붙는다(주소 회전 자동 발견).
+        푸시 실패는 원래 동작(등록·비콘 송출)을 실패로 만들지 않고
+        값으로만 기록한다. 토큰은 헤더·인자로만 보내고 반환값·
+        상태·로그에 넣지 않는다. 같은 주소 재푸시는 force가 아니면
+        건너뛴다(광고 루프 10분 주기 스팸 방지)."""
+        public = _clean_public_url(
+            public_url or self._current_public_url())
+        if not public or not self._valid_https_url(public):
+            return {"ok": False, "pushed": False,
+                    "error": "public_url_unknown_or_not_https",
+                    "reason": reason}
+        cfg = _pc_config_load()
+        if not cfg.get("token") or not cfg.get("pc_host"):
+            return {"ok": False, "pushed": False,
+                    "error": "pc_token_not_registered", "reason": reason}
+        with self._pc_relay_push_lock:
+            last = self.pc_relay_push_state
+            if not force and last.get("ok") and last.get("url") == public:
+                return {"ok": True, "pushed": False,
+                        "reason": "already_pushed", "url": public}
+            host, port, token = (cfg["pc_host"], int(cfg["pc_port"]),
+                                 cfg["token"])
+            # 쓰기 도구 ack용 매뉴얼 버전은 get_status 실제값으로 받는다.
+            status, result = _pc_rpc(host, port, token, "tools/call",
+                                     {"name": "get_status",
+                                      "arguments": {}})
+            info = _pc_tool_result(result) if status == 200 else None
+            if not isinstance(info, dict):
+                outcome = {"ok": False, "pushed": False,
+                           "error": {401: "pc_unauthorized",
+                                     403: "pc_origin_forbidden"}.get(
+                                         status, "pc_unreachable"),
+                           "pc_status": status, "url": public,
+                           "reason": reason}
+                self.pc_relay_push_state = {
+                    "ok": False, "url": public, "at": int(time.time()),
+                    "error": outcome["error"], "reason": reason}
+                return outcome
+            status, result = _pc_rpc(
+                host, port, token, "tools/call",
+                {"name": "relay_config_set",
+                 "arguments": {
+                     "url": public, "token": token,
+                     "ack_manual_version":
+                         info.get("manual_version") or ""}})
+            pushed = _pc_tool_result(result) if status == 200 else None
+            if not isinstance(pushed, dict) or not pushed.get("ok"):
+                outcome = {"ok": False, "pushed": False,
+                           "error": {401: "pc_unauthorized",
+                                     403: "pc_origin_forbidden"}.get(
+                                         status, "pc_relay_config_failed"),
+                           "pc_status": status, "url": public,
+                           "reason": reason}
+                self.pc_relay_push_state = {
+                    "ok": False, "url": public, "at": int(time.time()),
+                    "error": outcome["error"], "reason": reason}
+                return outcome
+            self.pc_relay_push_state = {
+                "ok": True, "url": public, "at": int(time.time()),
+                "error": None, "reason": reason}
+            return {"ok": True, "pushed": True, "url": public,
+                    "reason": reason,
+                    "relay_url_set": pushed.get("relay_url_set"),
+                    "relay_token_set": pushed.get("relay_token_set")}
+
+    def _pc_relay_push_async(self, public_url=None, reason="manual",
+                             force=False):
+        """주소 회전 경로에서 원래 응답을 늦추지 않게 백그라운드 푸시."""
+        threading.Thread(
+            target=lambda: self.pc_relay_config_push(
+                public_url, reason=reason, force=force),
+            daemon=True, name="pc-relay-config-push").start()
 
     def control_action(self, action, body=None):
         """관제 버튼 중계 허용목록. (result, error) 튜플 반환.

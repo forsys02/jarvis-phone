@@ -3,7 +3,7 @@ import json,sys,time,urllib.request,pathlib
 cfg=json.loads(pathlib.Path.home().joinpath(".config/nyangson/pc-token.json").read_text())
 pair=json.loads(pathlib.Path.home().joinpath("jarvis-phone-relay/pair.json").read_text())
 def call(tool,args):
- body=json.dumps({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":tool,"arguments":{**args,"ack_manual_version":"2026-12-28.1"}}})
+ body=json.dumps({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":tool,"arguments":{**args,"ack_manual_version":"2026-12-29.1"}}})
  step={"action":"http_post","url":f"http://{cfg['pc_host']}:{cfg['pc_port']}/","body":body,
   "headers":{"Content-Type":"application/json","Authorization":"Bearer "+cfg["token"]},"timeout_ms":20000}
  import uuid

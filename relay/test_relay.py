@@ -16,6 +16,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import relay as relay_mod
 
+# 테스트가 실제 PC 토큰 파일을 읽거나 실제 PC에 푸시하지 않게 격리한다.
+# 주소 회전 푸시(publish_all_board 등)가 등록 토큰을 읽어 테일넷 RPC를
+# 보내므로, 기본값은 존재하지 않는 임시 경로다.
+relay_mod.PC_TOKEN_FILE = os.path.join(
+    tempfile.gettempdir(), "nyangson-test-no-pc-token.json")
+
 
 def call(base, method, path, body=None, token=None, headers=None):
     req = urllib.request.Request(base + path, method=method)
@@ -324,11 +330,20 @@ class RelayTest(unittest.TestCase):
     def test_pc_token_register_verify_and_no_echo(self):
         # 토큰 전달 경로: 검증 성공 시에만 600 파일 저장, 원문 미노출
         token = "a" * 64
-        ok_rpc = (200, {"result": {"isError": False, "content": [
-            {"type": "text", "text": json.dumps(
-                {"name": "pc-nyangson", "version": "0.4.3",
-                 "owner_only": True, "bound_peer_ips": ["100.117.7.13"],
-                 "allow_write": True, "paused": False})} ]}})
+        def ok_rpc_fn(host, port, token, method, params, timeout=10):
+            name = params.get("name")
+            if name == "relay_config_set":
+                info = {"ok": True, "relay_url_set": True,
+                        "relay_token_set": True}
+            else:
+                info = {"name": "pc-nyangson", "version": "0.4.x",
+                        "owner_only": True,
+                        "bound_peer_ips": ["100.117.7.13"],
+                        "allow_write": True, "paused": False,
+                        "manual_version": "2026-12-29.1"}
+            return (200, {"result": {"isError": False, "content": [
+                {"type": "text", "text": json.dumps(info)}]}})
+        ok_rpc = ok_rpc_fn
         with tempfile.TemporaryDirectory() as td:
             path = os.path.join(td, "pc-token.json")
             host_path = os.path.join(td, "pc-tailnet-ip")
@@ -340,7 +355,7 @@ class RelayTest(unittest.TestCase):
                     unittest.mock.patch.dict(
                         os.environ, {"NYANGSON_PC_TAILNET_IP": ""}), \
                     unittest.mock.patch.object(
-                        relay_mod, "_pc_rpc", return_value=ok_rpc) as rpc:
+                        relay_mod, "_pc_rpc", side_effect=ok_rpc) as rpc:
                 # 토큰만 받는다: 형식 거부, 호출자 pc_host/pc_port는 무시
                 result, _ = self.relay.control_action(
                     "pc_token_register", {"pc_token": "short"})
@@ -370,6 +385,8 @@ class RelayTest(unittest.TestCase):
                     "pc_token_register", {"pc_token": token})
                 self.assertIsNone(err)
                 self.assertTrue(result["ok"], result)
+                self.assertTrue(result["relay_push"]["ok"], result)
+                self.assertTrue(result["relay_push"]["pushed"], result)
                 self.assertNotIn(token, json.dumps(result))
                 self.assertEqual(oct(os.stat(path).st_mode & 0o777), "0o600")
                 status = self.relay.pc_token_status()
@@ -383,6 +400,83 @@ class RelayTest(unittest.TestCase):
                 cleared, _ = self.relay.control_action("pc_token_clear", {})
                 self.assertTrue(cleared["ok"])
                 self.assertFalse(os.path.exists(path))
+
+    def test_pc_relay_config_push_dedup_and_failure_value(self):
+        # 주소 회전 푸시: 현재 주소+등록 토큰을 relay_config_set으로
+        # 보내고, 같은 주소 재푸시는 건너뛰며, 실패는 값으로만 남는다.
+        token = "c" * 64
+        calls = []
+
+        def fake_rpc(host, port, tok, method, params, timeout=10):
+            calls.append((host, port, params.get("name"),
+                          params.get("arguments") or {}))
+            if params.get("name") == "relay_config_set":
+                info = {"ok": True, "relay_url_set": True,
+                        "relay_token_set": True}
+            else:
+                info = {"name": "pc-nyangson", "version": "0.4.x",
+                        "manual_version": "2026-12-29.1"}
+            return (200, {"result": {"isError": False, "content": [
+                {"type": "text", "text": json.dumps(info)}]}})
+
+        with tempfile.TemporaryDirectory() as td:
+            path = os.path.join(td, "pc-token.json")
+            with open(path, "w") as f:
+                json.dump({"token": token, "pc_host": "100.98.87.43",
+                           "pc_port": 18790}, f)
+            with unittest.mock.patch.object(relay_mod, "PC_TOKEN_FILE", path), \
+                    unittest.mock.patch.object(
+                        relay_mod, "_pc_rpc", side_effect=fake_rpc):
+                self.relay.pc_relay_push_state = {
+                    "ok": None, "url": None, "at": None,
+                    "error": None, "reason": None}
+                out = self.relay.pc_relay_config_push(
+                    "https://new.lhr.life", reason="test")
+                self.assertTrue(out["ok"], out)
+                self.assertTrue(out["pushed"], out)
+                self.assertNotIn(token, json.dumps(out))
+                # get_status(ack 버전 확인) 뒤 relay_config_set 순서
+                self.assertEqual([c[2] for c in calls],
+                                 ["get_status", "relay_config_set"])
+                args = calls[1][3]
+                self.assertEqual(args["url"], "https://new.lhr.life")
+                self.assertEqual(args["token"], token)
+                self.assertEqual(args["ack_manual_version"],
+                                 "2026-12-29.1")
+                # 같은 주소 재푸시는 RPC 없이 건너뜀
+                again = self.relay.pc_relay_config_push(
+                    "https://new.lhr.life", reason="test")
+                self.assertEqual(again["reason"], "already_pushed")
+                self.assertEqual(len(calls), 2)
+                # 주소가 바뀌면 다시 푸시
+                changed = self.relay.pc_relay_config_push(
+                    "https://rotated.lhr.life", reason="test")
+                self.assertTrue(changed["pushed"], changed)
+                self.assertEqual(len(calls), 4)
+                # http 공개 주소는 푸시하지 않는다
+                bad = self.relay.pc_relay_config_push(
+                    "http://rotated.lhr.life", reason="test")
+                self.assertFalse(bad["ok"])
+                self.assertEqual(len(calls), 4)
+                # PC 도달 실패는 값으로만 기록, 토큰 미노출
+                with unittest.mock.patch.object(
+                        relay_mod, "_pc_rpc", return_value=(0, None)):
+                    failed = self.relay.pc_relay_config_push(
+                        "https://rotated.lhr.life", reason="test",
+                        force=True)
+                self.assertFalse(failed["ok"])
+                self.assertEqual(failed["error"], "pc_unreachable")
+                self.assertNotIn(token, json.dumps(failed))
+                status = self.relay.pc_token_status()
+                self.assertFalse(status["relay_push"]["ok"])
+                self.assertNotIn(token, json.dumps(status))
+            # 등록 토큰이 없으면 푸시하지 않는다
+            with unittest.mock.patch.object(
+                    relay_mod, "PC_TOKEN_FILE",
+                    os.path.join(td, "none.json")):
+                out = self.relay.pc_relay_config_push(
+                    "https://new.lhr.life", reason="test")
+                self.assertEqual(out["error"], "pc_token_not_registered")
 
     def test_pair_new_fills_current_public_url(self):
         # 관제판이 relay_url 없이 발급해도 현재 공개 주소로 링크가 나와야 한다.
@@ -421,7 +515,7 @@ class RelayTest(unittest.TestCase):
             self.relay.admin_token = None
         self.assertEqual(status, 200)
         self.assertTrue(body["ok"])
-        self.assertEqual(body["version"], "0.10.89")
+        self.assertEqual(body["version"], "0.10.90")
         self.assertEqual(body["blueprint_version"], "0.10.80")
         self.assertEqual(body["space_prompt_version"], "0.10.80")
         self.assertTrue(body["update_manifest_url"].endswith("/MANIFEST.json"))
