@@ -14,14 +14,28 @@ APK나 릴레이만 바뀌었다고 공간을 다시 만들지 않는다.
   python3 tools/sync_versions.py bump space      # 관제 안내 patch +1
   python3 tools/sync_versions.py bump protocol   # 프로토콜 patch +1
   python3 tools/sync_versions.py show            # 현재 구성요소 버전 표시
+  python3 tools/sync_versions.py gate            # 전수 검색 게이트만 실행
+  python3 tools/sync_versions.py gate --showcase <apps_showcase.html 경로>
 
 전파 대상: relay/relay.py 상수, relay/test_relay.py 기대값,
 docs/relay.py(릴레이 자동 업데이트 배포본 복사본)+docs/bootstrap_relay.py
 (옛 릴레이 한 줄 끌어올리기)+MANIFEST relay_url·relay_sha256·bootstrap_url,
 android/AndroidManifest.xml, docs/MANIFEST.json(sha256은 보존),
-docs/index.html·install.html APK 링크/폴백, README·blueprint·
+docs/index.html·install.html 정적 폴백(x 표기), README·blueprint·
 android/README·relay/README의 현재 버전 줄과 APK 파일명.
 과거 이력에 적힌 옛 버전 표기는 건드리지 않는다.
+
+전수 검색 게이트(sync/check/bump 뒤 자동 실행, 실패 시 종료 코드 1):
+대상은 README.md·docs/index.html·docs/install.html·docs/MANIFEST.json과
+--showcase로 준 쇼케이스 파일이다. 판정 기준은 다음과 같다.
+  통과: 현재값(apk/relay/space/pc) exact, 또는 현재 계열 x 표기(0.11.x 등).
+  역사 기록(목록화하되 실패 아님): MANIFEST notes 안의 변경 이력,
+    실측·도입·이하 문맥의 옛 버전, 제목 괄호 안 도입 버전.
+  실패: 그 외 현재값과 다른 세부 버전 전부. 정적 폴백
+    (data-manifest-version·manifestMeta)은 예외가 없어 x 표기만 통과하고
+    현재값 exact도 실패다(다음 bump에서 바로 낡기 때문).
+    '현재' 바로 뒤 버전은 역사 문맥이어도 현재값/x가 아니면 실패다.
+  쇼케이스는 냥손 항목의 version/subver 줄만 본다(타 앱 버전 제외).
 """
 import argparse
 import base64
@@ -94,6 +108,115 @@ def bump_version(v, part):
     else:
         parts[2] += 1
     return ".".join(str(n) for n in parts)
+
+
+def xform(version):
+    """0.11.47 -> 0.11.x (설명서·정적 폴백 표기)."""
+    parts = version.split(".")
+    return ".".join(parts[:2] + ["x"]) if len(parts) >= 3 else version
+
+
+# 게이트 대상(저장소 안). 쇼케이스는 --showcase로 따로 받는다.
+GATE_TARGETS = ("README.md", "docs/index.html", "docs/install.html",
+                "docs/MANIFEST.json")
+# v0.11.x 같은 v 접두도 잡되, 127.0.0.1 같은 IP는 잡지 않는다.
+VERSION_RE = re.compile(r"(?<![0-9A-Za-z.])v?(0\.\d+\.(?:\d+|x))(?![0-9])")
+HISTORY_MARKERS = ("실측", "도입", "이하")
+FALLBACK_MARKERS = ("data-manifest-version", "manifestMeta")
+
+
+def _is_history_line(line):
+    if any(marker in line for marker in HISTORY_MARKERS):
+        return True
+    # 제목 괄호 안 도입 버전: "### 설치 모드 허가증 (0.6.0)"
+    return bool(re.match(r"#{1,4}\s", line)) and "(" in line
+
+
+def scan_gate_text(label, text, currents, showcase=False):
+    """(검사 건수, 실패 [(줄,값,사유)], 역사 [(줄,값)])를 돌려준다."""
+    current_set = set(currents.values())
+    x_set = {xform(v) for v in currents.values()}
+    fails, history, checked = [], [], 0
+    lines = text.splitlines()
+    # MANIFEST notes 구간(변경 이력)과 서명 인코딩 줄은 역사/제외로 구분한다.
+    notes_range = None
+    if label.endswith("MANIFEST.json"):
+        start = next((i for i, ln in enumerate(lines)
+                      if '"notes"' in ln), None)
+        if start is not None:
+            end = next((i for i in range(start + 1, len(lines))
+                        if lines[i].strip() in ("],", "]")), len(lines) - 1)
+            notes_range = (start, end)
+    # 쇼케이스: 냥손 항목(name 줄에 냥손) 뒤 version/subver 줄만 검사한다.
+    showcase_lines = set()
+    if showcase:
+        for i, ln in enumerate(lines):
+            if "name:" in ln and "냥손" in ln:
+                for j in range(i, min(i + 5, len(lines))):
+                    if "version:" in lines[j] or "subver:" in lines[j]:
+                        showcase_lines.add(j)
+    for i, line in enumerate(lines):
+        if showcase and i not in showcase_lines:
+            continue
+        if '"signed_payload_b64"' in line or '"signature_b64"' in line:
+            continue  # 인코딩된 서명 페이로드, 표시 버전이 아니다
+        for match in VERSION_RE.finditer(line):
+            value = match.group(1)
+            checked += 1
+            in_notes = notes_range and notes_range[0] <= i <= notes_range[1]
+            is_fallback = any(m in line for m in FALLBACK_MARKERS)
+            # '현재 0.10.1'처럼 현재를 주장하는 옛 숫자는 역사 문맥이어도 실패.
+            claims_current = bool(re.search(
+                r"현재\s*(?:버전\s*)?" + re.escape(value), line))
+            if value in x_set:
+                continue
+            if is_fallback:
+                fails.append((i + 1, value,
+                              "정적 폴백은 x 표기만 통과(예외 없음)"))
+            elif value in current_set:
+                continue
+            elif claims_current:
+                fails.append((i + 1, value, "'현재' 표기인데 현재값과 다름"))
+            elif in_notes or _is_history_line(line):
+                history.append((i + 1, value))
+            else:
+                fails.append((i + 1, value, "현재값과 다른 옛 세부 버전"))
+    return checked, fails, history
+
+
+def run_gate(data, showcase_paths=()):
+    """전수 검색 게이트. 실패가 있으면 False."""
+    currents = {c: data[c]["version"] for c in ("apk", "relay", "space", "pc")}
+    targets = [(rel, ROOT / rel, False) for rel in GATE_TARGETS]
+    targets += [(str(p), Path(p), True) for p in showcase_paths]
+    total_checked, total_fails, total_history = 0, 0, 0
+    print("게이트 기준: 현재값 exact/x 표기 통과 · 역사 기록(notes/실측/도입/"
+          "이하/제목 괄호)은 목록화만 · 그 외 옛 세부 버전은 실패 · "
+          "정적 폴백은 x 표기만 통과(예외 없음)")
+    print("게이트 현재값: " + " ".join(
+        "%s=%s" % kv for kv in currents.items()))
+    for label, path, showcase in targets:
+        if not path.exists():
+            print("게이트 실패: %s 파일 없음" % label)
+            total_fails += 1
+            continue
+        checked, fails, history = scan_gate_text(
+            label, path.read_text(encoding="utf-8"), currents,
+            showcase=showcase)
+        total_checked += checked
+        total_fails += len(fails)
+        total_history += len(history)
+        for lineno, value, reason in fails:
+            print("게이트 실패: %s:%d %s (%s)" % (label, lineno, value, reason))
+        if history:
+            print("게이트 역사 기록: %s %d건 %s" % (
+                label, len(history),
+                " ".join("%d:%s" % item for item in history)))
+    print("게이트 검색 파일 %d개 · 버전 표기 %d건 · 역사 기록 %d건 · "
+          "불일치 %d건 · %s" % (
+              len(targets), total_checked, total_history, total_fails,
+              "실패" if total_fails else "통과"))
+    return total_fails == 0
 
 
 class Sync:
@@ -190,10 +313,20 @@ class Sync:
              '(`versions.json` 원본, `tools/sync_versions.py` 전파. health로 공간 업데이트 버튼에 제공)' % (
                  self.relay, self.space, self.protocol)),
         ])
+        # 설치 페이지 정적 폴백은 세부 숫자를 박지 않는다. MANIFEST를
+        # 읽은 JS가 실제값을 표시하고, 폴백은 x 표기라 bump에도 안 낡는다.
         for page in ("docs/index.html", "docs/install.html"):
             self.edit(page, [
-                (r'nyangson-[0-9][^"\s<]*\.apk', apk_file),
-                (r"(textContent = 'APK 버전 )[^']*(')", r'\g<1>%s\g<2>' % self.apk),
+                (r'(data-manifest-version="apk_version">)[^<]*(</b>)',
+                 r'\g<1>%s\g<2>' % xform(self.apk)),
+                (r'(data-manifest-version="relay_version">)[^<]*(</b>)',
+                 r'\g<1>%s\g<2>' % xform(self.relay)),
+                (r'(data-manifest-version="space_version">)[^<]*(</b>)',
+                 r'\g<1>%s\g<2>' % xform(self.space)),
+                (r'(data-manifest-version="pc_exe_version">)[^<]*(</b>)',
+                 r'\g<1>%s\g<2>' % xform(self.pc)),
+                (r"(textContent = 'APK 버전 )[^']*(')",
+                 r'\g<1>%s\g<2>' % xform(self.apk)),
             ])
         # 릴레이 자동 업데이트 배포본: relay/relay.py를 docs/relay.py로
         # 복사해 Pages로 서빙하고, 해시를 MANIFEST에 박는다. 릴레이는
@@ -294,6 +427,7 @@ class Sync:
             "pc_exe_url": "internal://not-in-repo",
             "pc_exe_sha256": pc_exe_sha,
             "pc_exe_version": self.pc,
+            "pc_source_version": self.pc,
         })
         # 필드가 바뀌었거나 서명이 낡았으면 서명을 제거해 재서명을 강제한다.
         if strip_stale_signature(manifest):
@@ -310,13 +444,18 @@ class Sync:
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("cmd", nargs="?", default="sync",
-                    choices=["sync", "check", "show", "bump"])
+                    choices=["sync", "check", "show", "bump", "gate"])
     ap.add_argument("component", nargs="?", choices=COMPONENTS)
     ap.add_argument("part", nargs="?", default="patch",
                     choices=["patch", "minor", "major"])
     ap.add_argument("--check", action="store_true")
+    ap.add_argument("--showcase", action="append", default=[],
+                    metavar="PATH",
+                    help="쇼케이스 파일(apps_showcase.html)도 게이트에 포함")
     args = ap.parse_args()
     data = load()
+    if args.cmd == "gate":
+        return 0 if run_gate(data, args.showcase) else 1
     if args.cmd == "show":
         for c in COMPONENTS:
             extra = " (code %s)" % data[c]["version_code"] if c == "apk" else ""
@@ -342,12 +481,19 @@ def main():
         print("%s %s" % ("어긋남" if check else "전파", rel))
     for d in drift:
         print("주의:", d)
-    if check and (changed or drift):
-        return 1
     if sync.manifest_needs_resign:
         print("MANIFEST 서명이 제거됐다(낡은 서명 방지). "
               "tools/sign_manifest.py로 재서명해야 릴레이가 받는다.")
-    print("동기화 완료: apk=%s relay=%s space=%s protocol=%s pc=%s" % (
+    # 전파 뒤 전수 검색 게이트: 옛 세부 버전이 남으면 동기화 실패다.
+    # check 모드에서는 전파 전 파일 상태 그대로 게이트를 돌린다.
+    gate_ok = run_gate(data, args.showcase)
+    if check and (changed or drift):
+        return 1
+    if not gate_ok:
+        print("동기화 실패: 전수 검색 게이트 불일치가 남아 있다(위 목록).")
+        return 1
+    print("%s: apk=%s relay=%s space=%s protocol=%s pc=%s" % (
+        "동기화 확인 완료(수정 없음)" if check else "동기화 완료",
         data["apk"]["version"], data["relay"]["version"],
         data["space"]["version"], data["protocol"]["version"],
         data.get("pc", {}).get("version", "-")))
