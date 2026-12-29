@@ -811,3 +811,7 @@ BouncyCastle 1.81 중 AES-GCM/HKDF/SHA256/Base64 부분만 쓴다. 빌드 시
 - 릴레이(life 터널)는 모바일 롱폴링·폴백이다. 모바일은 PC를 쓸 수 있으면 PC 먼저, 아니면 life 주소로 붙는 것이 설계 방향이며 모바일/PC 토큰은 분리한다. 단, 모바일 PC 우선 전체 경로는 아직 미완이고 토큰 저장 기초만 들어갔다.
 - 트레이 아이콘(0.4.13): 다이렉트 파랑·릴레이 녹색·끊김 주황, 툴팁/메뉴에 글자로도 표시한다.
 - 배포: APK·exe는 내부 배포라 GitHub에 올리지 않는다. 소스에서 자기 서명키로 빌드한다. MANIFEST의 apk_url·booster_apk_url은 `internal://not-in-repo`로 표기한다.
+
+### 권한 사전점검·복원 (2026-12-29 실측)
+
+작업 시작 전과 설치·업데이트 뒤에는 접근성·다른 앱 위에 표시(overlay)·배터리 예외·자동시작을 한 번에 점검하고, 빠진 게 있으면 값으로 보고하고 멈춘다(`scripts/smoke_check.py` preflight). MIUI 레드미 실측: 덮어쓰기 설치만으로 overlay가 `allow`→`ignore`로 풀리고, overlay가 있어도 백그라운드 팝업 표시(MIUI op 10021)가 `ignore`면 백그라운드에서 앱 열기가 `open_app_foreground_timeout`으로 막힌다. 복원은 ADB `appops set com.binu.nyangson SYSTEM_ALERT_WINDOW allow` + `appops set com.binu.nyangson 10021 allow`(자동시작 10008도 allow 확인) 후 `settings_status`의 `overlay_granted=true`와 open_app 성공으로 재확인한다. 세부 버전은 x로 표기한다.

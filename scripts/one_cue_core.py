@@ -190,13 +190,18 @@ def popup_branches(home_text):
     ]
 
 def search_expect(query, expect_texts, target=None, timeout_ms=15000,
-                  step_id=None, when_package=None, when_text=None):
+                  step_id=None, when_package=None, when_text=None,
+                  branches=None, **kw):
     """검색 한큐: 입력+제출은 APK search 액션(IME 엔터+키보드 엔터 키).
     자동완성 탭 금지, 결과 글자 감지로만 넘어간다."""
     payload = {"value": query, "expect_texts": list(expect_texts),
                "expect_timeout_ms": int(timeout_ms)}
     if target:
         payload["target"] = target
+    if branches:
+        payload["expect_mode"] = "any"
+        payload["expect_branches"] = branches
+    payload.update(kw)
     s = {"action": "search", "payload": payload}
     return sec(s, step_id, when_package, when_text) if step_id else s
 

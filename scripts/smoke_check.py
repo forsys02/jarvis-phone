@@ -132,6 +132,53 @@ def summarize(d, wall):
             "error": err}
 
 
+def preflight(relay, base):
+    """작업 시작 전 권한 사전점검(2026-12-29 구름이 조언).
+
+    접근성·배터리 예외는 릴레이 /status 온라인 기기 값, 다른 앱
+    위에 표시·화면 켜짐은 settings_status 값으로 한 번에 본다.
+    자동시작(MIUI op 10008)·백그라운드 팝업(op 10021)은 릴레이로
+    못 읽어 unknown으로 보고만 한다(ADB appops로 확인). 빠진 게
+    있으면 이름 목록을 돌려주고 호출자가 즉시 멈춘다. 설치·
+    업데이트 뒤에도 같은 점검을 다시 돌린다(덮어쓰기 설치가
+    overlay를 ignore로 되돌리는 것 실측)."""
+    vals = {}
+    try:
+        headers = {}
+        adm = os.path.expanduser("~/.config/nyangson/admin-token")
+        if os.path.exists(adm):
+            headers["Authorization"] = "Bearer " + open(
+                adm, encoding="utf-8").read().strip()
+        req = urllib.request.Request(base.rstrip("/") + "/status",
+                                     headers=headers)
+        st = json.load(urllib.request.urlopen(req, timeout=10))
+        on = [d for d in st.get("devices", []) if d.get("online")]
+        vals["online"] = len(on)
+        if on:
+            vals["accessibility"] = on[0].get("accessibility_enabled")
+            vals["battery_exempt"] = on[0].get("battery_exempt")
+            vals["apk_version"] = on[0].get("apk_version")
+    except Exception as e:
+        vals["status_error"] = repr(e)[:120]
+    try:
+        d = relay.run("settings_status", {}, deadline_sec=60)
+        step = ((d.get("result") or {}).get("steps") or [{}])[0]
+        vals["overlay_granted"] = step.get("overlay_granted")
+        vals["screen_on"] = step.get("screen_on")
+    except Exception as e:
+        vals["settings_error"] = repr(e)[:120]
+    vals["autostart"] = "unknown(ADB appops 10008/10021 확인)"
+    print("PREFLIGHT " + json.dumps(vals, ensure_ascii=False))
+    missing = []
+    if not vals.get("online"):
+        missing.append("online")
+    for k in ("accessibility", "battery_exempt", "overlay_granted",
+              "screen_on"):
+        if vals.get(k) is not True:
+            missing.append(k)
+    return missing
+
+
 def main():
     p = argparse.ArgumentParser(description="냥손 스모크 체크")
     p.add_argument("--query", default="물티슈", help="검색 시나리오 검색어")
@@ -140,10 +187,17 @@ def main():
     p.add_argument("--relay-url",
                    default=os.environ.get("NYANGSON_RELAY_URL",
                                           "http://127.0.0.1:8787"))
+    p.add_argument("--no-preflight", action="store_true",
+                   help="권한 사전점검 생략(기본은 점검 후 빠지면 중단)")
     p.add_argument("--token-file",
                    default=os.environ.get("NYANGSON_TOKEN_FILE"))
     a = p.parse_args()
     relay = Relay(a.relay_url, load_token(a.token_file))
+    if not a.no_preflight:
+        missing = preflight(relay, a.relay_url)
+        if missing:
+            print("PREFLIGHT FAIL missing=" + ",".join(missing))
+            return 2
     todo = scenarios(a.query)
     if a.only:
         keep = set(a.only.split(","))

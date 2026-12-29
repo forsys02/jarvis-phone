@@ -228,7 +228,7 @@ def build_program(term, practice=False, resume_auto=True,
         _sec({"action": "open_app", "payload": {
             "package": PKG,
             "expect_texts": ["마이컬리", "최근 검색어", "담기",
-                             "auto complete keyword"],
+                             "auto complete keyword", "상품설명"],
             "expect_mode": "any", "expect_timeout_ms": 20000,
             # 담기 분기는 없다: 홈 특가 섹션에도 담기가 보여 홈을
             # 결과 화면으로 오인해 back이 엉뚱한 곳으로 간다
@@ -250,7 +250,11 @@ def build_program(term, practice=False, resume_auto=True,
                         "expect_absent_text": "최근 검색어",
                         "expect_timeout_ms": 8000}}]},
                 {"text": "오늘 그만 보기",
-                 "steps": [tap("오늘 그만 보기", ["마이컬리"])]}]}}, "open_app"),
+                 "steps": [tap("오늘 그만 보기", ["마이컬리"])]},
+                # 상품 상세에서 시작하면 담기만 맞고 검색 탭이 없어
+                # checkpoint로 빠진다(2026-12-29 실측). home으로 복귀.
+                {"text": "상품설명",
+                 "steps": [tap("home", ["마이컬리"])]}]}}, "open_app"),
         _sec(tap("검색", ["최근 검색어", "추천 검색어",
                      "auto complete keyword", "search icon"]),
              "search_open", ["마이컬리", "검색"]),
