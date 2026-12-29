@@ -314,7 +314,7 @@ with open(path, encoding="utf-8") as f:
 manifest["sha256"] = os.environ["SHA256"]
 manifest["version"] = os.environ["VERSION"]  # 옛 판독기 호환: APK 버전
 manifest["apk_version"] = os.environ["VERSION"]
-manifest["apk_url"] = "nyangson-%s.apk" % os.environ["VERSION"]
+manifest["apk_url"] = "internal://not-in-repo"
 for key in ("signed_payload_b64", "signature_b64", "signature_alg",
             "signing_key_fingerprint"):
     manifest.pop(key, None)
