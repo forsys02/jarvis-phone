@@ -4687,7 +4687,7 @@ box-shadow:0 8px 22px var(--accent-glow),inset 0 1px 0 rgba(255,255,255,.45)}
 <details style="margin-top:14px;border-top:1px solid var(--border);padding-top:12px"><summary style="cursor:pointer"><b>새로 설치·재설치할 때만</b> — 냥손PC exe 받기</summary>
 <div class="muted">exe를 받아 PC에서 실행하면 바로 활성화되고 토큰이 클립보드에 복사돼요. 위 토큰 등록 칸에 한 번 붙여넣으면 연결이 끝나요(1시간 안에 실행, 공유 금지). 처음 설치하면 바탕화면에 냥손PC 바로가기가 생기고 트레이에 상주해요.</div>
 <div class="row" style="margin-top:8px"><button class="primary" id="pcExePersonalized" type="button">냥손PC exe 받기</button></div>
-<div class="muted" id="pcMsg" style="margin-top:8px">PC는 직접 HTTPS 8989가 1순위예요. 트레이 아이콘은 다이렉트 파랑·릴레이 녹색·끊김 주황이고 툴팁/메뉴에 글자로도 표시돼요. 모바일은 PC를 쓸 수 있으면 PC 먼저, 아니면 life 릴레이로 붙는 설계 방향이며 PC 우선 전체 경로는 아직 미완이에요. 실행 뒤 토큰을 위 등록 칸에 한 번 붙여넣으면 연결이 끝나요.</div>
+<div class="muted" id="pcMsg" style="margin-top:8px">PC는 직접 HTTPS 8989가 1순위예요. 트레이 아이콘은 다이렉트 파랑·릴레이 녹색·끊김 주황이고 툴팁/메뉴에 글자로도 표시돼요. 모바일은 PC를 쓸 수 있으면 PC 먼저, 아니면 life 릴레이로 붙는 설계 방향이며 PC 우선 전체 경로는 아직 미완이에요. 실행 뒤 토큰을 위 등록 칸에 한 번 붙여넣으면 연결이 끝나요. UPnP 자동 개방이 실패하면(공유기에 이미 매핑이 있어 거부되는 경우 포함) 기존 매핑은 건드리지 않아요. 그 매핑이 이 PC를 가리키면 그대로 쓰고, 아니면 공유기에서 외부 8989 → PC 내부 IP:8989 TCP 수동 포트포워딩을 해 주세요(PC 내부 IP는 DHCP 예약으로 고정 권장). 그 전까지는 테일넷/릴레이 폴백으로 붙고, 상태는 PC 상태의 upnp 값으로 확인할 수 있어요.</div>
 </details></section>
 <div class="section-head"><h2>🐾 공통</h2><div class="muted">냥손mobile·냥손PC 둘 다에 걸리는 관리와 설치 주소예요.</div></div>
 <section class="card t-purple"><h2><span class="ic purple">🛠</span>관리</h2>

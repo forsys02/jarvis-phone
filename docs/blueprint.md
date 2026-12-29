@@ -815,3 +815,13 @@ BouncyCastle 1.81 중 AES-GCM/HKDF/SHA256/Base64 부분만 쓴다. 빌드 시
 ### 권한 사전점검·복원 (2026-12-29 실측)
 
 작업 시작 전과 설치·업데이트 뒤에는 접근성·다른 앱 위에 표시(overlay)·배터리 예외·자동시작을 한 번에 점검하고, 빠진 게 있으면 값으로 보고하고 멈춘다(`scripts/smoke_check.py` preflight). MIUI 레드미 실측: 덮어쓰기 설치만으로 overlay가 `allow`→`ignore`로 풀리고, overlay가 있어도 백그라운드 팝업 표시(MIUI op 10021)가 `ignore`면 백그라운드에서 앱 열기가 `open_app_foreground_timeout`으로 막힌다. 복원은 ADB `appops set com.binu.nyangson SYSTEM_ALERT_WINDOW allow` + `appops set com.binu.nyangson 10021 allow`(자동시작 10008도 allow 확인) 후 `settings_status`의 `overlay_granted=true`와 open_app 성공으로 재확인한다. 세부 버전은 x로 표기한다.
+
+## 8989 간헐 빈응답 수정 (2026-12-29, PC 0.4.x)
+- 증상 실측(수정 전, 프록시 경유 외부): health(24B) 13/20, get_status(약 1.3KB) 19/20, tools/list(약 10.7KB) 3/20 성공, 실패는 전부 빈응답(curl 52). 같은 크기 테일넷 18790은 전부 20/20. PC 로컬·LAN·공유기 헤어핀 health는 20/20이라 exe 핸들러 자체가 아니라 응답 직후 서버가 먼저 닫는 종료 방식과 프록시/NAT 구간의 조합 문제로 본다. 빈응답은 24B부터 시작되고 응답이 클수록 심해진다.
+- 수정: 8989 HTTPS는 keep-alive가 기본이다. 클라이언트가 닫거나 `Connection: close`를 보낼 때까지 같은 연결에서 요청을 받고(유휴 20초, 연결당 최대 100요청), 종료 시 close_notify 후 쓰기 쪽을 닫고 최대 2초 읽어 버려 RST로 응답이 유실되지 않게 한다. TCP_NODELAY를 켠다.
+- 판정: 외부 tools/list 연속 성공을 실측하기 전에는 직접 HTTPS를 주 경로로 확정하지 않는다. 수정 전/후 같은 프로토콜(health/get_status/tools/list 각 20회, 18790 나란히)로 비교한다.
+
+## UPnP 자동 개방 실패 시 폴백 (2026-12-29, PC 0.4.x)
+- UPnP AddPortMapping이 ConflictInMappingEntry(718)로 거부되면 공유기에 이미 매핑(수동 포함)이 있는 것이다. 기존 매핑은 지우거나 덮지 않으며, 특히 사용자가 수동으로 연 포트는 건드리지 않는다. 빈 포트 후보까지 전부 거부되면 자동 개방 실패로 확정하고 `get_status.upnp.state=failed`+`hint`+`fallback=manual_port_forward_or_tailnet_or_relay`로 값 보고한다. 실패를 mapped로 표시하지 않는다(거짓 성공 금지).
+- 안내 순서: ① 기존 매핑이 이 PC를 가리키면 그대로 사용 ② 아니면 공유기에서 외부 포트 -> PC 내부 IP:같은 포트 TCP 수동 포트포워딩(PC 내부 IP는 DHCP 예약으로 고정 권장) ③ 그 전까지 테일넷 18790 폴백 ④ 릴레이 폴백. 관제판 PC 카드 문구에도 같은 안내를 표시한다.
+- ipTIME 등 공유기 전용 폴백은 자격이 명시 설정된 경우에만 시도하고, 결과는 `iptime_fallback` 값으로 따로 보고한다.

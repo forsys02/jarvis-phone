@@ -1065,85 +1065,132 @@ fn origin_ok(header: &str, body: &str) -> bool {
     digest_eq(&hmac_sha256_hex(secret, &format!("{}.{}", ts, body)), sig)
 }
 
+/// HTTP keep-alive 판정(순수 함수, 테스트 대상).
+/// 응답 직후 서버가 먼저 FIN으로 닫으면 프록시/NAT 구간에서 응답
+/// 데이터가 유실돼 빈응답(curl 52)이 간헐 발생했다(2026-12-29 실측:
+/// 로컬·LAN·헤어핀 20/20, 프록시 경유 health 약 60%·tools/list 1/8).
+/// 클라이언트가 닫을 때까지 연결을 유지하는 것이 기본이다.
+fn https_keep_alive(http_version: &str, connection_header: &str) -> bool {
+    let conn = connection_header.to_ascii_lowercase();
+    if conn.split(',').any(|t| t.trim() == "close") {
+        return false;
+    }
+    if http_version.eq_ignore_ascii_case("HTTP/1.0") {
+        return conn.split(',').any(|t| t.trim() == "keep-alive");
+    }
+    true
+}
+
 fn https_handle(cfg: Config, tls_cfg: std::sync::Arc<rustls::ServerConfig>,
                 tcp: std::net::TcpStream, peer: String) {
+    let _ = tcp.set_nodelay(true);
     let _ = tcp.set_read_timeout(Some(std::time::Duration::from_secs(30)));
     let Ok(conn) = rustls::ServerConnection::new(tls_cfg) else { return };
     let mut stream = rustls::StreamOwned::new(conn, tcp);
     let mut buf: Vec<u8> = Vec::new();
     let mut chunk = [0u8; 8192];
-    let header_end = loop {
-        if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") { break pos + 4; }
-        if buf.len() > 65536 { return; }
-        match stream.read(&mut chunk) {
-            Ok(0) => return,
-            Ok(n) => buf.extend_from_slice(&chunk[..n]),
-            Err(_) => return,
+    // keep-alive: 클라이언트가 닫거나 Connection: close를 보낼 때까지
+    // 같은 연결에서 요청을 계속 받는다. 유휴 20초면 서버가 닫는다.
+    for request_no in 0..100 {
+        if request_no > 0 {
+            let _ = stream.sock.set_read_timeout(
+                Some(std::time::Duration::from_secs(20)));
         }
-    };
-    let head = String::from_utf8_lossy(&buf[..header_end]).to_string();
-    let mut lines = head.lines();
-    let first = lines.next().unwrap_or("");
-    let path = first.split_whitespace().nth(1).unwrap_or("/").to_string();
-    let mut content_length = 0usize;
-    let mut auth = String::new();
-    let mut origin = String::new();
-    for line in lines {
-        if let Some((k, v)) = line.split_once(':') {
-            match k.trim().to_ascii_lowercase().as_str() {
-                "content-length" => content_length = v.trim().parse().unwrap_or(0),
-                "authorization" => auth = v.trim().to_string(),
-                "x-nyangson-origin" => origin = v.trim().to_string(),
-                _ => {}
+        let header_end = loop {
+            if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") { break pos + 4; }
+            if buf.len() > 65536 { return; }
+            match stream.read(&mut chunk) {
+                Ok(0) => return,
+                Ok(n) => buf.extend_from_slice(&chunk[..n]),
+                Err(_) => return,
+            }
+        };
+        let head = String::from_utf8_lossy(&buf[..header_end]).to_string();
+        let mut lines = head.lines();
+        let first = lines.next().unwrap_or("");
+        let mut first_parts = first.split_whitespace();
+        let _method = first_parts.next().unwrap_or("");
+        let path = first_parts.next().unwrap_or("/").to_string();
+        let http_version = first_parts.next().unwrap_or("HTTP/1.1").to_string();
+        let mut content_length = 0usize;
+        let mut auth = String::new();
+        let mut origin = String::new();
+        let mut connection = String::new();
+        for line in lines {
+            if let Some((k, v)) = line.split_once(':') {
+                match k.trim().to_ascii_lowercase().as_str() {
+                    "content-length" => content_length = v.trim().parse().unwrap_or(0),
+                    "authorization" => auth = v.trim().to_string(),
+                    "x-nyangson-origin" => origin = v.trim().to_string(),
+                    "connection" => connection = v.trim().to_string(),
+                    _ => {}
+                }
             }
         }
+        if content_length > 4_000_000 { return; }
+        while buf.len() - header_end < content_length {
+            match stream.read(&mut chunk) {
+                Ok(0) => break,
+                Ok(n) => buf.extend_from_slice(&chunk[..n]),
+                Err(_) => break,
+            }
+        }
+        let body_end = (header_end + content_length).min(buf.len());
+        let body = String::from_utf8_lossy(&buf[header_end..body_end]).to_string();
+        buf.drain(..body_end);
+        let client_cert_verified = stream.conn.peer_certificates()
+            .map(|certs| !certs.is_empty()).unwrap_or(false);
+        let peer_ip: Option<std::net::IpAddr> = peer.parse().ok();
+        let (code, payload) = if path == "/health" {
+            (200, "{\"ok\":true,\"https\":true}".to_string())
+        } else if !(peer_ip.map(|ip| https_peer_allowed(&ip, &cfg.https_bound_peer_ips, client_cert_verified)).unwrap_or(false) || origin_ok(&origin, &body)) {
+            // 출발지 검사가 토큰 검사보다 먼저다. 토큰만으로 외부 통과 금지.
+            // /mobile/*는 모바일 토큰 경로로 출발지 규칙을 분리할 수 있게
+            // 여기서도 같은 게이트를 거치되, 규칙 분리는 후속 작업이다.
+            audit(&cfg, "peer", &format!("peer={} https_forbidden", peer), false);
+            (403, "forbidden: bound peer only".to_string())
+        } else {
+            let auth_ok = auth.strip_prefix("Bearer ").map(|t| {
+                let current = TOKEN_HASH.lock().unwrap().clone()
+                    .unwrap_or_else(|| cfg.token_sha256.clone());
+                digest_eq(&sha256_hex(t), &current)
+            }).unwrap_or(false);
+            if !auth_ok {
+                audit(&cfg, "auth", &format!("peer={} https_rejected", peer), false);
+                (401, "unauthorized".to_string())
+            } else {
+                // 다이렉트 인증 성공만 기록한다(health·거부는 연결로 안 침).
+                LAST_DIRECT_OK.store(now(), Ordering::Relaxed);
+                let parsed: Value = serde_json::from_str(&body).unwrap_or(json!({}));
+                (200, handle_rpc(&cfg, &parsed, &peer).to_string())
+            }
+        };
+        let keep_alive = https_keep_alive(&http_version, &connection)
+            && request_no + 1 < 100;
+        let resp = format!(
+            "HTTP/1.1 {} {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: {}\r\n\r\n{}",
+            code, match code { 200 => "OK", 403 => "Forbidden", _ => "Unauthorized" },
+            payload.len(), if keep_alive { "keep-alive" } else { "close" }, payload);
+        if stream.write_all(resp.as_bytes()).is_err() { return; }
+        if stream.flush().is_err() { return; }
+        if !keep_alive { break; }
     }
-    if content_length > 4_000_000 { return; }
-    while buf.len() - header_end < content_length {
+    // 우아한 종료: close_notify 후 쓰기 쪽을 닫고, 클라이언트가 닫을
+    // 때까지 최대 2초 읽어 버린다. 읽지 않은 데이터가 남은 채 소켓을
+    // 버리면 RST가 나가 응답 데이터까지 유실될 수 있다.
+    stream.conn.send_close_notify();
+    let _ = stream.flush();
+    let _ = stream.sock.shutdown(std::net::Shutdown::Write);
+    let _ = stream.sock.set_read_timeout(Some(std::time::Duration::from_secs(2)));
+    let mut drained = 0usize;
+    loop {
         match stream.read(&mut chunk) {
             Ok(0) => break,
-            Ok(n) => buf.extend_from_slice(&chunk[..n]),
+            Ok(n) => { drained += n; if drained > 65536 { break; } }
             Err(_) => break,
         }
     }
-    let body = String::from_utf8_lossy(
-        &buf[header_end..(header_end + content_length).min(buf.len())]).to_string();
-    let client_cert_verified = stream.conn.peer_certificates()
-        .map(|certs| !certs.is_empty()).unwrap_or(false);
-    let peer_ip: Option<std::net::IpAddr> = peer.parse().ok();
-    let (code, payload) = if path == "/health" {
-        (200, "{\"ok\":true,\"https\":true}".to_string())
-    } else if !(peer_ip.map(|ip| https_peer_allowed(&ip, &cfg.https_bound_peer_ips, client_cert_verified)).unwrap_or(false) || origin_ok(&origin, &body)) {
-        // 출발지 검사가 토큰 검사보다 먼저다. 토큰만으로 외부 통과 금지.
-        // /mobile/*는 모바일 토큰 경로로 출발지 규칙을 분리할 수 있게
-        // 여기서도 같은 게이트를 거치되, 규칙 분리는 후속 작업이다.
-        audit(&cfg, "peer", &format!("peer={} https_forbidden", peer), false);
-        (403, "forbidden: bound peer only".to_string())
-    } else {
-        let auth_ok = auth.strip_prefix("Bearer ").map(|t| {
-            let current = TOKEN_HASH.lock().unwrap().clone()
-                .unwrap_or_else(|| cfg.token_sha256.clone());
-            digest_eq(&sha256_hex(t), &current)
-        }).unwrap_or(false);
-        if !auth_ok {
-            audit(&cfg, "auth", &format!("peer={} https_rejected", peer), false);
-            (401, "unauthorized".to_string())
-        } else {
-            // 다이렉트 인증 성공만 기록한다(health·거부는 연결로 안 침).
-            LAST_DIRECT_OK.store(now(), Ordering::Relaxed);
-            let parsed: Value = serde_json::from_str(&body).unwrap_or(json!({}));
-            (200, handle_rpc(&cfg, &parsed, &peer).to_string())
-        }
-    };
-    let resp = format!(
-        "HTTP/1.1 {} {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-        code, match code { 200 => "OK", 403 => "Forbidden", _ => "Unauthorized" }, payload.len(), payload);
-    let _ = stream.write_all(resp.as_bytes());
-    let _ = stream.flush();
-    stream.conn.send_close_notify();
-    let _ = stream.flush();
 }
-
 
 fn serve(cfg: Config) {
     {
@@ -2030,6 +2077,29 @@ mod tests {
                    vec!["100.88.10.20".to_string(),
                         "fd7a:115c:a1e0::1".to_string()]);
     }
+
+    #[test]
+    fn https_keep_alive_rules() {
+        assert!(https_keep_alive("HTTP/1.1", ""));
+        assert!(https_keep_alive("HTTP/1.1", "keep-alive"));
+        assert!(!https_keep_alive("HTTP/1.1", "close"));
+        assert!(!https_keep_alive("HTTP/1.1", "Keep-Alive, Close"));
+        assert!(!https_keep_alive("HTTP/1.0", ""));
+        assert!(https_keep_alive("HTTP/1.0", "keep-alive"));
+    }
+
+    #[test]
+    fn upnp_failure_hint_guides_fallback() {
+        let conflict = upnp_failure_hint(8989, "upnp_code=Some(718) ConflictInMappingEntry");
+        assert!(conflict.contains("8989"));
+        assert!(conflict.contains("건드리지 않았"));
+        assert!(conflict.contains("수동 포트포워딩"));
+        assert!(conflict.contains("테일넷/릴레이 폴백"));
+        let generic = upnp_failure_hint(8988, "ssdp_no_response");
+        assert!(generic.contains("8988"));
+        assert!(generic.contains("수동 포트포워딩"));
+        assert!(generic.contains("테일넷/릴레이 폴백"));
+    }
 }
 
 
@@ -2039,6 +2109,19 @@ mod tests {
 // 성공은 검증 응답으로만 표시한다(거짓 성공 금지).
 
 static UPNP_STATUS_BY_PORT: std::sync::Mutex<Option<std::collections::BTreeMap<u16, Value>>> = std::sync::Mutex::new(None);
+
+/// UPnP 자동 개방 실패 시 사용자 안내(순수 함수, 테스트 대상).
+/// ConflictInMappingEntry(718)는 기존 매핑(수동 포함)과의 충돌이라
+/// 기존 매핑을 지우거나 덮지 않는다. 폴백 순서는 수동 포트포워딩
+/// 안내 -> 테일넷 -> 릴레이이며, 실패를 mapped로 표시하지 않는다.
+fn upnp_failure_hint(port: u16, error: &str) -> String {
+    if error.contains("718") || error.contains("ConflictInMappingEntry")
+        || error.contains("upnp_conflict_other_host") {
+        format!("공유기에 포트 {} 매핑이 이미 있어 UPnP 자동 개방이 거부됐어요(ConflictInMappingEntry). 기존 매핑은 건드리지 않았어요. 그 매핑이 이 PC를 가리키면 그대로 쓰면 되고, 아니면 공유기에서 외부 {} -> 이 PC 내부 IP:{} TCP 수동 포트포워딩으로 바꿔 주세요. 그 전까지는 테일넷/릴레이 폴백으로 붙어요.", port, port, port)
+    } else {
+        format!("UPnP 자동 개방에 실패했어요. 공유기에서 외부 {} -> 이 PC 내부 IP:{} TCP 수동 포트포워딩을 해 주세요(PC 내부 IP는 DHCP 예약으로 고정 권장). 그 전까지는 테일넷/릴레이 폴백으로 붙어요.", port, port)
+    }
+}
 
 fn upnp_status_json() -> Value {
     let g = UPNP_STATUS_BY_PORT.lock().unwrap();
@@ -2377,7 +2460,7 @@ fn bind_https_with_upnp_fallback(base_port: u16, fallback_count: u16, use_upnp: 
                 continue;
             }
             Err(e) => {
-                set_upnp_status_port(p, json!({"state": "failed", "port": p, "error": e, "at": now()}));
+                set_upnp_status_port(p, json!({"state": "failed", "port": p, "hint": upnp_failure_hint(p, &e), "fallback": "manual_port_forward_or_tailnet_or_relay", "error": e, "at": now()}));
                 return Ok((listener, p));
             }
         }
@@ -2411,8 +2494,10 @@ fn upnp_renew_loop(port: u16) {
                         }
                     }
                 }
-                set_upnp_status_port(port, json!({"state": "failed", "port": port, "error": e,
-                    "iptime_fallback": fallback, "at": now()}));
+                set_upnp_status_port(port, json!({"state": "failed", "port": port,
+                    "hint": upnp_failure_hint(port, &e),
+                    "fallback": "manual_port_forward_or_tailnet_or_relay",
+                    "error": e, "iptime_fallback": fallback, "at": now()}));
                 std::thread::sleep(std::time::Duration::from_secs(60));
             }
         }
