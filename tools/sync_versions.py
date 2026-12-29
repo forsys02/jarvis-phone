@@ -160,6 +160,8 @@ def scan_gate_text(label, text, currents, showcase=False):
             continue
         if '"signed_payload_b64"' in line or '"signature_b64"' in line:
             continue  # 인코딩된 서명 페이로드, 표시 버전이 아니다
+        if '"pc_bg_addon_version"' in line:
+            continue  # 제3자 애드온 고정 버전, 우리 구성요소 버전이 아니다
         for match in VERSION_RE.finditer(line):
             value = match.group(1)
             checked += 1
