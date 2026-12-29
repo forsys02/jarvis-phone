@@ -99,6 +99,7 @@ pub fn rule_name(hostname: &str, port: u16) -> String {
     format!("nyangson-{}-{}", tag, port)
 }
 
+#[derive(Debug)]
 pub enum OpenOutcome {
     Reused(String),
     Created(String),
