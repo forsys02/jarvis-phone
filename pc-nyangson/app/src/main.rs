@@ -24,6 +24,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
+mod cua_addon;
 mod iptime_pf;
 
 static PAUSED: AtomicBool = AtomicBool::new(false);
@@ -649,12 +650,15 @@ fn tool_list() -> Value {
         t("autostart_set", "로그인 시 자동시작을 켜거나 끈다(쓰기 등급).", json!({"enabled": {"type": "boolean", "description": "true면 켜기, false면 끄기"}}), json!(["enabled"])),
         t("cua_observe", "CUA 관찰(읽기 등급): 스크린샷+창 목록+manual_version을 한 번에 반환한다. 화면에 비밀값이 보일 수 있으니 공유에 주의하라.", json!({}), json!([])),
         t("cua_act", "CUA 실행(쓰기 등급): steps 배열(최대 50)로 pc_click/pc_type/pc_key/wait를 순차 실행하고 단계별 결과를 반환한다. 실패 단계에서 멈춘다.", json!({"steps": {"type": "array", "description": "action 필드를 가진 단계 객체 배열"}}), json!(["steps"])),
+        t("bg_status", "병렬 작업 애드온(CUA Driver) 상태(읽기 등급): 고정 버전·설치 여부·경로·실행 중 여부. 드라이버는 네트워크 포트를 열지 않고 exe 자식 프로세스 stdio로만 붙는다.", json!({}), json!([])),
+        t("bg_tools", "병렬 작업 애드온 도구 목록(읽기 등급): 드라이버를 띄워 버전 일치와 도구 이름들을 반환한다. 엑셀·브라우저 병렬 작업 전에 먼저 확인하라.", json!({}), json!([])),
+        t("bg_call", "사용자 동작과 무관한 병렬 GUI 작업(쓰기 등급): 애드온 도구(click/type_text/set_value/launch_app/get_window_state/browser_cdp/run_steps 등)를 background로 강제 실행한다. 결과에 delivery_mode 실제값과 호출 전후 커서 좌표·포그라운드 창 불변 여부가 들어간다. foreground로 떨어지면 ok=false다. bring_to_front/clipboard_write는 allow_foreground=true 없이는 거부된다.", json!({"tool": {"type": "string", "description": "애드온 도구 이름 (bg_tools로 확인)"}, "arguments": {"type": "object", "description": "도구 인자 객체"}, "allow_foreground": {"type": "boolean", "description": "true면 foreground 허용(사용자 포커스를 뺏을 수 있음). 기본 false"}}), json!(["tool"])),
         t("run_command", "명령을 한 번 실행한다(쓰기 등급). Windows는 PowerShell, 그 외 sh. stdout/stderr는 각 24,000자까지 반환된다. 반복 실행은 session_start가 빠르다.", json!({"command": {"type": "string", "description": "실행할 명령"}, "timeout_sec": {"type": "integer", "description": "제한 시간(초)"}}), json!(["command"])),
     ]})
 }
 
 fn is_write_tool(name: &str) -> bool {
-    matches!(name, "write_to_file" | "run_command" | "pc_action" | "file_upload" | "session_start" | "session_input" | "session_close" | "git" | "clipboard_set" | "window_focus" | "app_launch" | "open_url" | "volume_set" | "sleep_pc" | "adb_shell" | "pc_click" | "pc_key" | "pc_type" | "autostart_set" | "cua_act")
+    matches!(name, "write_to_file" | "run_command" | "pc_action" | "file_upload" | "session_start" | "session_input" | "session_close" | "git" | "clipboard_set" | "window_focus" | "app_launch" | "open_url" | "volume_set" | "sleep_pc" | "adb_shell" | "pc_click" | "pc_key" | "pc_type" | "autostart_set" | "cua_act" | "bg_call")
 }
 
 fn call_tool(cfg: &Config, name: &str, args: &Value) -> Result<Value, String> {
@@ -701,6 +705,12 @@ fn call_tool(cfg: &Config, name: &str, args: &Value) -> Result<Value, String> {
             }
             Ok(json!({"steps": results}))
         }
+        "bg_status" => Ok(cua_addon::status()),
+        "bg_tools" => cua_addon::tools(),
+        "bg_call" => cua_addon::call(
+            &s("tool"),
+            args.get("arguments").cloned().unwrap_or(json!({})),
+            args.get("allow_foreground").and_then(|v| v.as_bool()).unwrap_or(false)),
         "get_manual" => {
             // 지정 파일(기본 c:\agents.md)이 있으면 그 내용을, 없으면 내장 매뉴얼을 쓴다.
             let path = std::env::var("PC_NYANGSON_MANUAL_PATH")
@@ -735,6 +745,7 @@ fn call_tool(cfg: &Config, name: &str, args: &Value) -> Result<Value, String> {
             "https_enabled": HTTPS_LISTENING.load(Ordering::Relaxed),
             "https_port": ACTIVE_HTTPS_PORT.load(Ordering::Relaxed),
             "port_check": external_port_check_cached(),
+            "bg_addon": cua_addon::status(),
         })),
         "view_file" => {
             let p = s("file_path");

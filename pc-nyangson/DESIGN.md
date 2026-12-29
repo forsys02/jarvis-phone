@@ -210,3 +210,15 @@ GitHub 표준 설치 파일: 파일 자체는 정적이라 사용자별 키를 �
 - **폰 (Android)**: Play 스토어에서 Tailscale 앱을 설치하고 같은 계정으로 로그인해 VPN을 켠다. 배터리 최적화 예외를 걸고, 가능하면 Always-on VPN으로 지정해 앱이 죽지 않게 한다(제조사 배터리 정책이 강하면 백그라운드 자동시작도 허용). 설정 뒤 VM에서 폰 테일넷 주소 도달을 확인한다.
 - **PC (Windows)**: 공식 설치 파일로 설치하고 같은 계정으로 로그인한다. 트레이 아이콘에서 연결 상태와 PC 테일넷 주소를 확인하고, VM에서 그 주소의 냥손PC 포트(18790) 도달을 확인한다.
 - **연결 확인**: VM·폰·PC 세 노드가 같은 테일넷 목록에 보이고, VM에서 폰·PC 테일넷 주소에 실제로 닿을 때만 "망 확인됨"으로 본다. 목록에만 있고 도달이 안 되면 1순위 지정을 제안하지 않고, 어느 구간이 막혔는지 값으로 보고한다.
+
+## 11. 병렬 작업 애드온 (CUA Driver, 0.4.x)
+
+사용자 동작과 무관한 병렬 작업(엑셀 수정, 브라우저 작업 등)은 CUA Driver 애드온으로 한다.
+
+- **애드온 vs 내장 결정**: 애드온(옆에 둔 별도 실행 파일). 드라이버 zip이 약 25MB로 exe보다 훨씬 크고 릴리스 속도가 빨라(21일에 마이너 15단계) exe와 따로 고정·교체해야 한다. 라이선스 MIT라 재배포 가능하지만 바이너리는 저장소에 올리지 않는다(내부 배포).
+- **구조**: exe가 자식 프로세스로 `cua-driver mcp --direct --legacy-mcp`를 띄우고 stdio JSON-RPC로만 말한다. 드라이버에는 네트워크 포트를 열지 않는다. 토큰·출발지 바인딩·owner_only는 exe 앞단에서 그대로 강제된다.
+- **버전 고정**: 고정 버전과 설치 zip·exe SHA-256을 코드와 MANIFEST에 기록한다. latest 자동 추적 금지. 교체는 해시 대조 후에만.
+- **설치 위치**: `%LOCALAPPDATA%\pc-nyangson\cua-driver\<고정버전>\cua-driver.exe` (또는 exe 옆 `cua-driver\` 폴더, `PC_NYANGSON_CUA_DRIVER` 환경변수).
+- **도구**: `bg_status`(읽기), `bg_tools`(읽기), `bg_call`(쓰기). bg_call은 delivery_mode를 background로 강제하고 run_steps의 foreground_fallback을 끈다. bring_to_front·clipboard_write·set_window_frame은 allow_foreground=true 없이는 거부한다.
+- **거짓 성공 금지**: 결과에 delivery_mode 실제값과 호출 전후 커서 좌표·포그라운드 창 불변 여부를 값으로 넣는다. foreground로 떨어지면 ok=false다.
+- **한계**: 앱이 합성 메시지를 무시하면 background가 거부될 수 있다. 그때는 실패로 보고하고, foreground 전환은 사용자 확인 후에만 한다.
