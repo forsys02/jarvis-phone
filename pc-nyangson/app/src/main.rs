@@ -607,7 +607,7 @@ fn peer_allowed_direct(ip: &std::net::IpAddr, allow_lan: bool, bound: &[String],
 
 const MANUAL_VERSION: &str = "2026-12-28.1";
 const MANUAL: &str = include_str!("../../../docs/nyangson-pc-manual.md");
-const INSTRUCTIONS: &str = "냥손PC에 접속했습니다. 작업 전에 get_manual 도구를 호출해 기초 매뉴얼을 정독하세요. 쓰기 도구 호출에는 ack_manual_version에 매뉴얼 버전을 함께 보내야 하며, 없으면 서버가 거부합니다. 구매·결제·삭제·송금·비밀번호 입력은 자동으로 실행하지 마세요. 결과는 실제 값으로 보고하세요.";
+const INSTRUCTIONS: &str = "냥손PC에 접속했습니다. 작업 전에 get_manual 도구를 호출해 기초 매뉴얼을 정독하세요. PC 작업 폴더의 규칙 파일도 먼저 확인하세요: 1) 작업 폴더 루트의 포인터 문서(예: DOCS_SUMMARY.md)가 가리키는 요약 문서의 핵심 규칙과 최근 기록, 2) 실수 기록 문서(예: CMD_MISTAKES.md). 원본 규칙 문서(예: AGENTS.md)가 있으면 그 내용이 우선하고, 아카이브 문서는 검색으로만 꺼냅니다. 토큰·비밀번호 같은 비밀값은 로그·채팅·파일에 남기지 마세요. 쓰기 도구 호출에는 ack_manual_version에 매뉴얼 버전을 함께 보내야 하며, 없으면 서버가 거부합니다. 구매·결제·삭제·송금·비밀번호 입력은 자동으로 실행하지 마세요. 결과는 실제 값으로 보고하세요.";
 
 fn tool_list() -> Value {
     let t = |name: &str, desc: &str, props: Value, req: Value| {
@@ -615,41 +615,41 @@ fn tool_list() -> Value {
                "inputSchema": {"type": "object", "properties": props, "required": req}})
     };
     json!({"tools": [
-        t("get_manual", "기초 매뉴얼 전문과 manual_version. 작업 전 반드시 먼저 호출", json!({}), json!([])),
-        t("get_status", "서버 상태: 버전, 업타임, 권한 등급", json!({}), json!([])),
-        t("view_file", "파일 읽기", json!({"file_path": {"type": "string"}}), json!(["file_path"])),
-        t("list_dir", "폴더 목록", json!({"dir_path": {"type": "string"}}), json!(["dir_path"])),
-        t("find_by_name", "이름으로 파일 찾기 (재귀, 최대 200)", json!({"dir_path": {"type": "string"}, "pattern": {"type": "string"}}), json!(["dir_path", "pattern"])),
-        t("grep_search", "텍스트 검색 (재귀, 최대 200건)", json!({"dir_path": {"type": "string"}, "query": {"type": "string"}}), json!(["dir_path", "query"])),
-        t("write_to_file", "파일 쓰기 (쓰기 등급)", json!({"file_path": {"type": "string"}, "content": {"type": "string"}}), json!(["file_path", "content"])),
-        t("screenshot", "PC 화면 스크린샷 PNG base64 (읽기 등급)", json!({}), json!([])),
-        t("pc_action", "PC 조작: monitor_off|volume_up|volume_down|volume_mute|media_play_pause|media_next|media_prev|lock (쓰기 등급)", json!({"action": {"type": "string"}}), json!(["action"])),
-        t("file_download", "파일 다운로드 base64 청크 (읽기)", json!({"file_path": {"type": "string"}, "offset": {"type": "integer"}, "length": {"type": "integer"}}), json!(["file_path"])),
-        t("file_upload", "파일 업로드 base64 청크 append 가능 (쓰기)", json!({"file_path": {"type": "string"}, "base64": {"type": "string"}, "append": {"type": "boolean"}}), json!(["file_path", "base64"])),
-        t("session_start", "상주 셸 세션 시작 (쓰기)", json!({}), json!([])),
-        t("session_input", "세션 입력+출력 (쓰기)", json!({"session_id": {"type": "string"}, "input": {"type": "string"}, "wait_ms": {"type": "integer"}}), json!(["session_id", "input"])),
-        t("session_read", "세션 출력 읽기", json!({"session_id": {"type": "string"}}), json!(["session_id"])),
-        t("session_close", "세션 종료 (쓰기)", json!({"session_id": {"type": "string"}}), json!(["session_id"])),
-        t("git", "git status/diff/log/branch/show/add/commit/pull/push (쓰기)", json!({"dir_path": {"type": "string"}, "command": {"type": "string"}}), json!(["dir_path", "command"])),
-        t("clipboard_get", "클립보드 읽기", json!({}), json!([])),
-        t("clipboard_set", "클립보드 쓰기 (쓰기)", json!({"text": {"type": "string"}}), json!(["text"])),
-        t("windows_list", "창 목록", json!({}), json!([])),
-        t("window_focus", "창 포커스 (쓰기)", json!({"pid": {"type": "integer"}}), json!(["pid"])),
-        t("app_launch", "앱 실행 (쓰기)", json!({"target": {"type": "string"}}), json!(["target"])),
-        t("open_url", "URL 열기 (쓰기)", json!({"url": {"type": "string"}}), json!(["url"])),
-        t("volume_set", "볼륨 값 지정 0-100 (쓰기)", json!({"percent": {"type": "integer"}}), json!(["percent"])),
-        t("sleep_pc", "PC 절전 (쓰기)", json!({}), json!([])),
-        t("system_status", "시스템 상태", json!({}), json!([])),
-        t("recycle_status", "휴지통 상태", json!({}), json!([])),
-        t("adb_devices", "폰 ADB 목록", json!({}), json!([])),
-        t("adb_shell", "폰 ADB 셸 (쓰기)", json!({"serial": {"type": "string"}, "command": {"type": "string"}}), json!(["serial", "command"])),
-        t("pc_click", "마우스 클릭 좌표 (쓰기)", json!({"x": {"type": "integer"}, "y": {"type": "integer"}}), json!(["x", "y"])),
-        t("pc_key", "키 입력 SendKeys (쓰기)", json!({"keys": {"type": "string"}}), json!(["keys"])),
-        t("pc_type", "본문 전체 한 번에 입력 (쓰기). mode=paste(기본): 클립보드 복사 후 Ctrl+V 한 번, 이전 클립보드 복원. mode=type: 유니코드 키 이벤트를 한 번의 SendInput으로 전송. PowerShell을 띄우지 않음", json!({"text": {"type": "string"}, "mode": {"type": "string", "enum": ["paste", "type"]}, "restore_clipboard": {"type": "boolean"}}), json!(["text"])),
-        t("autostart_set", "로그인 자동시작 켜기/끄기 (쓰기)", json!({"enabled": {"type": "boolean"}}), json!(["enabled"])),
-        t("cua_observe", "CUA 관찰: 스크린샷+창 목록+상태 한 번에 (읽기)", json!({}), json!([])),
-        t("cua_act", "CUA 실행: steps 배열로 pc_click/pc_type/pc_key/wait 순차 실행 (쓰기)", json!({"steps": {"type": "array"}}), json!(["steps"])),
-        t("run_command", "명령 실행 (쓰기 등급). Windows는 PowerShell, 그 외 sh", json!({"command": {"type": "string"}, "timeout_sec": {"type": "integer"}}), json!(["command"])),
+        t("get_manual", "기초 매뉴얼 전문과 manual_version을 반환한다(읽기 등급). 작업 전 반드시 먼저 호출하라. 쓰기 도구는 ack_manual_version에 이 버전을 함께 보내야 한다.", json!({}), json!([])),
+        t("get_status", "서버 상태 조회: 버전, 업타임(초), 쓰기 허용 여부, 일시정지, 네트워크 모드, 바인딩 정보를 반환한다. 작업 시작 전 연결 확인용으로 먼저 호출하라.", json!({}), json!([])),
+        t("view_file", "파일 내용을 텍스트로 읽는다(최대 200,000바이트까지, 초과분은 잘림). 바이너리 파일은 file_download를 써라.", json!({"file_path": {"type": "string", "description": "읽을 파일의 절대 경로"}}), json!(["file_path"])),
+        t("list_dir", "폴더 목록을 이름·폴더 여부·크기와 함께 반환한다(최대 500개).", json!({"dir_path": {"type": "string", "description": "목록을 볼 폴더의 절대 경로"}}), json!(["dir_path"])),
+        t("find_by_name", "이름에 패턴이 포함된 파일을 재귀 검색한다(최대 200개, 깊이 8, .git/node_modules/target 제외).", json!({"dir_path": {"type": "string", "description": "검색 시작 폴더"}, "pattern": {"type": "string", "description": "파일 이름에 포함될 문자열"}}), json!(["dir_path", "pattern"])),
+        t("grep_search", "텍스트 내용을 재귀 검색해 파일·줄번호·줄 내용을 반환한다(최대 200건). 큰 폴더에서는 범위를 좁혀라.", json!({"dir_path": {"type": "string", "description": "검색 시작 폴더"}, "query": {"type": "string", "description": "찾을 문자열(정규식 아님)"}}), json!(["dir_path", "query"])),
+        t("write_to_file", "파일을 쓴다(쓰기 등급). 기존 파일은 덮어쓰며 append 모드는 없다. 부모 폴더는 자동 생성된다. 덮어쓰기 전에 view_file로 기존 내용을 확인하라.", json!({"file_path": {"type": "string", "description": "쓸 파일의 절대 경로"}, "content": {"type": "string", "description": "파일 전체 내용"}}), json!(["file_path", "content"])),
+        t("screenshot", "PC 화면을 PNG base64로 캡처한다(읽기 등급). 화면에 비밀값이 보일 수 있으니 공유에 주의하라.", json!({}), json!([])),
+        t("pc_action", "PC 조작(쓰기 등급): monitor_off(모니터 끄기), volume_up/volume_down/volume_mute, media_play_pause/media_next/media_prev, lock(잠금).", json!({"action": {"type": "string", "description": "위 동작 중 하나"}}), json!(["action"])),
+        t("file_download", "파일을 base64 청크로 내려받는다(읽기 등급). 기본 청크 512KB, offset을 늘려가며 이어받아라.", json!({"file_path": {"type": "string", "description": "받을 파일 경로"}, "offset": {"type": "integer", "description": "시작 위치(바이트, 기본 0)"}, "length": {"type": "integer", "description": "청크 크기(바이트, 기본 524288)"}}), json!(["file_path"])),
+        t("file_upload", "파일을 base64 청크로 올린다(쓰기 등급). append=true면 이어 붙이고, false면 새로 쓴다. 큰 파일은 청크로 나눠라.", json!({"file_path": {"type": "string", "description": "저장할 파일 경로"}, "base64": {"type": "string", "description": "청크의 base64 문자열"}, "append": {"type": "boolean", "description": "true면 기존 파일 뒤에 붙임"}}), json!(["file_path", "base64"])),
+        t("session_start", "상주 셸 세션을 시작한다(쓰기 등급). 반복 명령은 run_command보다 세션이 빠르다. 끝나면 session_close로 닫아라.", json!({}), json!([])),
+        t("session_input", "세션에 입력을 보내고 wait_ms만큼 기다린 뒤 출력을 반환한다(쓰기 등급).", json!({"session_id": {"type": "string", "description": "session_start가 준 세션 ID"}, "input": {"type": "string", "description": "보낼 명령/입력"}, "wait_ms": {"type": "integer", "description": "출력 대기 시간(ms)"}}), json!(["session_id", "input"])),
+        t("session_read", "세션의 누적 출력을 읽는다(읽기 등급).", json!({"session_id": {"type": "string", "description": "세션 ID"}}), json!(["session_id"])),
+        t("session_close", "세션을 종료한다(쓰기 등급).", json!({"session_id": {"type": "string", "description": "세션 ID"}}), json!(["session_id"])),
+        t("git", "git 명령 실행(쓰기 등급): status/diff/log/branch/show/add/commit/pull/push. 커밋 전 status로 다른 세션 변경이 섞이지 않았는지 확인하라.", json!({"dir_path": {"type": "string", "description": "저장소 폴더"}, "command": {"type": "string", "description": "git 뒤에 붙일 명령 문자열"}}), json!(["dir_path", "command"])),
+        t("clipboard_get", "클립보드 텍스트를 읽는다(읽기 등급). 비밀값이 들어 있을 수 있으니 노출에 주의하라.", json!({}), json!([])),
+        t("clipboard_set", "클립보드에 텍스트를 쓴다(쓰기 등급). 사용자의 기존 클립보드를 덮어쓴다.", json!({"text": {"type": "string", "description": "넣을 텍스트"}}), json!(["text"])),
+        t("windows_list", "열린 창 목록(pid·제목)을 반환한다(읽기 등급).", json!({}), json!([])),
+        t("window_focus", "pid의 창을 앞으로 가져온다(쓰기 등급).", json!({"pid": {"type": "integer", "description": "windows_list에서 확인한 pid"}}), json!(["pid"])),
+        t("app_launch", "앱을 실행한다(쓰기 등급). 실행 파일 경로 또는 앱 이름을 준다.", json!({"target": {"type": "string", "description": "실행할 앱 경로/이름"}}), json!(["target"])),
+        t("open_url", "기본 브라우저로 URL을 연다(쓰기 등급).", json!({"url": {"type": "string", "description": "열 URL"}}), json!(["url"])),
+        t("volume_set", "시스템 볼륨을 0-100으로 지정한다(쓰기 등급).", json!({"percent": {"type": "integer", "description": "0부터 100 사이 정수"}}), json!(["percent"])),
+        t("sleep_pc", "PC를 절전으로 보낸다(쓰기 등급). 진행 중인 작업이 끊기니 사용자 확인 후에만 써라.", json!({}), json!([])),
+        t("system_status", "CPU·메모리·디스크 등 시스템 상태를 반환한다(읽기 등급).", json!({}), json!([])),
+        t("recycle_status", "휴지통 상태(항목 수·크기)를 반환한다(읽기 등급). 비우기는 하지 않는다.", json!({}), json!([])),
+        t("adb_devices", "ADB로 연결된 폰 목록을 반환한다(읽기 등급).", json!({}), json!([])),
+        t("adb_shell", "폰에서 ADB 셸 명령을 실행한다(쓰기 등급). 삭제·설정 변경 명령은 사용자 승인 후에만.", json!({"serial": {"type": "string", "description": "adb_devices에서 확인한 시리얼"}, "command": {"type": "string", "description": "실행할 셸 명령"}}), json!(["serial", "command"])),
+        t("pc_click", "화면 좌표를 마우스로 클릭한다(쓰기 등급). screenshot으로 좌표를 먼저 확인하라.", json!({"x": {"type": "integer", "description": "가로 좌표(px)"}, "y": {"type": "integer", "description": "세로 좌표(px)"}}), json!(["x", "y"])),
+        t("pc_key", "키 입력을 보낸다(쓰기 등급, SendKeys 형식). 포커스된 창에 들어간다.", json!({"keys": {"type": "string", "description": "SendKeys 문자열"}}), json!(["keys"])),
+        t("pc_type", "본문 전체 한 번에 입력 (쓰기). mode=paste(기본): 클립보드 복사 후 Ctrl+V 한 번, 이전 클립보드 복원. mode=type: 유니코드 키 이벤트를 한 번의 SendInput으로 전송. PowerShell을 띄우지 않음", json!({"text": {"type": "string", "description": "입력할 본문 전체"}, "mode": {"type": "string", "enum": ["paste", "type"], "description": "paste=클립보드 붙여넣기(기본), type=유니코드 키 이벤트"}, "restore_clipboard": {"type": "boolean", "description": "paste 후 이전 클립보드 복원 여부"}}), json!(["text"])),
+        t("autostart_set", "로그인 시 자동시작을 켜거나 끈다(쓰기 등급).", json!({"enabled": {"type": "boolean", "description": "true면 켜기, false면 끄기"}}), json!(["enabled"])),
+        t("cua_observe", "CUA 관찰(읽기 등급): 스크린샷+창 목록+manual_version을 한 번에 반환한다. 화면에 비밀값이 보일 수 있으니 공유에 주의하라.", json!({}), json!([])),
+        t("cua_act", "CUA 실행(쓰기 등급): steps 배열(최대 50)로 pc_click/pc_type/pc_key/wait를 순차 실행하고 단계별 결과를 반환한다. 실패 단계에서 멈춘다.", json!({"steps": {"type": "array", "description": "action 필드를 가진 단계 객체 배열"}}), json!(["steps"])),
+        t("run_command", "명령을 한 번 실행한다(쓰기 등급). Windows는 PowerShell, 그 외 sh. stdout/stderr는 각 24,000자까지 반환된다. 반복 실행은 session_start가 빠르다.", json!({"command": {"type": "string", "description": "실행할 명령"}, "timeout_sec": {"type": "integer", "description": "제한 시간(초)"}}), json!(["command"])),
     ]})
 }
 
@@ -2183,9 +2183,37 @@ fn upnp_control(xml: &str, base: &str) -> Option<(String, String)> {
 
 fn local_ip_toward(gateway_host: &str) -> Option<String> {
     use std::net::UdpSocket;
-    let sock = UdpSocket::bind("0.0.0.0:0").ok()?;
-    sock.connect(gateway_host).ok()?;
-    Some(sock.local_addr().ok()?.ip().to_string())
+    let gw_ip: Option<std::net::Ipv4Addr> = gateway_host.rsplit_once(':')
+        .and_then(|(h, _)| h.parse().ok());
+    if let Ok(sock) = UdpSocket::bind("0.0.0.0:0") {
+        if sock.connect(gateway_host).is_ok() {
+            if let Ok(addr) = sock.local_addr() {
+                if let std::net::IpAddr::V4(v4) = addr.ip() {
+                    let o = v4.octets();
+                    let is_cgnat = o[0] == 100 && (64..=127).contains(&o[1]);
+                    let is_rfc1918 = o[0] == 10
+                        || (o[0] == 172 && (16..=31).contains(&o[1]))
+                        || (o[0] == 192 && o[1] == 168);
+                    if is_rfc1918 && !is_cgnat {
+                        return Some(v4.to_string());
+                    }
+                }
+            }
+        }
+    }
+    // 테일스케일 라우트가 LAN 대역을 가로채면 UDP connect가 테일넷 IP를
+    // 골라 UPnP 소유권 검사가 자기 매핑을 남의 것으로 오판한다.
+    // 게이트웨이와 같은 /24인 LAN IP를 우선 고른다.
+    let lans = active_lan_ipv4s();
+    if let Some(gw) = gw_ip {
+        let g = gw.octets();
+        if let Some(ip) = lans.iter().find(|ip| {
+            let o = ip.octets(); o[0] == g[0] && o[1] == g[1] && o[2] == g[2]
+        }) {
+            return Some(ip.to_string());
+        }
+    }
+    lans.first().map(|ip| ip.to_string())
 }
 
 #[derive(Debug)]
