@@ -509,12 +509,13 @@ public class HandService extends AccessibilityService {
     private static final Pattern DONT_SHOW_RE = Pattern.compile(
             ".*(일간|일\\s*동안|오늘\\s*하루|하루\\s*동안|일주일|다시|더\\s*이상|오늘은)"
             + ".*(열지\\s*않기|보지\\s*않기|표시하지\\s*않기|표시하지\\s*않음"
-            + "|뜨지\\s*않기|그만\\s*보기).*"
+            + "|뜨지\\s*않기|그만\\s*보기|안\\s*보기|표시\\s*안\\s*함).*"
             + "|.*(don'?t show again|do not show again|not show today).*",
             Pattern.CASE_INSENSITIVE);
     private static final String[] POPUP_SIGNALS = {
             "광고", "이벤트", "공지", "혜택", "쿠폰", "프로모션", "업데이트",
             "알림 받", "푸시 알림", "마케팅", "출석", "룰렛", "팝업",
+            "세일", "할인", "특가", "멤버십", "무료배송", "적립",
             "promotion", "special offer"};
     private static final String[] POPUP_CLOSE_LABELS = {
             "닫기", "나중에", "다음에 하기", "다음에", "건너뛰기",
@@ -536,7 +537,7 @@ public class HandService extends AccessibilityService {
             if (isDontShowLabel(t)) dontShow = true;
             String low = t.toLowerCase(Locale.ROOT);
             for (String sig : POPUP_SIGNALS) if (low.contains(sig)) signal = true;
-            for (String c : POPUP_CLOSE_LABELS) if (low.equals(c)) close = true;
+            for (String c : POPUP_CLOSE_LABELS) if (low.equals(c) || (c.length() >= 2 && low.contains(c) && t.length() <= 12)) close = true;
             if (t.equals("확인")) close = close || signal;
         }
         if (dontShow) return "ad_popup";
@@ -742,7 +743,8 @@ public class HandService extends AccessibilityService {
                 root2.recycle();
                 for (String c : POPUP_CLOSE_LABELS) {
                     for (String l : labels2) {
-                        if (l.trim().toLowerCase(Locale.ROOT).equals(c)) {
+                        String lt = l.trim().toLowerCase(Locale.ROOT);
+                        if (lt.equals(c) || (c.length() >= 2 && lt.contains(c) && l.trim().length() <= 12)) {
                             closeLabel = l.trim();
                             break;
                         }

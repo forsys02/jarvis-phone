@@ -163,9 +163,9 @@ class Sync:
         # 문서 현재 버전 줄 + APK 파일명 (이력 표기는 패턴이 달라 안 건드림)
         self.edit("README.md", [
             (r'^구성요소 버전 —.*$',
-             '구성요소 버전 — APK **%s** (`docs/%s`) · 릴레이 **%s** · 관제 공간 안내 **%s** · 프로토콜 **%s** '
+             '구성요소 버전 — APK **%s** (내부 배포, 소스에서 자기 서명키로 빌드) · PC **%s** (직접 HTTPS 8989, 출발지 서명+토큰) · 릴레이 **%s** · 관제 공간 안내 **%s** · 프로토콜 **%s** '
              '(숫자는 따로 올린다. 원본은 `versions.json`, 전파는 `tools/sync_versions.py`)' % (
-                 self.apk, apk_file, self.relay, self.space, self.protocol)),
+                 self.apk, self.pc, self.relay, self.space, self.protocol)),
             (r'nyangson-[0-9][^)\s`]*\.apk', apk_file),
             (r'^(## 기능 카탈로그 — 관제 Muse는 여기서 확인 \()[^)]*(\))',
              r'\g<1>%s\g<2>' % self.space),
@@ -274,7 +274,7 @@ class Sync:
             "relay_version": self.relay,
             "space_version": self.space,
             "protocol_version": self.protocol,
-            "apk_url": apk_file,
+            "apk_url": "internal://not-in-repo",
             "relay_url": "relay.py",
             "relay_sha256": relay_sha,
             "bootstrap_url": "bootstrap_relay.py",
@@ -291,7 +291,7 @@ class Sync:
             "control_shell_sha256": shell_sha,
             "control_backend_url": "control-shell-backend-reference.ts",
             "control_backend_sha256": backend_sha,
-            "pc_exe_url": "pc-nyangson.exe",
+            "pc_exe_url": "internal://not-in-repo",
             "pc_exe_sha256": pc_exe_sha,
             "pc_exe_version": self.pc,
         })

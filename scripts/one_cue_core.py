@@ -87,12 +87,13 @@ def search_enter(query, search_label="검색", results_hint=None, package=None):
 DONT_SHOW_RE = re.compile(
     r".*(일간|일\s*동안|오늘\s*하루|하루\s*동안|일주일|다시|더\s*이상|오늘은)"
     r".*(열지\s*않기|보지\s*않기|표시하지\s*않기|표시하지\s*않음"
-    r"|뜨지\s*않기|그만\s*보기)"
+    r"|뜨지\s*않기|그만\s*보기|안\s*보기|표시\s*안\s*함)"
     r"|.*(don't show again|do not show again|not show today)",
     re.IGNORECASE)
 POPUP_SIGNALS = ("광고", "이벤트", "공지", "혜택", "쿠폰", "프로모션",
                  "업데이트", "알림 받", "푸시 알림", "마케팅", "출석",
-                 "룰렛", "팝업", "promotion", "special offer")
+                 "룰렛", "팝업", "세일", "할인", "특가", "멤버십", "무료배송", "적립",
+                 "promotion", "special offer")
 POPUP_CLOSE_LABELS = ("닫기", "나중에", "다음에 하기", "다음에", "건너뛰기",
                       "그만 보기", "오늘은 그만", "괜찮아요", "괜찮습니다",
                       "아니요", "아니오", "close", "skip", "later",
@@ -106,7 +107,7 @@ def classify_exception(visible_labels, package=""):
     labels = [str(x).strip() for x in visible_labels or ()]
     dont_show = any(DONT_SHOW_RE.match(t) for t in labels)
     signal = any(sig in t.lower() for t in labels for sig in POPUP_SIGNALS)
-    close = any(t.lower() in POPUP_CLOSE_LABELS for t in labels)
+    close = any(t.lower() in POPUP_CLOSE_LABELS or any(len(c)>=2 and c in t.lower() and len(t)<=12 for c in POPUP_CLOSE_LABELS) for t in labels)
     if dont_show:
         return "ad_popup"
     if signal and (close or "확인" in labels):
@@ -182,6 +183,10 @@ def popup_branches(home_text):
          "steps": [tap_expect("오늘 그만 보기", [home_text])]},
         {"text": "보지 않기",
          "steps": [tap_expect("닫기", [home_text], optional=True)]},
+        {"text": "안 보기",
+         "steps": [tap_expect("닫기", [home_text], optional=True)]},
+        {"text": "팝업 닫기",
+         "steps": [tap_expect("팝업 닫기", [home_text], optional=True)]},
     ]
 
 def search_expect(query, expect_texts, target=None, timeout_ms=15000,
