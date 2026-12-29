@@ -84,7 +84,7 @@
       <div>냥손PC<b data-manifest-version="pc_exe_version">0.4.3</b></div>
       <div>프로토콜<b data-manifest-version="protocol_version">1.0</b></div>
     </div>
-    <p>관제는 냥손mobile·냥손PC·공통 섹션으로 나뉘어 있어요. 냥손PC는 테일스케일 전용이 기본이고, 전용 바인딩 IP를 넣으면 토큰이 새도 그 기기가 아니면 쓸 수 없어요. LAN 허용은 평문이라 꼭 필요할 때만 고르세요.</p>
+    <p>관제는 냥손mobile·냥손PC·공통 섹션으로 나뉘어 있어요. 냥손PC는 exe 직접 HTTPS 서버 8989가 1순위이고, 출발지 서명 헤더와 토큰이 둘 다 있어야 통과해요(서명 없으면 403, 인증 없거나 틀리면 401 실측). 18790 테일넷은 바인딩된 출발지만 허용해요. APK·exe는 내부 배포라 소스에서 자기 서명키로 빌드해요.</p>
   </div>
 
 <div class="card">
