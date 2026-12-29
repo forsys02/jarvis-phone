@@ -24,6 +24,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
+mod iptime_pf;
 
 static PAUSED: AtomicBool = AtomicBool::new(false);
 static ALLOW_LAN: AtomicBool = AtomicBool::new(false);
@@ -732,7 +733,8 @@ fn call_tool(cfg: &Config, name: &str, args: &Value) -> Result<Value, String> {
             "last_direct_age_sec": match LAST_DIRECT_OK.load(Ordering::Relaxed) {
                 0 => Value::Null, t => json!(now().saturating_sub(t)) },
             "https_enabled": HTTPS_LISTENING.load(Ordering::Relaxed),
-            "https_port": HTTPS_PORT,
+            "https_port": ACTIVE_HTTPS_PORT.load(Ordering::Relaxed),
+            "port_check": external_port_check_cached(),
         })),
         "view_file" => {
             let p = s("file_path");
@@ -1016,12 +1018,20 @@ fn https_serve(cfg: Config) {
         Ok(v) => std::sync::Arc::new(v),
         Err(e) => { eprintln!("[pc-nyangson] HTTPS 설정 실패: {}", e); return; }
     };
-    let listener = match std::net::TcpListener::bind(("0.0.0.0", port)) {
+    let fallback_count: u16 = std::env::var("PC_NYANGSON_HTTPS_FALLBACK_COUNT").ok()
+        .and_then(|v| v.parse().ok()).unwrap_or(10);
+    let lease_sec: u32 = std::env::var("PC_NYANGSON_UPNP_LEASE_SEC").ok()
+        .and_then(|v| v.parse().ok()).unwrap_or(3600);
+    let (listener, active_port) = match bind_https_with_upnp_fallback(port, fallback_count, cfg.upnp_enabled, lease_sec) {
         Ok(v) => v,
-        Err(e) => { eprintln!("[pc-nyangson] HTTPS {} 포트 열기 실패: {}", port, e); return; }
+        Err(e) => { eprintln!("[pc-nyangson] HTTPS 포트 할당 실패: {}", e); return; }
     };
+    ACTIVE_HTTPS_PORT.store(active_port, Ordering::Relaxed);
     HTTPS_LISTENING.store(true, Ordering::Relaxed);
-    println!("[pc-nyangson] HTTPS listening on 0.0.0.0:{}", port);
+    println!("[pc-nyangson] HTTPS listening on 0.0.0.0:{}", active_port);
+    if cfg.upnp_enabled {
+        std::thread::spawn(move || upnp_renew_loop(active_port));
+    }
     for stream in listener.incoming() {
         let Ok(tcp) = stream else { continue };
         let peer = tcp.peer_addr().map(|a| a.ip().to_string()).unwrap_or_else(|_| "unknown".into());
@@ -1160,7 +1170,7 @@ fn serve(cfg: Config) {
     let (server, addr, port) = bound.expect("후보 포트 전부 사용 불가");
     if cfg.upnp_enabled {
         std::thread::spawn(move || upnp_renew_loop(port));
-        std::thread::spawn(move || upnp_renew_loop(HTTPS_PORT));
+        // HTTPS 포트는 https_serve()의 내림차순 할당자(8989 -> 8980)에서 바인딩 후 갱신한다.
     }
     let runtime = json!({"bind": addr, "port": port, "pid": std::process::id(),
                          "port_candidates": PORT_CANDIDATES, "started": cfg.started});
@@ -2028,14 +2038,59 @@ mod tests {
 // SOAP AddPortMapping -> GetSpecificPortMapping 검증 -> 주기 갱신.
 // 성공은 검증 응답으로만 표시한다(거짓 성공 금지).
 
-static UPNP_STATUS: std::sync::Mutex<Option<Value>> = std::sync::Mutex::new(None);
+static UPNP_STATUS_BY_PORT: std::sync::Mutex<Option<std::collections::BTreeMap<u16, Value>>> = std::sync::Mutex::new(None);
 
 fn upnp_status_json() -> Value {
-    UPNP_STATUS.lock().unwrap().clone()
-        .unwrap_or_else(|| json!({"state": "off"}))
+    let g = UPNP_STATUS_BY_PORT.lock().unwrap();
+    match &*g {
+        Some(map) if !map.is_empty() => {
+            let mut ports = serde_json::Map::new();
+            let mut primary = None;
+            for (p, v) in map.iter() {
+                ports.insert(p.to_string(), v.clone());
+                if primary.is_none() || *p == active_https_port_read() {
+                    primary = Some(v.clone());
+                }
+            }
+            let mut top = primary.unwrap_or_else(|| json!({"state": "off"}));
+            if let Some(obj) = top.as_object_mut() {
+                obj.insert("ports".into(), Value::Object(ports));
+            }
+            top
+        }
+        _ => json!({"state": "off"}),
+    }
 }
-fn set_upnp_status(v: Value) {
-    *UPNP_STATUS.lock().unwrap() = Some(v);
+fn set_upnp_status_port(port: u16, v: Value) {
+    let mut g = UPNP_STATUS_BY_PORT.lock().unwrap();
+    g.get_or_insert_with(std::collections::BTreeMap::new).insert(port, v);
+}
+static ACTIVE_HTTPS_PORT: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(HTTPS_PORT);
+static OWNED_UPNP_LEASES: std::sync::Mutex<Option<Vec<(String, String, u16)>>> = std::sync::Mutex::new(None);
+
+fn active_https_port_read() -> u16 {
+    ACTIVE_HTTPS_PORT.load(Ordering::Relaxed)
+}
+
+fn record_owned_upnp_lease(control: &str, service: &str, port: u16) {
+    let mut g = OWNED_UPNP_LEASES.lock().unwrap();
+    let list = g.get_or_insert_with(Vec::new);
+    let key = (control.to_string(), service.to_string(), port);
+    if !list.contains(&key) {
+        list.push(key);
+    }
+}
+
+/// 종료 시 이 인스턴스가 직접 생성한 동적 UPnP 리스만 삭제한다(정적 lease=0 규칙 보존).
+#[allow(dead_code)]
+fn upnp_cleanup_owned() {
+    let leases = OWNED_UPNP_LEASES.lock().unwrap().take().unwrap_or_default();
+    for (ctrl, svc, port) in leases {
+        let _ = soap_call_detailed(&ctrl, &svc, "DeletePortMapping", &format!(
+            "<NewRemoteHost></NewRemoteHost><NewExternalPort>{}</NewExternalPort><NewProtocol>TCP</NewProtocol>",
+            port
+        ));
+    }
 }
 
 fn xml_tag<'a>(xml: &'a str, tag: &str) -> Option<&'a str> {
@@ -2062,23 +2117,64 @@ fn ssdp_location(resp: &str) -> Option<String> {
     None
 }
 
-/// 장치 설명 XML에서 WAN 연결 서비스의 controlURL과 서비스 타입 추출.
+/// 활성 RFC1918 LAN IPv4 후보 탐색 (Tailscale 100.64/10, 루프백, APIPA 제외).
+fn active_lan_ipv4s() -> Vec<std::net::Ipv4Addr> {
+    let mut out = Vec::new();
+    if let Ok(explicit) = std::env::var("PC_NYANGSON_UPNP_BIND_IP") {
+        if let Ok(ip) = explicit.trim().parse::<std::net::Ipv4Addr>() {
+            return vec![ip];
+        }
+    }
+    for target in ["1.1.1.1:80", "8.8.8.8:80", "192.168.100.1:80", "192.168.0.1:80", "192.168.1.1:80"] {
+        if let Ok(sock) = std::net::UdpSocket::bind("0.0.0.0:0") {
+            if sock.connect(target).is_ok() {
+                if let Ok(addr) = sock.local_addr() {
+                    if let std::net::IpAddr::V4(v4) = addr.ip() {
+                        let o = v4.octets();
+                        let is_cgnat_or_ts = o[0] == 100 && (64..=127).contains(&o[1]);
+                        let is_rfc1918 = o[0] == 10
+                            || (o[0] == 172 && (16..=31).contains(&o[1]))
+                            || (o[0] == 192 && o[1] == 168);
+                        if is_rfc1918 && !is_cgnat_or_ts && !out.contains(&v4) {
+                            out.push(v4);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// 장치 설명 XML의 <service> 블록 범위 안에서만 controlURL을 추출한다.
 fn upnp_control(xml: &str, base: &str) -> Option<(String, String)> {
-    for svc in ["urn:schemas-upnp-org:service:WANIPConnection:1",
-                "urn:schemas-upnp-org:service:WANIPConnection:2",
-                "urn:schemas-upnp-org:service:WANPPPConnection:1"] {
-        if let Some(pos) = xml.find(svc) {
-            let tail = &xml[pos..];
-            if let Some(ctrl) = xml_tag(tail, "controlURL") {
-                let url = if ctrl.starts_with("http") { ctrl.to_string() }
-                    else if let Some(scheme_end) = base.find("://") {
-                        let rest = &base[scheme_end + 3..];
-                        let host = rest.split('/').next().unwrap_or("");
-                        format!("{}://{}{}", &base[..scheme_end], host,
-                                if ctrl.starts_with('/') { ctrl.to_string() }
-                                else { format!("/{}", ctrl) })
-                    } else { return None; };
-                return Some((url, svc.to_string()));
+    let wanted = [
+        "urn:schemas-upnp-org:service:WANIPConnection:2",
+        "urn:schemas-upnp-org:service:WANIPConnection:1",
+        "urn:schemas-upnp-org:service:WANPPPConnection:1",
+    ];
+    let mut blocks = Vec::new();
+    let mut rest = xml;
+    while let Some(s) = rest.find("<service>") {
+        let after = &rest[s..];
+        let Some(e) = after.find("</service>") else { break };
+        blocks.push(&after[..e + "</service>".len()]);
+        rest = &after[e + "</service>".len()..];
+    }
+    for svc in wanted {
+        for blk in &blocks {
+            if xml_tag(blk, "serviceType") == Some(svc) {
+                if let Some(ctrl) = xml_tag(blk, "controlURL") {
+                    let url = if ctrl.starts_with("http") { ctrl.to_string() }
+                        else if let Some(scheme_end) = base.find("://") {
+                            let r = &base[scheme_end + 3..];
+                            let host = r.split('/').next().unwrap_or("");
+                            format!("{}://{}{}", &base[..scheme_end], host,
+                                    if ctrl.starts_with('/') { ctrl.to_string() }
+                                    else { format!("/{}", ctrl) })
+                        } else { return None; };
+                    return Some((url, svc.to_string()));
+                }
             }
         }
     }
@@ -2092,41 +2188,87 @@ fn local_ip_toward(gateway_host: &str) -> Option<String> {
     Some(sock.local_addr().ok()?.ip().to_string())
 }
 
-fn soap_call(control: &str, service: &str, action: &str, args: &str)
-    -> Result<String, String> {
+#[derive(Debug)]
+struct SoapFault {
+    http_status: Option<u16>,
+    error_code: Option<u16>,
+    description: String,
+}
+
+impl std::fmt::Display for SoapFault {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "http={:?} upnp_code={:?} desc={}", self.http_status, self.error_code, self.description)
+    }
+}
+
+fn soap_call_detailed(control: &str, service: &str, action: &str, args: &str)
+    -> Result<String, SoapFault> {
     let body = format!(
         "<?xml version=\"1.0\"?><s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\" s:encodingStyle=\"http://schemas.xmlsoap.org/soap/encoding/\"><s:Body><u:{a} xmlns:u=\"{svc}\">{args}</u:{a}></s:Body></s:Envelope>",
         a = action, svc = service, args = args);
-    let resp = ureq::post(control)
+    match ureq::post(control)
         .set("Content-Type", "text/xml; charset=\"utf-8\"")
         .set("SOAPAction", &format!("\"{}#{}\"", service, action))
         .timeout(std::time::Duration::from_secs(8))
         .send_string(&body)
-        .map_err(|e| format!("soap_{}: {}", action, e))?;
-    resp.into_string().map_err(|e| e.to_string())
+    {
+        Ok(resp) => resp.into_string().map_err(|e| SoapFault {
+            http_status: None, error_code: None, description: e.to_string()
+        }),
+        Err(ureq::Error::Status(status, resp)) => {
+            let text = resp.into_string().unwrap_or_default();
+            let code = xml_tag(&text, "errorCode").and_then(|s| s.parse::<u16>().ok());
+            let desc = xml_tag(&text, "errorDescription").unwrap_or("soap_error").to_string();
+            Err(SoapFault { http_status: Some(status), error_code: code, description: desc })
+        }
+        Err(e) => Err(SoapFault { http_status: None, error_code: None, description: e.to_string() }),
+    }
+}
+
+fn soap_call(control: &str, service: &str, action: &str, args: &str)
+    -> Result<String, String> {
+    soap_call_detailed(control, service, action, args)
+        .map_err(|e| format!("soap_{}: {}", action, e))
 }
 
 /// UPnP 매핑 1회 시도. 검증(GetSpecificPortMapping)까지 통과해야 ok.
-fn upnp_map_once(port: u16) -> Result<Value, String> {
+fn ssdp_discover_locations() -> Vec<String> {
     use std::net::UdpSocket;
-    let sock = UdpSocket::bind("0.0.0.0:0").map_err(|e| e.to_string())?;
-    sock.set_read_timeout(Some(std::time::Duration::from_secs(3)))
-        .map_err(|e| e.to_string())?;
-    let mut location = None;
-    for st in ["urn:schemas-upnp-org:device:InternetGatewayDevice:2",
-               "urn:schemas-upnp-org:device:InternetGatewayDevice:1",
-               "urn:schemas-upnp-org:service:WANIPConnection:1"] {
-        let msg = format!("M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\nMX: 2\r\nST: {}\r\n\r\n", st);
-        let _ = sock.send_to(msg.as_bytes(), "239.255.255.250:1900");
-        let mut buf = [0u8; 8192];
-        if let Ok((n, _)) = sock.recv_from(&mut buf) {
-            if let Some(loc) = ssdp_location(&String::from_utf8_lossy(&buf[..n])) {
-                location = Some(loc);
-                break;
-            }
-        }
+    let mut locs = Vec::new();
+    let mut bind_ips: Vec<std::net::IpAddr> = active_lan_ipv4s()
+        .into_iter().map(std::net::IpAddr::V4).collect();
+    if bind_ips.is_empty() {
+        bind_ips.push(std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED));
     }
-    let location = location.ok_or("upnp_gateway_not_found")?;
+    for bind_ip in bind_ips {
+        let Ok(sock) = UdpSocket::bind((bind_ip, 0)) else { continue };
+        let _ = sock.set_read_timeout(Some(std::time::Duration::from_millis(1800)));
+        for st in ["urn:schemas-upnp-org:device:InternetGatewayDevice:2",
+                   "urn:schemas-upnp-org:device:InternetGatewayDevice:1",
+                   "urn:schemas-upnp-org:service:WANIPConnection:1"] {
+            let msg = format!("M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\nMX: 2\r\nST: {}\r\n\r\n", st);
+            let _ = sock.send_to(msg.as_bytes(), "239.255.255.250:1900");
+            let mut buf = [0u8; 8192];
+            for _ in 0..4 {
+                match sock.recv_from(&mut buf) {
+                    Ok((n, _)) => {
+                        if let Some(loc) = ssdp_location(&String::from_utf8_lossy(&buf[..n])) {
+                            if !locs.contains(&loc) { locs.push(loc); }
+                        }
+                    }
+                    Err(_) => break,
+                }
+            }
+            if !locs.is_empty() { break; }
+        }
+        if !locs.is_empty() { break; }
+    }
+    locs
+}
+
+fn upnp_map_once(port: u16) -> Result<Value, String> {
+    let locs = ssdp_discover_locations();
+    let location = locs.into_iter().next().ok_or("upnp_gateway_not_found")?;
     let desc = ureq::get(&location)
         .timeout(std::time::Duration::from_secs(8)).call()
         .map_err(|e| format!("upnp_desc: {}", e))?
@@ -2136,10 +2278,35 @@ fn upnp_map_once(port: u16) -> Result<Value, String> {
     let hostport = location.split("://").nth(1)
         .and_then(|r| r.split('/').next()).unwrap_or("").to_string();
     let internal = local_ip_toward(&hostport).ok_or("upnp_local_ip_unknown")?;
-    let lease = 3600u32;
-    soap_call(&control, &service, "AddPortMapping", &format!(
+    let lease: u32 = std::env::var("PC_NYANGSON_UPNP_LEASE_SEC").ok()
+        .and_then(|v| v.parse().ok()).unwrap_or(3600);
+    // 사전 소유권 검사: 다른 PC가 점유 중이면 절대 덮어쓰지 않는다.
+    match soap_call_detailed(&control, &service, "GetSpecificPortMappingEntry", &format!(
+        "<NewRemoteHost></NewRemoteHost><NewExternalPort>{}</NewExternalPort><NewProtocol>TCP</NewProtocol>", port)) {
+        Ok(existing) => {
+            let got_client = xml_tag(&existing, "NewInternalClient").unwrap_or("");
+            let got_lease = xml_tag(&existing, "NewLeaseDuration").unwrap_or("0");
+            if got_client != internal {
+                return Err(format!("upnp_conflict_other_host: {} owns port {}", got_client, port));
+            }
+            if got_lease == "0" {
+                let external_ip = soap_call(&control, &service, "GetExternalIPAddress", "")
+                    .ok().and_then(|x| xml_tag(&x, "NewExternalIPAddress").map(|s| s.to_string()))
+                    .unwrap_or_default();
+                return Ok(json!({"state": "mapped", "external_port": port,
+                                 "external_ip": external_ip, "internal_client": internal,
+                                 "lease_sec": 0, "static_reused": true, "verified": true, "at": now()}));
+            }
+        }
+        Err(fault) if fault.error_code == Some(714) => {}
+        Err(_) => {}
+    }
+    if let Err(fault) = soap_call_detailed(&control, &service, "AddPortMapping", &format!(
         "<NewRemoteHost></NewRemoteHost><NewExternalPort>{p}</NewExternalPort><NewProtocol>TCP</NewProtocol><NewInternalPort>{p}</NewInternalPort><NewInternalClient>{ip}</NewInternalClient><NewEnabled>1</NewEnabled><NewPortMappingDescription>nyangson-pc</NewPortMappingDescription><NewLeaseDuration>{lease}</NewLeaseDuration>",
-        p = port, ip = internal, lease = lease))?;
+        p = port, ip = internal, lease = lease)) {
+        return Err(format!("soap_AddPortMapping: {}", fault));
+    }
+    record_owned_upnp_lease(&control, &service, port);
     // 검증: 매핑이 실제로 조회되고 내부 클라이언트가 우리인지 확인.
     let check = soap_call(&control, &service, "GetSpecificPortMappingEntry", &format!(
         "<NewRemoteHost></NewRemoteHost><NewExternalPort>{}</NewExternalPort><NewProtocol>TCP</NewProtocol>", port))?;
@@ -2155,17 +2322,69 @@ fn upnp_map_once(port: u16) -> Result<Value, String> {
               "lease_sec": lease, "verified": true, "at": now()}))
 }
 
+/// 로컬 바인딩과 UPnP 소유권 검사를 묶은 내림차순 포트 할당자 (8989 -> 8980).
+fn bind_https_with_upnp_fallback(base_port: u16, fallback_count: u16, use_upnp: bool, _lease_sec: u32)
+    -> Result<(std::net::TcpListener, u16), String> {
+    let min_port = base_port.saturating_sub(fallback_count).max(1024);
+    let mut last_err = String::new();
+    for p in (min_port..=base_port).rev() {
+        let listener = match std::net::TcpListener::bind(("0.0.0.0", p)) {
+            Ok(l) => l,
+            Err(e) => {
+                last_err = format!("bind {}: {}", p, e);
+                continue;
+            }
+        };
+        if !use_upnp {
+            return Ok((listener, p));
+        }
+        match upnp_map_once(p) {
+            Ok(v) => {
+                set_upnp_status_port(p, v);
+                return Ok((listener, p));
+            }
+            Err(e) if e.contains("upnp_conflict_other_host") || e.contains("upnp_code=Some(718)") => {
+                last_err = e;
+                drop(listener);
+                continue;
+            }
+            Err(e) => {
+                set_upnp_status_port(p, json!({"state": "failed", "port": p, "error": e, "at": now()}));
+                return Ok((listener, p));
+            }
+        }
+    }
+    Err(format!("all_ports_exhausted ({}-{}): {}", base_port, min_port, last_err))
+}
+
 fn upnp_renew_loop(port: u16) {
     loop {
         match upnp_map_once(port) {
             Ok(v) => {
                 println!("[pc-nyangson] UPnP 매핑 검증 완료 port={}", port);
-                set_upnp_status(v);
+                set_upnp_status_port(port, v);
                 std::thread::sleep(std::time::Duration::from_secs(1800));
             }
             Err(e) => {
                 eprintln!("[pc-nyangson] UPnP 매핑 실패: {}", e);
-                set_upnp_status(json!({"state": "failed", "error": e, "at": now()}));
+                // ipTIME JSON-RPC 폴백: 환경변수로 자격이 주어진 경우에만.
+                let mut fallback = json!({"state": "not_configured"});
+                if let Some(creds) = iptime_pf::IpTimeCreds::from_env() {
+                    if let Some(ip) = active_lan_ipv4s().first() {
+                        let host = std::env::var("COMPUTERNAME")
+                            .unwrap_or_else(|_| "pc".into());
+                        match iptime_pf::ensure_port_open(&creds, port, &ip.to_string(), &host) {
+                            Ok(outcome) => {
+                                fallback = json!({"state": "ok", "outcome": format!("{:?}", outcome)});
+                            }
+                            Err(fe) => {
+                                fallback = json!({"state": "failed", "error": fe});
+                            }
+                        }
+                    }
+                }
+                set_upnp_status_port(port, json!({"state": "failed", "port": port, "error": e,
+                    "iptime_fallback": fallback, "at": now()}));
                 std::thread::sleep(std::time::Duration::from_secs(60));
             }
         }
@@ -2280,4 +2499,53 @@ fn handle_mobile(cfg: &Config, mut req: tiny_http::Request, peer: &str) {
     }
     drop(g);
     respond_json(req, 404, &json!({"ok": false, "error": "mobile_route_not_found"}))
+}
+
+// ---- 외부 포트 개통 실측 프로브 + Double-NAT/CGNAT 판별 ----
+static LAST_PORT_CHECK: std::sync::Mutex<Option<Value>> = std::sync::Mutex::new(None);
+
+fn is_non_public_ipv4(ip: &str) -> bool {
+    let Ok(v4) = ip.parse::<std::net::Ipv4Addr>() else { return false };
+    let o = v4.octets();
+    v4.is_private() || v4.is_loopback() || v4.is_link_local()
+        || (o[0] == 100 && (64..=127).contains(&o[1]))
+}
+
+fn external_port_check_cached() -> Value {
+    LAST_PORT_CHECK.lock().unwrap().clone()
+        .unwrap_or_else(|| json!({"state": "not_run"}))
+}
+
+#[allow(dead_code)]
+fn run_external_port_check(port: u16, router_wan_ip: &str) -> Value {
+    let observed_public = ureq::get("https://api.ipify.org")
+        .timeout(std::time::Duration::from_secs(5))
+        .call().ok().and_then(|r| r.into_string().ok())
+        .map(|s| s.trim().to_string()).unwrap_or_default();
+    let double_nat = !router_wan_ip.is_empty() && (
+        is_non_public_ipv4(router_wan_ip)
+        || (!observed_public.is_empty() && observed_public != router_wan_ip)
+    );
+    let check_url = std::env::var("PC_NYANGSON_PORT_CHECK_URL").ok().unwrap_or_default();
+    let probe = if !check_url.is_empty() {
+        let sep = if check_url.contains('?') { "&" } else { "?" };
+        let url = format!("{}{}port={}", check_url, sep, port);
+        match ureq::get(&url).timeout(std::time::Duration::from_secs(8)).call() {
+            Ok(r) => r.into_json::<Value>().unwrap_or_else(|_| json!({"ok": false, "error": "invalid_json"})),
+            Err(e) => json!({"ok": false, "error": e.to_string()}),
+        }
+    } else {
+        json!({"ok": Value::Null, "note": "PC_NYANGSON_PORT_CHECK_URL unset"})
+    };
+    let result = json!({
+        "state": if double_nat { "double_nat" } else { "checked" },
+        "port": port,
+        "router_wan_ip": router_wan_ip,
+        "observed_public_ip": observed_public,
+        "double_nat_suspected": double_nat,
+        "external_probe": probe,
+        "at": now()
+    });
+    *LAST_PORT_CHECK.lock().unwrap() = Some(result.clone());
+    result
 }
