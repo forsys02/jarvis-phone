@@ -219,7 +219,8 @@ GitHub 표준 설치 파일: 파일 자체는 정적이라 사용자별 키를 �
 - **구조**: exe가 자식 프로세스로 `cua-driver mcp --direct --legacy-mcp`를 띄우고 stdio JSON-RPC로만 말한다. 드라이버에는 네트워크 포트를 열지 않는다. 토큰·출발지 바인딩·owner_only는 exe 앞단에서 그대로 강제된다.
 - **버전 고정**: 고정 버전과 설치 zip·exe SHA-256을 코드와 MANIFEST에 기록한다. latest 자동 추적 금지. 교체는 해시 대조 후에만.
 - **설치 위치**: `%LOCALAPPDATA%\pc-nyangson\cua-driver\<고정버전>\cua-driver.exe` (또는 exe 옆 `cua-driver\` 폴더, `PC_NYANGSON_CUA_DRIVER` 환경변수).
-- **도구**: `bg_status`(읽기), `bg_tools`(읽기), `bg_call`(쓰기). bg_call은 delivery_mode를 background로 강제하고 run_steps의 foreground_fallback을 끈다. bring_to_front·clipboard_write·set_window_frame은 allow_foreground=true 없이는 거부한다.
+- **도구**: `bg_status`(읽기), `bg_tools`(읽기), `bg_call`(쓰기).
+- **폼 입력 속도 규칙**: 폼은 관찰 1회로 칸 전부를 파악해 한 배치(cua_act steps/bg_call run_steps)로 채우고 칸마다 클릭·입력·관찰을 반복하지 않는다. 검증은 끝나고 1회. 폰 폼도 snapshot 1회, type 전부 한 배치, IME 전환 폼당 1회, 검증 dump 끝나고 1회(실측 PC 등록폼 2.7초, 회원가입 10칸 4.7초). bg_call은 delivery_mode를 background로 강제하고 run_steps의 foreground_fallback을 끈다. bring_to_front·clipboard_write·set_window_frame은 allow_foreground=true 없이는 거부한다.
 - **거짓 성공 금지**: 결과에 delivery_mode 실제값과 호출 전후 커서 좌표·포그라운드 창 불변 여부를 값으로 넣는다. foreground로 떨어지면 ok=false다.
 - **한계**: 앱이 합성 메시지를 무시하면 background가 거부될 수 있다. 그때는 실패로 보고하고, foreground 전환은 사용자 확인 후에만 한다.
 

@@ -2,7 +2,7 @@
 
 
 > 배포 방식 (2026-12-28): APK·exe 바이너리는 내부 배포이며 GitHub에 올리지 않는다. GitHub에는 현재 소스 코드와 설계도만 반영한다. 새 설치자는 소스에서 자기 서명키로 빌드하고, 서명키를 백업한다. 공개 MANIFEST는 소스·릴레이 버전과 스크립트 해시 기준이며, 내부 APK 해시는 공개 다운로드 보장이 아니다.
-구성요소 버전 — APK **0.11.47** · 릴레이 **0.10.90** · 관제 공간 안내 **0.10.80** · 프로토콜 **1.0**. 숫자는 서로 같을 필요가 없고 바뀐 것만 올린다. 관제 메뉴 안내는 안내 버전이 바뀔 때만 공간을 갱신한다.
+구성요소 버전 — APK **0.11.47** · 릴레이 **0.10.91** · 관제 공간 안내 **0.10.80** · 프로토콜 **1.0**. 숫자는 서로 같을 필요가 없고 바뀐 것만 올린다. 관제 메뉴 안내는 안내 버전이 바뀔 때만 공간을 갱신한다.
 버전 원본은 루트 `versions.json`, 전파는 `tools/sync_versions.py`다. 최신 대조는 서명 검증된 `docs/MANIFEST.json`의 구성요소별 필드와 관리자 토큰으로 로컬 조회한 릴레이 상태로 한다(공개 health는 최소 정보만). 표시가 뒤처져 보여도 APK 해시가 일치하면 그 APK로 진행하고, 멈추는 경우는 MANIFEST와 APK 해시가 서로 다를 때만이다.
 
 2026-12-28 추가: 냥손mobile `wol_wake`. 목표는 절전 해제 한 다리 거치기다 — 절전은 VM이 테일넷으로 PC에 직접 신호를 쏘면 되지만, 절전 해제는 PC가 잠들어 테일넷 노드가 죽어 있어 직접 닿을 수 없으므로 척척이(VM) -> 릴레이 -> PC와 같은 LAN의 폰 -> Wi-Fi로 묶인 소켓에서 UDP 브로드캐스트 매직 패킷 -> 호출자가 PC health 복귀로 부팅 확인까지가 한 흐름이다. 폰이 같은 Wi-Fi에 없으면 `wol_wifi_not_connected`로 거부하고 모바일 데이터/VPN으로 샌 송신을 성공으로 세지 않는다. 브로드캐스트는 IPv4 `.255` 리터럴만, 포트는 7/9만, MAC은 엄격 형식·유니캐스트만 허용하고 결과에 MAC을 되돌리지 않는다. 액션 결과 verified=패킷 송신까지만·PC 부팅 확인 아님, 부팅 확인은 `tools/wol.py wake`가 PC 응답 복귀와 걸린 시간을 값으로 보고한다(이미 깨어 있었으면 그 사실을 그대로 보고)와 냥손PC `pc_type`(본문 전체 붙여넣기 한 번 또는 유니코드 SendInput 한 번, 호출마다 PowerShell 없음, 화면 확인은 마지막 한 번). 관제 PC 토큰은 토큰만 받고 PC 주소는 발행 때 고정, 출발지는 소유자 Muse 주소 자동 고정. 공식 서명 릴리스(MANIFEST 재서명)는 릴리스 키 보유 환경에서만 하며, 그 전 개발 키 빌드는 삭제·재설치·접근성 재활성화가 필요할 수 있다.
@@ -343,7 +343,7 @@ python3 ~/.config/nyangson/diagnose.py
 작업 규칙:
 - 작업 전 작업 전 GitHub 스크립트/스킬 카탈로그(https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/catalog.json)를 먼저 체크해 이미 있는 스크립트는 파일로 받지 말고 고정 raw 링크로 내려받아 카탈로그에 고정된 sha256과 대조해 일치할 때만 쓰고(불일치·검증 불가면 실행 금지), 관리자 토큰으로 로컬 릴레이(127.0.0.1)를 조회한 capabilities 기능 카탈로그를(공개 health에는 상세 없음) 먼저 읽어 실제 제공 기능·payload·제한·속도 규칙을 확인해. 카탈로그는 릴레이가 아는 액션 목록일 뿐 통과 게이트가 아니다: 폰(APK)에 먼저 들어간 새 일반 액션은 릴레이 업데이트 없이 그대로 제출할 수 있고, 릴레이가 폰으로 넘겨 APK가 최종 검증한다(없는 액션은 폰이 거부). 단 file_/adb_/routine_/booster_ 예약 네임스페이스의 새 액션과 루틴 저장 단계는 릴레이가 아는 액션만 받는다. 허용 액션은 화면(snapshot/tap/type/search/tap_best/scroll_find_tap/scroll_find/scroll_find_toggle/scroll/wait/wait_text/wait_package/back/home/open_app/deep_link/batch), 시스템(wifi_on/off, bluetooth_on/off, dnd_on/off, volume_set, brightness_set, flashlight_on/off, youtube_play, notify, screen_off), 파일(file_list/file_read/file_write/file_mkdir/file_rename/file_delete — 사용자가 앱에서 직접 고른 폴더 하나 안에서만, 삭제는 휴지통 이동만), 루틴(routine_create/list/delete/set_enabled/run, 단계 안 checkpoint), page2 부스터(booster_status/booster_open/adb_pair/adb_connect/adb_shell 화이트리스트/adb_grant_self/wireless_debug_on/off/tailscale_on/off, 앱 허용 게이트)야. type은 payload.value를 입력칸에 써줘(비밀번호 칸 차단). batch로 앱열기→대기→입력→snapshot을 한큐로 묶어줘. 구매·결제·삭제·송금·비밀번호·인증번호 입력은
   절대 자동으로 하지 말고, 그런 요청은 승인 카드를 만들지 말고 직접 누르라고 안내해.
-- 속도 규칙(0.9.0+): 검색은 search 한큐(잔제 교체+IME 엔터, 재클릭 없음), 후보 선택은 tap_best/scroll_find_tap/scroll_find/scroll_find_toggle으로 폰 안에서 점수 매겨 바로 눌러줘. batch는 최대 50단계, observe=diff 기본(compact/touchable/full/summary/none 선택), 단계마다 expect_text/expect_absent_text/expect_package 신호를 이벤트로 기다리고 if_package로 창이 다르면 건너뛰어줘. snapshot은 full을 기본으로 쓰지 말고 diff/compact/touchable을 먼저 써줘.
+- 속도 규칙(0.9.0+): 검색은 search 한큐(잔제 교체+IME 엔터, 재클릭 없음), 후보 선택은 tap_best/scroll_find_tap/scroll_find/scroll_find_toggle으로 폰 안에서 점수 매겨 바로 눌러줘. batch는 최대 50단계, observe=diff 기본(compact/touchable/full/summary/none 선택), 단계마다 expect_text/expect_absent_text/expect_package 신호를 이벤트로 기다리고 if_package로 창이 다르면 건너뛰어줘. snapshot은 full을 기본으로 쓰지 말고 diff/compact/touchable을 먼저 써줘. 폼 입력은 snapshot 1회로 칸 전부를 파악해 type 전부 한 배치로 채우고 칸마다 클릭·입력·관찰을 반복하지 않으며, IME 전환은 폼당 1회, 검증 dump는 다 채운 뒤 1회만 한다(실측 PC 등록폼 2.7초, 회원가입 10칸 4.7초).
 - 결과 대기는 짧게 폴링하지 말고 GET /tasks/{id}?timeout=10 롱폴링으로 기다려줘. 체크포인트도 GET /checkpoints?timeout=10, 판단 대기는 GET /checkpoints/{id}?timeout=5 롱폴링이야.
 - 진행/결과 카드에는 단계별 elapsed_ms를 표시해서 느리면 어느 구간인지 바로 보이게 해줘.
 - 작업에는 대상 앱 패키지, 만료 시간(기본 10분), 멱등 키를 넣어.
@@ -447,7 +447,7 @@ youtube_play/notify/screen_off), 루틴(routine_create/list/delete/set_enabled/r
 속도 규칙도 카탈로그 `speed_rules_for_muse`에 있다: 단계마다 snapshot 왕복 금지,
 batch 한큐+observe=diff+expect 신호, 검색 search, 후보 tap_best/scroll_find_tap/scroll_find/scroll_find_toggle,
 고정 sleep 대신 이벤트 대기, 결과·체크포인트 롱폴링, 실패 지점부터 재개,
-elapsed_ms로 구간 확인. 공간 상태 카드에는 [기능 확인]으로 관리자 토큰 로컬 조회 capabilities를
+elapsed_ms로 구간 확인, 폼은 관찰 1회·한 배치 입력·검증 1회. 공간 상태 카드에는 [기능 확인]으로 관리자 토큰 로컬 조회 capabilities를
 읽어 그룹별 액션 목록을 펼쳐 보여줄 수 있게 한다(평소엔 한 줄, 미사용 UI 무점유).
 
 ## 루틴 — 똑똑한 Tasker (0.3.0)

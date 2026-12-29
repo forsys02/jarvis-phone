@@ -142,7 +142,7 @@ class _NoRedirect(HTTPRedirectHandler):
 PC_QUEUE = []
 PC_RESULTS = {}
 PC_LAST_SEEN = [0]
-VERSION = "0.10.90"
+VERSION = "0.10.91"
 BLUEPRINT_VERSION = "0.10.80"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
 SPACE_VERSION = BLUEPRINT_VERSION  # 같은 값의 별칭
 PROTOCOL_VERSION = "1.0"  # APK-릴레이 규약. 메이저가 다르면 호환 불가
@@ -1259,6 +1259,7 @@ CAPABILITIES = {
     "speed_rules_for_muse": [
         "눈감고 귀열고: 정상 경로는 덤프 없이 예측 실행, 단계마다 다음 분기에 나올 글자를 expect_texts(any=하나라도|all=전부)로 적어두고 접근성 이벤트로 감지 즉시 진행. 제한 시간 안에 안 나오면 그때만 예외 루틴->checkpoint(snapshot/diff+뇌 호출). program_run 기본 observe=none이라 정상 경로에서는 화면 전체를 보내지 않는다",
         "단계마다 snapshot 왕복 금지: batch 최대 50단계 한큐 + expect 신호로 완결, observe는 필요할 때만 명시",
+        "폼 입력: snapshot 1회로 칸 전부를 파악해 type 전부 한 배치로 채우고 칸마다 클릭·입력·관찰 반복 금지. IME 전환은 폼당 1회, 검증 dump는 다 채운 뒤 1회만(실측 PC 등록폼 2.7초, 회원가입 10칸 4.7초)",
         "검색은 search, 후보 선택은 tap_best/scroll_find_tap으로 폰 안에서 끝내기. 긴 목록은 찾을 단어를 scroll_find(가운데 세우기)/scroll_find_toggle(스위치 겨냥, state=on/off)/scroll_find_tap에 한 번 지정하면 폰이 끝까지 스크롤해 찾는다(기본 60·상한 120, 양방향, 끝 감지, 위치 기억으로 연습할수록 빨라짐). 뇌가 스크롤-체크를 반복하지 않는다",
         "고정 sleep 대신 wait_text/wait_package/expect_* 이벤트 대기(wait에 expect가 있으면 고정 대기는 건너뜀)",
         "snapshot은 diff/compact/touchable 먼저, full은 필요할 때만",

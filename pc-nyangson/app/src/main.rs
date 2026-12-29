@@ -639,9 +639,9 @@ fn peer_allowed_direct(ip: &std::net::IpAddr, allow_lan: bool, bound: &[String],
     ip.is_loopback() || peer_allowed(ip, allow_lan, bound, owner_only)
 }
 
-const MANUAL_VERSION: &str = "2026-12-29.2";
+const MANUAL_VERSION: &str = "2026-12-29.3";
 const MANUAL: &str = include_str!("../../../docs/nyangson-pc-manual.md");
-const INSTRUCTIONS: &str = "냥손PC에 접속했습니다. 작업 전에 get_manual 도구를 호출해 기초 매뉴얼을 정독하세요. PC 작업 폴더의 규칙 파일도 먼저 확인하세요: 1) 작업 폴더 루트의 포인터 문서(예: DOCS_SUMMARY.md)가 가리키는 요약 문서의 핵심 규칙과 최근 기록, 2) 실수 기록 문서(예: CMD_MISTAKES.md). 원본 규칙 문서(예: AGENTS.md)가 있으면 그 내용이 우선하고, 아카이브 문서는 검색으로만 꺼냅니다. 토큰·비밀번호 같은 비밀값은 로그·채팅·파일에 남기지 마세요. 쓰기 도구 호출에는 ack_manual_version에 매뉴얼 버전을 함께 보내야 하며, 없으면 서버가 거부합니다. 구매·결제·삭제·송금·비밀번호 입력은 자동으로 실행하지 마세요. 결과는 실제 값으로 보고하세요.";
+const INSTRUCTIONS: &str = "냥손PC에 접속했습니다. 작업 전에 get_manual 도구를 호출해 기초 매뉴얼을 정독하세요. PC 작업 폴더의 규칙 파일도 먼저 확인하세요: 1) 작업 폴더 루트의 포인터 문서(예: DOCS_SUMMARY.md)가 가리키는 요약 문서의 핵심 규칙과 최근 기록, 2) 실수 기록 문서(예: CMD_MISTAKES.md). 원본 규칙 문서(예: AGENTS.md)가 있으면 그 내용이 우선하고, 아카이브 문서는 검색으로만 꺼냅니다. 토큰·비밀번호 같은 비밀값은 로그·채팅·파일에 남기지 마세요. 쓰기 도구 호출에는 ack_manual_version에 매뉴얼 버전을 함께 보내야 하며, 없으면 서버가 거부합니다. 구매·결제·삭제·송금·비밀번호 입력은 자동으로 실행하지 마세요. 폼 입력 속도 규칙: 폼은 관찰 1회로 칸 전부를 파악해 한 배치로 채우고, 칸마다 클릭·입력·관찰을 반복하지 마세요. 검증은 다 채운 뒤 1회만 하세요(실측 PC 등록폼 2.7초, 회원가입 10칸 4.7초). 결과는 실제 값으로 보고하세요.";
 
 fn tool_list() -> Value {
     let t = |name: &str, desc: &str, props: Value, req: Value| {
@@ -683,7 +683,7 @@ fn tool_list() -> Value {
         t("autostart_set", "로그인 시 자동시작을 켜거나 끈다(쓰기 등급).", json!({"enabled": {"type": "boolean", "description": "true면 켜기, false면 끄기"}}), json!(["enabled"])),
         t("relay_config_set", "릴레이 주소 자동 발견용 설정 기록(쓰기 등급): exe 옆 relay.json에 url(https만, 루프백 http 허용)을 병합 기록한다. token을 주면 exe 토큰 해시와 일치할 때만 함께 기록하고 불일치면 거부한다. token을 생략하면 기존 토큰을 유지한다. 릴레이가 주소 회전·토큰 등록 때 테일넷 RPC로 푸시하는 경로이며, 사용자는 relay.json을 직접 수정하지 않는다.", json!({"url": {"type": "string", "description": "현재 릴레이 공개 주소(https)"}, "token": {"type": "string", "description": "PC 토큰 원문(선택). 해시가 exe와 일치할 때만 기록됨"}}), json!(["url"])),
         t("cua_observe", "CUA 관찰(읽기 등급): 스크린샷+창 목록+manual_version을 한 번에 반환한다. 화면에 비밀값이 보일 수 있으니 공유에 주의하라.", json!({}), json!([])),
-        t("cua_act", "CUA 실행(쓰기 등급): steps 배열(최대 50)로 pc_click/pc_type/pc_key/wait를 순차 실행하고 단계별 결과를 반환한다. 실패 단계에서 멈춘다.", json!({"steps": {"type": "array", "description": "action 필드를 가진 단계 객체 배열"}}), json!(["steps"])),
+        t("cua_act", "CUA 실행(쓰기 등급): steps 배열(최대 50)로 pc_click/pc_type/pc_key/wait를 순차 실행하고. 폼은 관찰 1회로 칸 전부 파악해 이 한 배치로 채우고 칸마다 클릭·입력·관찰 반복 금지, 검증은 끝나고 1회 단계별 결과를 반환한다. 실패 단계에서 멈춘다.", json!({"steps": {"type": "array", "description": "action 필드를 가진 단계 객체 배열"}}), json!(["steps"])),
         t("bg_status", "병렬 작업 애드온(CUA Driver) 상태(읽기 등급): 고정 버전·설치 여부·경로·실행 중 여부. 드라이버는 네트워크 포트를 열지 않고 exe 자식 프로세스 stdio로만 붙는다.", json!({}), json!([])),
         t("bg_tools", "병렬 작업 애드온 도구 목록(읽기 등급): 드라이버를 띄워 버전 일치와 도구 이름들을 반환한다. 엑셀·브라우저 병렬 작업 전에 먼저 확인하라.", json!({}), json!([])),
         t("bg_call", "사용자 동작과 무관한 병렬 GUI 작업(쓰기 등급): 애드온 도구(click/type_text/set_value/launch_app/get_window_state/browser_cdp/run_steps 등)를 background로 강제 실행한다. 결과에 delivery_mode 실제값과 호출 전후 커서 좌표·포그라운드 창 불변 여부가 들어간다. foreground로 떨어지면 ok=false다. bring_to_front/clipboard_write는 allow_foreground=true 없이는 거부된다.", json!({"tool": {"type": "string", "description": "애드온 도구 이름 (bg_tools로 확인)"}, "arguments": {"type": "object", "description": "도구 인자 객체"}, "allow_foreground": {"type": "boolean", "description": "true면 foreground 허용(사용자 포커스를 뺏을 수 있음). 기본 false"}}), json!(["tool"])),
