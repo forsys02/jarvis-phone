@@ -39,6 +39,10 @@ static LAST_DIRECT_OK: AtomicU64 = AtomicU64::new(0);
 /// 테일스케일(18790 테일넷 출발지) 인증 성공 마지막 시각(epoch 초). 0=없음.
 /// 다이렉트와 마찬가지로 요청 단위라 최근 성공을 연결로 본다.
 static LAST_TAILSCALE_OK: AtomicU64 = AtomicU64::new(0);
+/// 테일스케일 망 사용 가능 여부(자체 점검). 유휴 상태에서도 1순위
+/// 경로를 유지 표시하기 위해 1분마다 확인한다(2026-12-29 지시).
+static TAILSCALE_AVAILABLE: AtomicBool = AtomicBool::new(false);
+const TAILSCALE_CHECK_SECS: u64 = 60;
 /// 다이렉트/테일스케일 최근 성공으로 보는 시간(초). 지나면 릴레이/끊김 표시로 돌아간다.
 const DIRECT_RECENT_SEC: u64 = 600;
 
@@ -50,11 +54,20 @@ const DIRECT_RECENT_SEC: u64 = 600;
 /// 테일스케일 모드 보라·글자 표시 추가(2026-12-29 지시).
 fn tray_state(relay_connected: bool, last_direct_ok: u64, last_tailscale_ok: u64, now_sec: u64)
     -> (&'static str, [u8; 4], &'static str) {
+    tray_state_avail(relay_connected, last_direct_ok, last_tailscale_ok, now_sec,
+                     TAILSCALE_AVAILABLE.load(Ordering::Relaxed))
+}
+
+/// 우선순위(2026-12-29 지시): 1순위 테일스케일 > 2순위 다이렉트 > 최종 릴레이.
+/// 테일스케일 망이 가능하면 접속이 없는 유휴 상태에서도 보라로 유지한다.
+fn tray_state_avail(relay_connected: bool, last_direct_ok: u64, last_tailscale_ok: u64,
+                    now_sec: u64, tailscale_available: bool)
+    -> (&'static str, [u8; 4], &'static str) {
     let direct_recent = last_direct_ok > 0
         && now_sec.saturating_sub(last_direct_ok) <= DIRECT_RECENT_SEC;
     let tailscale_recent = last_tailscale_ok > 0
         && now_sec.saturating_sub(last_tailscale_ok) <= DIRECT_RECENT_SEC;
-    if tailscale_recent && (!direct_recent || last_tailscale_ok > last_direct_ok) {
+    if tailscale_available || tailscale_recent {
         ("tailscale", [0x9Bu8, 0x59, 0xB6, 0xFF], "냥손PC · 테일스케일 연결됨")
     } else if direct_recent {
         ("direct", [0x2Eu8, 0x86, 0xDE, 0xFF], "냥손PC · 다이렉트 연결됨")
@@ -773,6 +786,8 @@ fn call_tool(cfg: &Config, name: &str, args: &Value) -> Result<Value, String> {
                 LAST_TAILSCALE_OK.load(Ordering::Relaxed), now()).0 == "tailscale",
             "last_tailscale_age_sec": match LAST_TAILSCALE_OK.load(Ordering::Relaxed) {
                 0 => Value::Null, t => json!(now().saturating_sub(t)) },
+            "tailscale_available": TAILSCALE_AVAILABLE.load(Ordering::Relaxed),
+            "path_priority": ["tailscale", "direct", "relay"],
             "https_enabled": HTTPS_LISTENING.load(Ordering::Relaxed),
             "https_port": ACTIVE_HTTPS_PORT.load(Ordering::Relaxed),
             "port_check": external_port_check_cached(),
@@ -1423,6 +1438,39 @@ fn https_handle(cfg: Config, tls_cfg: std::sync::Arc<rustls::ServerConfig>,
     }
 }
 
+/// 테일스케일 망 가능 여부 자체 점검(1분 주기).
+/// 바인딩된 테일넷 출발지 쪽으로 UDP 소켓을 연결해(패킷 전송 없음)
+/// 로컬 주소가 테일넷 대역(100.64.0.0/10)이면 망이 살아 있다고 본다.
+/// 바인딩이 없으면 테일넷 대역 대표 주소로 같은 판정을 한다.
+/// 접속 중 여부와 무관하게 1분마다만 확인해 과한 체크를 피한다.
+fn tailscale_check_once(cfg: &Config) -> bool {
+    let target = cfg.bound_peer_ips.iter()
+        .find(|ip| is_tailnet_ip(ip))
+        .cloned()
+        .unwrap_or_else(|| "100.100.100.100".to_string());
+    let sock = match std::net::UdpSocket::bind("0.0.0.0:0") {
+        Ok(s) => s, Err(_) => return false };
+    if sock.connect(format!("{}:9", target)).is_err() { return false; }
+    match sock.local_addr() {
+        Ok(a) => is_tailnet_ip(&a.ip().to_string()),
+        Err(_) => false,
+    }
+}
+
+fn is_tailnet_ip(ip: &str) -> bool {
+    let mut it = ip.split('.');
+    let a: u32 = it.next().and_then(|v| v.parse().ok()).unwrap_or(0);
+    let b: u32 = it.next().and_then(|v| v.parse().ok()).unwrap_or(0);
+    a == 100 && (64..128).contains(&b)
+}
+
+fn tailscale_check_loop(cfg: Config) {
+    loop {
+        TAILSCALE_AVAILABLE.store(tailscale_check_once(&cfg), Ordering::Relaxed);
+        std::thread::sleep(std::time::Duration::from_secs(TAILSCALE_CHECK_SECS));
+    }
+}
+
 fn serve(cfg: Config) {
     {
         let relay_cfg = cfg.clone();
@@ -1431,6 +1479,10 @@ fn serve(cfg: Config) {
     {
         let https_cfg = cfg.clone();
         std::thread::spawn(move || https_serve(https_cfg));
+    }
+    {
+        let ts_cfg = cfg.clone();
+        std::thread::spawn(move || tailscale_check_loop(ts_cfg));
     }
     let host = cfg.bind.rsplit_once(':').map(|(h, _)| h.to_string()).unwrap_or_else(|| "127.0.0.1".into());
     let configured_port: u16 = cfg.bind.rsplit_once(':')
@@ -1615,9 +1667,11 @@ fn tray_and_serve(cfg: Config) {
             direct_item.set_text(&direct_text);
             shown_direct = direct_text;
         }
-        let tailscale_text = if state == "tailscale" {
-            format!("테일스케일 ● 연결됨 ({})",
+        let tailscale_text = if state == "tailscale" && last_tailscale > 0 {
+            format!("테일스케일 ● 1순위 연결됨 ({})",
                     tray_age_text(now().saturating_sub(last_tailscale)))
+        } else if state == "tailscale" {
+            "테일스케일 ● 1순위 연결 유지 중".to_string()
         } else if last_tailscale > 0 {
             format!("테일스케일 ○ 최근 연결 없음 (마지막 {})",
                     tray_age_text(now().saturating_sub(last_tailscale)))
@@ -2254,11 +2308,20 @@ mod tests {
         let (s, c, t) = tray_state(true, 0, 1000, 1100);
         assert_eq!(s, "tailscale"); assert_eq!(c, [0x9B, 0x59, 0xB6, 0xFF]);
         assert_eq!(t, "냥손PC · 테일스케일 연결됨");
-        // 둘 다 최근이면 더 최근 경로가 지금 모드
+        // 우선순위: 테일스케일 1순위 > 다이렉트 2순위 (최근 순서 무관)
         let (s, _, _) = tray_state(false, 1000, 1050, 1100);
         assert_eq!(s, "tailscale");
         let (s, _, _) = tray_state(false, 1050, 1000, 1100);
+        assert_eq!(s, "tailscale");
+        // 유휴(접속 없음)에도 망 가능하면 보라 유지, 릴레이보다 우선
+        let (s, c, _) = tray_state_avail(true, 0, 0, 5000, true);
+        assert_eq!(s, "tailscale"); assert_eq!(c, [0x9B, 0x59, 0xB6, 0xFF]);
+        // 망 불가 + 다이렉트 최근 = 파랑, 망 불가+릴레이 = 녹색
+        let (s, _, _) = tray_state_avail(true, 1000, 0, 1100, false);
         assert_eq!(s, "direct");
+        assert!(is_tailnet_ip("100.98.87.43"));
+        assert!(!is_tailnet_ip("192.168.0.1"));
+        assert_eq!(TAILSCALE_CHECK_SECS, 60);
         // 다이렉트 오래됨 + 릴레이 연결 = 녹색
         let (s, c, t) = tray_state(true, 1000, 0, 1000 + DIRECT_RECENT_SEC + 1);
         assert_eq!(s, "relay"); assert_eq!(c, [0x2E, 0xCC, 0x71, 0xFF]);
