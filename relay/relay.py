@@ -2540,7 +2540,7 @@ class Relay:
                             fetch=None, manifest_url=None, exe_path=None):
         """공식 냥손PC exe에 출발지 바인딩+네트워크 설정을 심어 돌려준다.
 
-        네트워크는 테일스케일 전용(allow_lan=False)으로 고정이다.
+        네트워크는 직접 HTTPS 8989(출발지 서명+토큰), allow_lan=False 고정이다.
         고르는 메뉴가 없고, network_mode="lan" 요청도 거부한다. 최초 설치
         비밀번호는 없으며, 첫 실행 토큰을 관제판에 한 번 등록한다. 공식
         exe는 서명 MANIFEST의 pc_exe_url·pc_exe_sha256 검증을 통과한
