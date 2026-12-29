@@ -211,6 +211,11 @@ fn find_delivery_mode(v: &Value) -> Option<String> {
             if let Some(dm) = map.get("delivery_mode").and_then(|d| d.as_str()) {
                 return Some(dm.to_string());
             }
+            // 0.88.0 structuredContent는 delivery: {mode: ...} 형태다.
+            if let Some(dm) = map.get("delivery")
+                .and_then(|d| d.get("mode")).and_then(|d| d.as_str()) {
+                return Some(dm.to_string());
+            }
             map.values().find_map(find_delivery_mode)
         }
         Value::Array(arr) => arr.iter().find_map(find_delivery_mode),
@@ -321,6 +326,8 @@ mod tests {
         let v2 = json!({"delivery_mode": "foreground"});
         assert_eq!(find_delivery_mode(&v2).as_deref(), Some("foreground"));
         assert_eq!(find_delivery_mode(&json!({"x": 1})), None);
+        let v3 = json!({"structuredContent": {"delivery": {"mode": "background"}}});
+        assert_eq!(find_delivery_mode(&v3).as_deref(), Some("background"));
     }
 
     #[test]
