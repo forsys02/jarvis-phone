@@ -84,10 +84,10 @@
     </div>
     <p class="copy-status" id="copyInstallStatus" role="status" aria-live="polite"></p>
     <div class="version-grid" aria-label="현재 구성요소 버전">
-      <div>냥손mobile<b data-manifest-version="apk_version">0.11.46</b></div>
+      <div>냥손mobile<b data-manifest-version="apk_version">0.11.x</b></div>
       <div>릴레이<b data-manifest-version="relay_version">0.10.89</b></div>
       <div>관제 안내<b data-manifest-version="space_version">0.10.80</b></div>
-      <div>냥손PC<b data-manifest-version="pc_exe_version">0.4.13</b></div>
+      <div>냥손PC<b data-manifest-version="pc_exe_version">0.4.x</b></div>
       <div>프로토콜<b data-manifest-version="protocol_version">1.0</b></div>
     </div>
     <p>관제는 냥손mobile·냥손PC·공통 섹션으로 나뉘어 있어요. 냥손PC는 exe 직접 HTTPS 서버 8989가 1순위이고, 출발지 서명 헤더와 토큰이 둘 다 있어야 통과해요(서명 없으면 403, 인증 없거나 틀리면 401 실측). 18790 테일넷은 바인딩된 출발지만 허용해요. APK·exe는 내부 배포라 소스에서 자기 서명키로 빌드해요.</p>
@@ -286,7 +286,7 @@ E2E도 처음에 말해줘: 작업·결과·snapshot은 페어링 비밀 기반 
     if (m.sha256) meta += ' · SHA-256 ' + m.sha256;
     document.getElementById('manifestMeta').textContent = meta;
   }).catch(() => {
-    document.getElementById('manifestMeta').textContent = 'APK 버전 0.11.47';
+    document.getElementById('manifestMeta').textContent = 'APK 버전 0.11.x';
   });
   document.getElementById('copyBtn').addEventListener('click', function () {
     copyText(document.getElementById('promptText').textContent.trim(),this,'복사됐어요 ✓ Muse 채팅에 붙여넣으세요');
