@@ -65,6 +65,14 @@ fn tray_state(relay_connected: bool, last_direct_ok: u64, last_tailscale_ok: u64
     }
 }
 
+/// 트레이 메뉴 경과 시간 글자. 초 단위로 쓰면 메뉴가 열려 있는 동안
+/// 2초마다 글자가 바뀌어 메뉴가 번쩍인다(2026-12-29 지적).
+/// 분 단위 구간으로만 바꿔, 같은 구간에서는 글자가 그대로다.
+fn tray_age_text(age_sec: u64) -> String {
+    if age_sec < 60 { "1분 이내".to_string() }
+    else { format!("{}분 전", age_sec / 60) }
+}
+
 #[derive(Clone)]
 struct Config {
     bind: String,
@@ -1575,6 +1583,13 @@ fn tray_and_serve(cfg: Config) {
     let shortcut_id = shortcut_item.id().clone();
     let token_id = token_item.id().clone();
     let quit_id = quit_item.id().clone();
+    // 마지막으로 실제 반영한 표시값. 같은 값을 다시 쓰면 메뉴가 열려
+    // 있을 때 번쩍이므로(2026-12-29 지적), 바뀐 것만 반영한다.
+    let mut shown_relay = String::new();
+    let mut shown_direct = String::new();
+    let mut shown_tailscale = String::new();
+    let mut shown_color: Option<[u8; 4]> = None;
+    let mut shown_tooltip = String::new();
     #[allow(deprecated)]
     let _ = event_loop.run(move |_event, elwt| {
         elwt.set_control_flow(ControlFlow::WaitUntil(
@@ -1583,25 +1598,45 @@ fn tray_and_serve(cfg: Config) {
         let last_direct = LAST_DIRECT_OK.load(Ordering::Relaxed);
         let last_tailscale = LAST_TAILSCALE_OK.load(Ordering::Relaxed);
         let (state, color, tooltip) = tray_state(connected, last_direct, last_tailscale, now());
-        relay_item.set_text(if connected {
-            "릴레이 ● 연결됨 (SSE)" } else { "릴레이 ○ 끊김" });
-        direct_item.set_text(if state == "direct" {
-            format!("다이렉트 ● 연결됨 ({}초 전)", now().saturating_sub(last_direct))
-        } else if last_direct > 0 {
-            format!("다이렉트 ○ 최근 연결 없음 (마지막 {}초 전)",
-                    now().saturating_sub(last_direct))
-        } else { "다이렉트 ○ 최근 연결 없음".to_string() });
-        tailscale_item.set_text(if state == "tailscale" {
-            format!("테일스케일 ● 연결됨 ({}초 전)", now().saturating_sub(last_tailscale))
-        } else if last_tailscale > 0 {
-            format!("테일스케일 ○ 최근 연결 없음 (마지막 {}초 전)",
-                    now().saturating_sub(last_tailscale))
-        } else { "테일스케일 ○ 최근 연결 없음".to_string() });
-        let rgba: Vec<u8> = (0..16 * 16).flat_map(|_| color).collect();
-        if let Ok(icon) = Icon::from_rgba(rgba, 16, 16) {
-            let _ = tray.set_icon(Some(icon));
+        let relay_text = if connected {
+            "릴레이 ● 연결됨 (SSE)".to_string() } else { "릴레이 ○ 끊김".to_string() };
+        if relay_text != shown_relay {
+            relay_item.set_text(&relay_text);
+            shown_relay = relay_text;
         }
-        let _ = tray.set_tooltip(Some(tooltip));
+        let direct_text = if state == "direct" {
+            format!("다이렉트 ● 연결됨 ({})",
+                    tray_age_text(now().saturating_sub(last_direct)))
+        } else if last_direct > 0 {
+            format!("다이렉트 ○ 최근 연결 없음 (마지막 {})",
+                    tray_age_text(now().saturating_sub(last_direct)))
+        } else { "다이렉트 ○ 최근 연결 없음".to_string() };
+        if direct_text != shown_direct {
+            direct_item.set_text(&direct_text);
+            shown_direct = direct_text;
+        }
+        let tailscale_text = if state == "tailscale" {
+            format!("테일스케일 ● 연결됨 ({})",
+                    tray_age_text(now().saturating_sub(last_tailscale)))
+        } else if last_tailscale > 0 {
+            format!("테일스케일 ○ 최근 연결 없음 (마지막 {})",
+                    tray_age_text(now().saturating_sub(last_tailscale)))
+        } else { "테일스케일 ○ 최근 연결 없음".to_string() };
+        if tailscale_text != shown_tailscale {
+            tailscale_item.set_text(&tailscale_text);
+            shown_tailscale = tailscale_text;
+        }
+        if shown_color != Some(color) {
+            let rgba: Vec<u8> = (0..16 * 16).flat_map(|_| color).collect();
+            if let Ok(icon) = Icon::from_rgba(rgba, 16, 16) {
+                let _ = tray.set_icon(Some(icon));
+            }
+            shown_color = Some(color);
+        }
+        if tooltip != shown_tooltip {
+            let _ = tray.set_tooltip(Some(tooltip));
+            shown_tooltip = tooltip.to_string();
+        }
         if let Ok(ev) = MenuEvent::receiver().try_recv() {
             if ev.id == pause_id {
                 let now_paused = !PAUSED.load(Ordering::Relaxed);
@@ -2236,6 +2271,16 @@ mod tests {
         let (s, c, t) = tray_state(false, 0, 0, 5000);
         assert_eq!(s, "disconnected"); assert_eq!(c, [0xE8, 0x8B, 0x3A, 0xFF]);
         assert!(t.contains("끊김"));
+    }
+
+    #[test]
+    fn tray_age_text_minute_buckets() {
+        // 같은 분 구간에서는 글자가 같아야 메뉴가 번쩍이지 않는다.
+        assert_eq!(tray_age_text(0), "1분 이내");
+        assert_eq!(tray_age_text(2), tray_age_text(59));
+        assert_eq!(tray_age_text(60), "1분 전");
+        assert_eq!(tray_age_text(119), tray_age_text(60));
+        assert_eq!(tray_age_text(600), "10분 전");
     }
 
     #[test]
