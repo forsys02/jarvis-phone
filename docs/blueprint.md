@@ -853,7 +853,7 @@ BouncyCastle 1.81 중 AES-GCM/HKDF/SHA256/Base64 부분만 쓴다. 빌드 시
 
 ## 냥손PC 릴레이 주소 자동 발견 (2026-12-29, PC 0.4.x·릴레이 0.10.x)
 - 문제: PC exe 폴 루프가 시작 때 exe 옆 relay.json을 한 번만 읽고 없으면 종료해, 터널 주소가 회전하거나 relay.json이 없으면 relay_connected=false로 남았다. url을 심는 경로가 없었다.
-- exe: 폴 루프는 종료하지 않고 설정이 없으면 5초마다 relay.json/env를 다시 읽는다. SSE 끊김·하트비트에서 주소 변경을 감지하면 재연결 전에 설정을 다시 읽어 새 주소로 갈아탄다.
+- exe: 폴 루프는 종료하지 않고 미접속일 때만 1분마다 relay.json/env를 다시 읽고, 이미 접속 중이면 설정 체크를 건너뛴다. SSE가 끊긴 뒤 재연결 전에 설정을 다시 읽어 새 주소로 갈아탄다.
 - 새 쓰기 도구 relay_config_set: 인증·출발지 바인딩 통과 호출만, url은 https만(루프백 http 허용), token은 해시가 exe 토큰 해시와 일치할 때만 병합 기록·불일치 거부, 생략 시 기존 유지. 감사 로그에서 token 계열 인자 가리기. get_status에 relay_url_set/relay_token_set/relay_config_source 값 추가.
 - 릴레이: PC 토큰 등록·확인 성공 시와 주소 회전 경로(비콘 송출·랑데부 포인터)에서 현재 공개 주소+등록 토큰을 테일넷 RPC로 exe에 푸시한다. 실패는 원래 동작을 실패로 만들지 않고 relay_push 값으로만 기록, 토큰 로그 금지.
 - 사용자는 relay.json을 직접 수정하지 않는다.

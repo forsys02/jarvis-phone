@@ -618,7 +618,7 @@ fn peer_allowed_direct(ip: &std::net::IpAddr, allow_lan: bool, bound: &[String],
     ip.is_loopback() || peer_allowed(ip, allow_lan, bound, owner_only)
 }
 
-const MANUAL_VERSION: &str = "2026-12-29.1";
+const MANUAL_VERSION: &str = "2026-12-29.2";
 const MANUAL: &str = include_str!("../../../docs/nyangson-pc-manual.md");
 const INSTRUCTIONS: &str = "냥손PC에 접속했습니다. 작업 전에 get_manual 도구를 호출해 기초 매뉴얼을 정독하세요. PC 작업 폴더의 규칙 파일도 먼저 확인하세요: 1) 작업 폴더 루트의 포인터 문서(예: DOCS_SUMMARY.md)가 가리키는 요약 문서의 핵심 규칙과 최근 기록, 2) 실수 기록 문서(예: CMD_MISTAKES.md). 원본 규칙 문서(예: AGENTS.md)가 있으면 그 내용이 우선하고, 아카이브 문서는 검색으로만 꺼냅니다. 토큰·비밀번호 같은 비밀값은 로그·채팅·파일에 남기지 마세요. 쓰기 도구 호출에는 ack_manual_version에 매뉴얼 버전을 함께 보내야 하며, 없으면 서버가 거부합니다. 구매·결제·삭제·송금·비밀번호 입력은 자동으로 실행하지 마세요. 결과는 실제 값으로 보고하세요.";
 
@@ -1057,18 +1057,22 @@ fn redact_args_for_audit(args: &Value) -> Value {
     }
 }
 
+/// 릴레이 미접속 시 설정 재확인 간격(초). 접속 중에는 체크를
+/// 건너뛴다(2026-12-29 사용자 지시: 5초는 심했다).
+const RELAY_RECHECK_SECS: u64 = 60;
+
 fn relay_poll_loop(cfg: Config) {
     // 모바일처럼 릴레이에 붙는다: PC가 먼저 나가서 명령을 받아온다.
     // 같은 네트워크가 아니어도 되고, PC 포트를 열지 않는다.
-    // 설정이 없어도 종료하지 않는다: relay.json/env를 5초마다 다시
-    // 읽어, 릴레이가 relay_config_set으로 주소·토큰을 푸시하면
-    // 재시작 없이 붙는다. SSE가 끊기거나 주소가 회전하면 재연결
-    // 전에 설정을 다시 읽어 새 주소를 반영한다.
+    // 설정이 없어도 종료하지 않는다: 미접속일 때만 relay.json/env를
+    // 1분마다 다시 읽어, 릴레이가 relay_config_set으로 주소·토큰을
+    // 푸시하면 재시작 없이 붙는다. 이미 접속 중이면 설정 체크를
+    // 건너뛰고, SSE가 끊긴 뒤 재연결 전에 설정을 다시 읽는다.
     let mut last_logged_url = String::new();
     loop {
         let Some(rc) = read_relay_config() else {
             RELAY_CONNECTED.store(false, Ordering::Relaxed);
-            std::thread::sleep(std::time::Duration::from_secs(5));
+            std::thread::sleep(std::time::Duration::from_secs(RELAY_RECHECK_SECS));
             continue;
         };
         if rc.url != last_logged_url {
@@ -1086,14 +1090,9 @@ fn relay_poll_loop(cfg: Config) {
                     let reader = std::io::BufReader::new(resp.into_reader());
                     for line in reader.lines() {
                         let line = match line { Ok(l) => l, Err(_) => break };
-                        // 하트비트(5초)마다 설정 변경을 확인해, 주소가
-                        // 회전하면 옛 SSE를 버리고 새 주소로 갈아탄다.
+                        // 접속 중에는 설정 체크를 건너뛴다. 주소 회전은
+                        // SSE가 끊긴 뒤 재연결 전 재확인에서 반영된다.
                         if line.is_empty() || line.starts_with(':') {
-                            match read_relay_config() {
-                                Some(cur) if cur.url == rc.url
-                                    && cur.token == rc.token => {}
-                                _ => break,
-                            }
                             continue;
                         }
                         let Some(data) = line.strip_prefix("data: ") else { continue };
@@ -1137,11 +1136,11 @@ fn relay_poll_loop(cfg: Config) {
                     }
                 }
                 RELAY_CONNECTED.store(false, Ordering::Relaxed);
-                std::thread::sleep(std::time::Duration::from_secs(2));
+                std::thread::sleep(std::time::Duration::from_secs(RELAY_RECHECK_SECS));
             }
             Err(_) => {
                 RELAY_CONNECTED.store(false, Ordering::Relaxed);
-                std::thread::sleep(std::time::Duration::from_secs(5));
+                std::thread::sleep(std::time::Duration::from_secs(RELAY_RECHECK_SECS));
             }
         }
     }
@@ -2190,6 +2189,11 @@ fn extra_tool(name: &str, args: &Value) -> Result<Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn relay_recheck_is_one_minute() {
+        assert_eq!(RELAY_RECHECK_SECS, 60);
+    }
+
     fn ip(s: &str) -> std::net::IpAddr { s.parse().unwrap() }
 
 

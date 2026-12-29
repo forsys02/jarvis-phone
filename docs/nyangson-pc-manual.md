@@ -16,7 +16,7 @@ manual_version: 2026-12-29.1
 - PC 1순위는 exe 직접 HTTPS 서버 8989다. 출발지 서명 헤더(X-Nyangson-Origin, HMAC, 300초)와 Bearer 토큰이 둘 다 필요하다. 서명 없음+정상 토큰 403, 서명+무인증/틀린 토큰 401, 서명+정상 토큰 200 실측.
 - 18790 테일넷은 바인딩된 출발지만 허용하며 direct 모드가 검사를 풀지 않는다.
 - 릴레이(life 터널)는 모바일 롱폴링·폴백이다. 모바일 PC 우선 전체 경로는 아직 미완(토큰 저장 기초만)이다.
-- 릴레이 주소는 자동 발견된다(0.4.x): 릴레이가 토큰 등록·주소 회전 때 현재 공개 주소+등록 토큰을 `relay_config_set`으로 exe에 푸시해 exe 옆 relay.json에 심고, 폴 루프가 5초마다 다시 읽어 재시작 없이 붙는다. 사용자는 relay.json을 직접 수정하지 않는다. `get_status`의 relay_connected/relay_url_set/relay_config_source로 값을 확인한다.
+- 릴레이 주소는 자동 발견된다(0.4.x): 릴레이가 토큰 등록·주소 회전 때 현재 공개 주소+등록 토큰을 `relay_config_set`으로 exe에 푸시해 exe 옆 relay.json에 심고, 폴 루프가 미접속일 때만 1분마다 다시 읽고 접속 중에는 체크를 건너뛰어, 재시작 없이 붙는다. 사용자는 relay.json을 직접 수정하지 않는다. `get_status`의 relay_connected/relay_url_set/relay_config_source로 값을 확인한다.
 - 트레이 아이콘: 다이렉트 파랑·테일스케일 보라·릴레이 녹색·끊김 주황, 툴팁/메뉴 글자 표시.
 
 ## 오류 복구

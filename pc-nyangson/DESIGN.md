@@ -227,7 +227,7 @@ GitHub 표준 설치 파일: 파일 자체는 정적이라 사용자별 키를 �
 
 릴레이(life 터널) 주소는 회전하는데, exe 폴 루프가 시작 때 relay.json을 한 번만 읽고 없으면 종료해 relay_connected=false로 남던 문제를 고쳤다.
 
-- 폴 루프는 절대 종료하지 않는다. 설정이 없으면 5초 간격으로 relay.json/env를 다시 읽고, SSE가 끊기면 재연결 전에 다시 읽는다. 연결 중에도 하트비트(5초)마다 설정 변경을 확인해 주소가 회전하면 옛 SSE를 버리고 새 주소로 갈아탄다. RELAY_CONNECTED는 실제 SSE 연결 상태만 표시한다.
+- 폴 루프는 절대 종료하지 않는다. 미접속일 때만 1분 간격으로 relay.json/env를 다시 읽고, 이미 접속 중이면 설정 체크를 건너뛴다. SSE가 끊긴 뒤 재연결 전에 다시 읽어 회전한 주소를 반영한다. RELAY_CONNECTED는 실제 SSE 연결 상태만 표시한다.
 - 새 쓰기 도구 `relay_config_set {url, token?}`: 인증·출발지 바인딩을 통과한 호출만 닿는다. url은 https만(루프백 http 허용), token을 주면 SHA-256이 exe 토큰 해시와 일치할 때만 relay.json에 병합 기록하고 불일치면 아무것도 쓰지 않고 거부한다. token 생략 시 기존 토큰 유지. 감사 로그에서는 token/password/secret 계열 인자를 재귀적으로 가린다.
 - 릴레이는 PC 토큰 등록·확인 성공 시, 그리고 주소 회전 경로(랑데부 비콘 송출·포인터)에서 현재 공개 주소+등록 토큰을 테일넷 RPC로 exe에 푸시한다. 푸시 실패는 원래 동작을 실패로 만들지 않고 `relay_push` 값으로만 기록하며, 같은 주소 재푸시는 건너뛴다. 토큰은 로그·응답에 넣지 않는다.
 - `get_status`에 relay_url_set/relay_token_set/relay_config_source(env/relay_json/none)를 비밀 아닌 값으로 낸다. 사용자는 relay.json을 직접 수정하지 않는다.
