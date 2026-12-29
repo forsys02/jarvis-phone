@@ -36,15 +36,27 @@ static TOKEN_HASH: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None
 /// 다이렉트(8989 직접 HTTPS) 인증 성공 마지막 시각(epoch 초). 0=없음.
 /// 다이렉트는 상시 연결이 아니라 요청 단위라, 최근 성공을 연결로 본다.
 static LAST_DIRECT_OK: AtomicU64 = AtomicU64::new(0);
-/// 다이렉트 최근 성공으로 보는 시간(초). 지나면 릴레이/끊김 표시로 돌아간다.
+/// 테일스케일(18790 테일넷 출발지) 인증 성공 마지막 시각(epoch 초). 0=없음.
+/// 다이렉트와 마찬가지로 요청 단위라 최근 성공을 연결로 본다.
+static LAST_TAILSCALE_OK: AtomicU64 = AtomicU64::new(0);
+/// 다이렉트/테일스케일 최근 성공으로 보는 시간(초). 지나면 릴레이/끊김 표시로 돌아간다.
 const DIRECT_RECENT_SEC: u64 = 600;
 
 /// 트레이 표시 상태: (상태 이름, 아이콘 RGBA, 툴팁 글자).
-/// 우선순위: 다이렉트 최근 성공(파랑) > 릴레이 연결(녹색) > 끊김(주황).
+/// 다이렉트·테일스케일은 둘 다 최근 성공 기준이라, 더 최근에 성공한
+/// 경로가 지금 작동 중인 모드로 표시된다(동률이면 다이렉트).
+/// 우선순위: 최근 경로(다이렉트 파랑/테일스케일 보라) > 릴레이 연결(녹색) > 끊김(주황).
 /// 다이렉트로 붙었는데 주황으로 남던 문제(2026-12-29 지적) 수정.
-fn tray_state(relay_connected: bool, last_direct_ok: u64, now_sec: u64)
+/// 테일스케일 모드 보라·글자 표시 추가(2026-12-29 지시).
+fn tray_state(relay_connected: bool, last_direct_ok: u64, last_tailscale_ok: u64, now_sec: u64)
     -> (&'static str, [u8; 4], &'static str) {
-    if last_direct_ok > 0 && now_sec.saturating_sub(last_direct_ok) <= DIRECT_RECENT_SEC {
+    let direct_recent = last_direct_ok > 0
+        && now_sec.saturating_sub(last_direct_ok) <= DIRECT_RECENT_SEC;
+    let tailscale_recent = last_tailscale_ok > 0
+        && now_sec.saturating_sub(last_tailscale_ok) <= DIRECT_RECENT_SEC;
+    if tailscale_recent && (!direct_recent || last_tailscale_ok > last_direct_ok) {
+        ("tailscale", [0x9Bu8, 0x59, 0xB6, 0xFF], "냥손PC · 테일스케일 연결됨")
+    } else if direct_recent {
         ("direct", [0x2Eu8, 0x86, 0xDE, 0xFF], "냥손PC · 다이렉트 연결됨")
     } else if relay_connected {
         ("relay", [0x2Eu8, 0xCC, 0x71, 0xFF], "냥손PC · 릴레이 연결됨")
@@ -737,10 +749,17 @@ fn call_tool(cfg: &Config, name: &str, args: &Value) -> Result<Value, String> {
             "mobile": mobile_status_json(),
             "relay_connected": RELAY_CONNECTED.load(Ordering::Relaxed),
             "tray_state": tray_state(RELAY_CONNECTED.load(Ordering::Relaxed),
-                LAST_DIRECT_OK.load(Ordering::Relaxed), now()).0,
+                LAST_DIRECT_OK.load(Ordering::Relaxed),
+                LAST_TAILSCALE_OK.load(Ordering::Relaxed), now()).0,
             "direct_recent": tray_state(RELAY_CONNECTED.load(Ordering::Relaxed),
-                LAST_DIRECT_OK.load(Ordering::Relaxed), now()).0 == "direct",
+                LAST_DIRECT_OK.load(Ordering::Relaxed),
+                LAST_TAILSCALE_OK.load(Ordering::Relaxed), now()).0 == "direct",
             "last_direct_age_sec": match LAST_DIRECT_OK.load(Ordering::Relaxed) {
+                0 => Value::Null, t => json!(now().saturating_sub(t)) },
+            "tailscale_recent": tray_state(RELAY_CONNECTED.load(Ordering::Relaxed),
+                LAST_DIRECT_OK.load(Ordering::Relaxed),
+                LAST_TAILSCALE_OK.load(Ordering::Relaxed), now()).0 == "tailscale",
+            "last_tailscale_age_sec": match LAST_TAILSCALE_OK.load(Ordering::Relaxed) {
                 0 => Value::Null, t => json!(now().saturating_sub(t)) },
             "https_enabled": HTTPS_LISTENING.load(Ordering::Relaxed),
             "https_port": ACTIVE_HTTPS_PORT.load(Ordering::Relaxed),
@@ -1272,6 +1291,11 @@ fn serve(cfg: Config) {
             let _ = req.respond(tiny_http::Response::from_string("unauthorized").with_status_code(401));
             continue;
         }
+        // 테일넷 출발지 인증 성공만 테일스케일 모드로 기록한다
+        // (health·거부·루프백·LAN은 연결로 안 침).
+        if peer.map(|ip| is_tailnet_ip(&ip)).unwrap_or(false) {
+            LAST_TAILSCALE_OK.store(now(), Ordering::Relaxed);
+        }
         let mut body = String::new();
         let _ = req.as_reader().take(4_000_000).read_to_string(&mut body);
         let parsed: Value = serde_json::from_str(&body).unwrap_or(json!({}));
@@ -1310,6 +1334,7 @@ fn tray_and_serve(cfg: Config) {
         format!("냥손PC {} · 실행 중", env!("CARGO_PKG_VERSION")), false, None);
     let relay_item = MenuItem::new("릴레이 ○ 끊김", false, None);
     let direct_item = MenuItem::new("다이렉트 ○ 최근 연결 없음", false, None);
+    let tailscale_item = MenuItem::new("테일스케일 ○ 최근 연결 없음", false, None);
     let pause_item = CheckMenuItem::new(
         toggle_label("일시정지", PAUSED.load(Ordering::Relaxed)),
         true, PAUSED.load(Ordering::Relaxed), None);
@@ -1331,6 +1356,7 @@ fn tray_and_serve(cfg: Config) {
     let _ = menu.append(&status_item);
     let _ = menu.append(&relay_item);
     let _ = menu.append(&direct_item);
+    let _ = menu.append(&tailscale_item);
     let _ = menu.append(&PredefinedMenuItem::separator());
     let _ = menu.append(&pause_item);
     let _ = menu.append(&lan_item);
@@ -1362,7 +1388,8 @@ fn tray_and_serve(cfg: Config) {
             std::time::Instant::now() + std::time::Duration::from_secs(2)));
         let connected = RELAY_CONNECTED.load(Ordering::Relaxed);
         let last_direct = LAST_DIRECT_OK.load(Ordering::Relaxed);
-        let (state, color, tooltip) = tray_state(connected, last_direct, now());
+        let last_tailscale = LAST_TAILSCALE_OK.load(Ordering::Relaxed);
+        let (state, color, tooltip) = tray_state(connected, last_direct, last_tailscale, now());
         relay_item.set_text(if connected {
             "릴레이 ● 연결됨 (SSE)" } else { "릴레이 ○ 끊김" });
         direct_item.set_text(if state == "direct" {
@@ -1371,6 +1398,12 @@ fn tray_and_serve(cfg: Config) {
             format!("다이렉트 ○ 최근 연결 없음 (마지막 {}초 전)",
                     now().saturating_sub(last_direct))
         } else { "다이렉트 ○ 최근 연결 없음".to_string() });
+        tailscale_item.set_text(if state == "tailscale" {
+            format!("테일스케일 ● 연결됨 ({}초 전)", now().saturating_sub(last_tailscale))
+        } else if last_tailscale > 0 {
+            format!("테일스케일 ○ 최근 연결 없음 (마지막 {}초 전)",
+                    now().saturating_sub(last_tailscale))
+        } else { "테일스케일 ○ 최근 연결 없음".to_string() });
         let rgba: Vec<u8> = (0..16 * 16).flat_map(|_| color).collect();
         if let Ok(icon) = Icon::from_rgba(rgba, 16, 16) {
             let _ = tray.set_icon(Some(icon));
@@ -1981,15 +2014,28 @@ mod tests {
     #[test]
     fn tray_state_colors_by_path() {
         // 다이렉트 최근 성공 = 파랑, 릴레이보다 우선
-        let (s, c, t) = tray_state(true, 1000, 1100);
+        let (s, c, t) = tray_state(true, 1000, 0, 1100);
         assert_eq!(s, "direct"); assert_eq!(c, [0x2E, 0x86, 0xDE, 0xFF]);
         assert!(t.contains("다이렉트"));
+        // 테일스케일 최근 성공 = 보라, 글자 표시
+        let (s, c, t) = tray_state(true, 0, 1000, 1100);
+        assert_eq!(s, "tailscale"); assert_eq!(c, [0x9B, 0x59, 0xB6, 0xFF]);
+        assert_eq!(t, "냥손PC · 테일스케일 연결됨");
+        // 둘 다 최근이면 더 최근 경로가 지금 모드
+        let (s, _, _) = tray_state(false, 1000, 1050, 1100);
+        assert_eq!(s, "tailscale");
+        let (s, _, _) = tray_state(false, 1050, 1000, 1100);
+        assert_eq!(s, "direct");
         // 다이렉트 오래됨 + 릴레이 연결 = 녹색
-        let (s, c, t) = tray_state(true, 1000, 1000 + DIRECT_RECENT_SEC + 1);
+        let (s, c, t) = tray_state(true, 1000, 0, 1000 + DIRECT_RECENT_SEC + 1);
         assert_eq!(s, "relay"); assert_eq!(c, [0x2E, 0xCC, 0x71, 0xFF]);
         assert!(t.contains("릴레이"));
-        // 둘 다 없음 = 주황 끊김
-        let (s, c, t) = tray_state(false, 0, 5000);
+        // 테일스케일 오래됨 + 릴레이 없음 = 주황 끊김
+        let (s, c, t) = tray_state(false, 0, 1000, 1000 + DIRECT_RECENT_SEC + 1);
+        assert_eq!(s, "disconnected"); assert_eq!(c, [0xE8, 0x8B, 0x3A, 0xFF]);
+        assert!(t.contains("끊김"));
+        // 전부 없음 = 주황 끊김
+        let (s, c, t) = tray_state(false, 0, 0, 5000);
         assert_eq!(s, "disconnected"); assert_eq!(c, [0xE8, 0x8B, 0x3A, 0xFF]);
         assert!(t.contains("끊김"));
     }
