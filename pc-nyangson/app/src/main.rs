@@ -1445,19 +1445,19 @@ fn https_handle(cfg: Config, tls_cfg: std::sync::Arc<rustls::ServerConfig>,
 /// 접속 중 여부와 무관하게 1분마다만 확인해 과한 체크를 피한다.
 fn tailscale_check_once(cfg: &Config) -> bool {
     let target = cfg.bound_peer_ips.iter()
-        .find(|ip| is_tailnet_ip(ip))
+        .find(|ip| is_tailnet_ip_str(ip))
         .cloned()
         .unwrap_or_else(|| "100.100.100.100".to_string());
     let sock = match std::net::UdpSocket::bind("0.0.0.0:0") {
         Ok(s) => s, Err(_) => return false };
     if sock.connect(format!("{}:9", target)).is_err() { return false; }
     match sock.local_addr() {
-        Ok(a) => is_tailnet_ip(&a.ip().to_string()),
+        Ok(a) => is_tailnet_ip_str(&a.ip().to_string()),
         Err(_) => false,
     }
 }
 
-fn is_tailnet_ip(ip: &str) -> bool {
+fn is_tailnet_ip_str(ip: &str) -> bool {
     let mut it = ip.split('.');
     let a: u32 = it.next().and_then(|v| v.parse().ok()).unwrap_or(0);
     let b: u32 = it.next().and_then(|v| v.parse().ok()).unwrap_or(0);
@@ -2319,8 +2319,8 @@ mod tests {
         // 망 불가 + 다이렉트 최근 = 파랑, 망 불가+릴레이 = 녹색
         let (s, _, _) = tray_state_avail(true, 1000, 0, 1100, false);
         assert_eq!(s, "direct");
-        assert!(is_tailnet_ip("100.98.87.43"));
-        assert!(!is_tailnet_ip("192.168.0.1"));
+        assert!(is_tailnet_ip_str("100.98.87.43"));
+        assert!(!is_tailnet_ip_str("192.168.0.1"));
         assert_eq!(TAILSCALE_CHECK_SECS, 60);
         // 다이렉트 오래됨 + 릴레이 연결 = 녹색
         let (s, c, t) = tray_state(true, 1000, 0, 1000 + DIRECT_RECENT_SEC + 1);
