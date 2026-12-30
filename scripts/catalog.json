@@ -25,7 +25,7 @@
       "page_url": "https://github.com/forsys02/jarvis-phone/blob/main/scripts/coupang.py",
       "usage": "python3 coupang.py --query '<검색어>'",
       "safety": "담기까지만, 결제 금지",
-      "sha256": "6b89b5a26e0567f0fd6248d450e07fb9be5716d9432d5fb6dcb9e0f577613608"
+      "sha256": "b4aae056e5b576a2fdb8e2b705cbfab589684fba4b4fadba57a1a96507771f66"
     },
     {
       "id": "coupang-cart-template",
@@ -69,7 +69,7 @@
       "page_url": "https://github.com/forsys02/jarvis-phone/blob/main/tools/diagnose.py",
       "usage": "python3 diagnose.py (JSON 한 덩어리 출력, 문제·완료 보고에 첨부)",
       "safety": "읽기 전용, 비밀 값 출력 금지(존재·권한만), 릴레이가 죽어도 동작",
-      "sha256": "4da3c9e48bbb585f0836dc7e7afd0aa10f8a2873f9fd10f13f1bcf8b2d3a2214"
+      "sha256": "70c27ec097d00f6e8c9834025b2ee73a9800d3e2ff8ee749f682e6d5e0cf7e81"
     },
     {
       "id": "hiby",
@@ -113,7 +113,7 @@
       "page_url": "https://github.com/forsys02/jarvis-phone/blob/main/tools/install.py",
       "usage": "python3 install.py (설치 지도 규격 파일 트리 배치+릴레이 기동+health 확인, 크론 본문·다음 단계 JSON 출력)",
       "safety": "서명 MANIFEST 검증+파일별 sha256 대조 후에만 배치, 데이터·페어링·토큰 보존, 비밀 값 출력 금지, 멱등",
-      "sha256": "6bd89d8b9e47ff22c9871ea30da59a32ebb6e0be351692d2554829e6fe0c3777"
+      "sha256": "973605cc8a32e77531b2f82637997f9cd7a77666cf97318c955734ab3a5e23f2"
     },
     {
       "id": "jetaudio",
@@ -166,9 +166,9 @@
       "path": "scripts/kurly.py",
       "raw_url": "https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/kurly.py",
       "page_url": "https://github.com/forsys02/jarvis-phone/blob/main/scripts/kurly.py",
-      "usage": "python3 kurly.py '<검색어>' ['<검색어2>' ...] [--qty 1] (릴레이 주소·페어링 파일은 --relay-url/--pair-file 인자 또는 NYANGSON_RELAY_URL/NYANGSON_PAIR_FILE 환경변수)",
-      "safety": "담기까지만, 결제·주문 금지. 자동완성 탭 금지(검색 아이콘으로 결과 확인), 담았어요 문구 검증, 개인 값 하드코딩 없음",
-      "sha256": "545d7b35d9d5c0d72d4b2ba798f2390a09214eb9fc6c3e708d0a0e40659be6c8"
+      "usage": "python3 kurly.py '<검색어>' ['<검색어2>' ...] [--qty 1] (릴레이 주소·페어링 파일은 --relay-url/--pair-file 인자 또는 NYANGSON_RELAY_URL/NYANGSON_PAIR_FILE 환경변수) | 라이브 광고 영상 닫기: python3 kurly.py --close-live-ad [--screen-width 1080 --screen-height 2340] (캡쳐 확인→영상 가운데 탭→250ms→오른쪽 위 X 탭 1초 안→캡쳐로 닫힘 확인, 스와이프·길게 누르기 금지)",
+      "safety": "담기까지만, 결제·주문 금지. 자동완성 탭 금지(검색 아이콘으로 결과 확인), 담았어요 문구 검증, 개인 값 하드코딩 없음 라이브 광고 영상은 구조 덤프에 안 잡히므로 캡쳐로 확인하고, 좌표는 1080x2340 기준 (870,1870)/(965,1385)를 화면 크기 비례 환산",
+      "sha256": "c4f1fa1799b007fa101a32ddb128319407a12262f2d24a4f1a4921864eae0661"
     },
     {
       "id": "muse",
@@ -223,7 +223,7 @@
       "page_url": "https://github.com/forsys02/jarvis-phone/blob/main/scripts/one_cue_core.py",
       "usage": "앱별 py가 import",
       "safety": "결제·삭제·발행 라벨 batch 거부",
-      "sha256": "1a38884ca29191954ab341097a3d7e8a6baeceb8a906e622de655a259fd2a85d"
+      "sha256": "66c6a11ba718b9f3f4aa35484cf109ef1c72b744d09beae3f6820194d27c07c8"
     },
     {
       "id": "samsung_music",
@@ -278,7 +278,7 @@
       "page_url": "https://github.com/forsys02/jarvis-phone/blob/main/scripts/smoke_check.py",
       "usage": "python3 smoke_check.py [--only coupang,kurly] [--query '<검색어>']",
       "safety": "시나리오 10개 안전한 지점까지만, 담기·구매·결제·삭제·비밀번호 없음, 아파트너 목록 확인만",
-      "sha256": "7328da750a06b2a1a70857eb38a835675ae6db4e146322370ee9e3720d981ddc"
+      "sha256": "fdde11986c74a094d678a6355276f706e5b36355c09e3e1b1277cfeea8968d10"
     },
     {
       "id": "spotify",
