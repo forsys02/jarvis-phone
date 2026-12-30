@@ -1,9 +1,9 @@
 # 냥손PC 기초 매뉴얼 (AI 최초 접근 시 정독)
 
-manual_version: 2026-12-29.3
+manual_version: 2026-12-30.1
 
 ## 핵심 수칙
-1. 작업 전에 이 매뉴얼을 읽고, 쓰기 도구 호출에는 `ack_manual_version: "2026-12-29.3"`을 함께 보낸다. 없거나 구버전이면 서버가 실행을 거부한다.
+1. 작업 전에 이 매뉴얼을 읽고, 쓰기 도구 호출에는 `ack_manual_version: "2026-12-30.1"`을 함께 보낸다. 없거나 구버전이면 서버가 실행을 거부한다.
 2. 읽기 도구(get_status, view_file, list_dir, screenshot 등)는 게이트 없이 쓸 수 있다.
 3. 구매·결제·삭제·송금·비밀번호 입력은 자동으로 실행하지 않는다.
 4. 결과는 거짓 성공으로 표시하지 않는다. 실제 값(버전, 상태, 오류)으로 보고한다.
@@ -34,3 +34,8 @@ manual_version: 2026-12-29.3
 - PC: cua_observe/bg 관찰 1회 → cua_act steps 또는 bg_call run_steps 한 배치로 전부 입력 → 검증 관찰 끝나고 1회.
 - 폰: snapshot 1회로 칸 전부 파악 → type 전부 한 배치 → IME 전환은 폼당 1회 → 검증 dump 끝나고 1회.
 - 실측: PC 등록폼 2.7초, 회원가입 10칸 4.7초.
+
+## 스크립트 재사용 규칙 (DB SSOT)
+- 모든 반복 업무는 1회성 스크립트를 만들고 버리지 않는다. 중앙 SQLite DB(`C:\srt\data\scripts_registry.db`, 미러 `C:\srt\data\scripts_catalog.json`)를 단일 진실 원천으로 삼는다.
+- 표준 4단계 루프: ① 작업 전 `script_find`로 기존 스크립트 조회 → ② 있으면 `script_run`으로 재사용·개선 → ③ 없을 때만 `C:\srt\scripts\reusable\<카테고리>\`에 작성 후 `script_register`로 DB 등록 → ④ 실행 중 발견한 함정은 `trap_found`와 `CMD_MISTAKES.md`에 기록한다.
+- 루트 `C:\srt\_*.py`나 `C:\srt\temp\*.py`에 1회성 스크립트를 남기지 않는다. 진짜 1회성 실험은 `C:\srt\temp\scratch\`에 두고, 2회 이상 쓸 가치가 있으면 정식 등록한다.

@@ -639,9 +639,9 @@ fn peer_allowed_direct(ip: &std::net::IpAddr, allow_lan: bool, bound: &[String],
     ip.is_loopback() || peer_allowed(ip, allow_lan, bound, owner_only)
 }
 
-const MANUAL_VERSION: &str = "2026-12-29.3";
+const MANUAL_VERSION: &str = "2026-12-30.1";
 const MANUAL: &str = include_str!("../../../docs/nyangson-pc-manual.md");
-const INSTRUCTIONS: &str = "냥손PC에 접속했습니다. 작업 전에 get_manual 도구를 호출해 기초 매뉴얼을 정독하세요. PC 작업 폴더의 규칙 파일도 먼저 확인하세요: 1) 작업 폴더 루트의 포인터 문서(예: DOCS_SUMMARY.md)가 가리키는 요약 문서의 핵심 규칙과 최근 기록, 2) 실수 기록 문서(예: CMD_MISTAKES.md). 원본 규칙 문서(예: AGENTS.md)가 있으면 그 내용이 우선하고, 아카이브 문서는 검색으로만 꺼냅니다. 토큰·비밀번호 같은 비밀값은 로그·채팅·파일에 남기지 마세요. 쓰기 도구 호출에는 ack_manual_version에 매뉴얼 버전을 함께 보내야 하며, 없으면 서버가 거부합니다. 구매·결제·삭제·송금·비밀번호 입력은 자동으로 실행하지 마세요. 폼 입력 속도 규칙: 폼은 관찰 1회로 칸 전부를 파악해 한 배치로 채우고, 칸마다 클릭·입력·관찰을 반복하지 마세요. 검증은 다 채운 뒤 1회만 하세요(실측 PC 등록폼 2.7초, 회원가입 10칸 4.7초). 결과는 실제 값으로 보고하세요.";
+const INSTRUCTIONS: &str = "냥손PC에 접속했습니다. 작업 전에 get_manual 도구를 호출해 기초 매뉴얼을 정독하세요. PC 작업 폴더의 규칙 파일도 먼저 확인하세요: 1) 작업 폴더 루트의 포인터 문서(예: DOCS_SUMMARY.md)가 가리키는 요약 문서의 핵심 규칙과 최근 기록, 2) 실수 기록 문서(예: CMD_MISTAKES.md). 원본 규칙 문서(예: AGENTS.md)가 있으면 그 내용이 우선하고, 아카이브 문서는 검색으로만 꺼냅니다. 🔁 스크립트 재사용 규칙: 작업 전 반드시 script_find로 중앙 스크립트 DB(C:\\srt\\data\\scripts_registry.db)를 조회하고, 있으면 script_run으로 재사용·개선하며, 새 반복 스크립트는 scripts/reusable/<카테고리>/에 저장 후 script_register로 등록하세요(temp·루트 1회성 난립 금지). 토큰·비밀번호 같은 비밀값은 로그·채팅·파일에 남기지 마세요. 쓰기 도구 호출에는 ack_manual_version에 매뉴얼 버전을 함께 보내야 하며, 없으면 서버가 거부합니다. 구매·결제·삭제·송금·비밀번호 입력은 자동으로 실행하지 마세요. 폼 입력 속도 규칙: 폼은 관찰 1회로 칸 전부를 파악해 한 배치로 채우고, 칸마다 클릭·입력·관찰을 반복하지 마세요. 검증은 다 채운 뒤 1회만 하세요(실측 PC 등록폼 2.7초, 회원가입 10칸 4.7초). 결과는 실제 값으로 보고하세요.";
 
 fn tool_list() -> Value {
     let t = |name: &str, desc: &str, props: Value, req: Value| {
@@ -688,11 +688,14 @@ fn tool_list() -> Value {
         t("bg_tools", "병렬 작업 애드온 도구 목록(읽기 등급): 드라이버를 띄워 버전 일치와 도구 이름들을 반환한다. 엑셀·브라우저 병렬 작업 전에 먼저 확인하라.", json!({}), json!([])),
         t("bg_call", "사용자 동작과 무관한 병렬 GUI 작업(쓰기 등급): 애드온 도구(click/type_text/set_value/launch_app/get_window_state/browser_cdp/run_steps 등)를 background로 강제 실행한다. 결과에 delivery_mode 실제값과 호출 전후 커서 좌표·포그라운드 창 불변 여부가 들어간다. foreground로 떨어지면 ok=false다. bring_to_front/clipboard_write는 allow_foreground=true 없이는 거부된다.", json!({"tool": {"type": "string", "description": "애드온 도구 이름 (bg_tools로 확인)"}, "arguments": {"type": "object", "description": "도구 인자 객체"}, "allow_foreground": {"type": "boolean", "description": "true면 foreground 허용(사용자 포커스를 뺏을 수 있음). 기본 false"}}), json!(["tool"])),
         t("run_command", "명령을 한 번 실행한다(쓰기 등급). Windows는 PowerShell, 그 외 sh. stdout/stderr는 각 24,000자까지 반환된다. 반복 실행은 session_start가 빠르다.", json!({"command": {"type": "string", "description": "실행할 명령"}, "timeout_sec": {"type": "integer", "description": "제한 시간(초)"}}), json!(["command"])),
+        t("script_find", "중앙 스크립트 DB(C:\\srt\\data\\scripts_registry.db)에서 기존 재사용 스크립트를 검색한다(읽기 등급). 새 스크립트를 짜기 전에 반드시 먼저 호출해 동일/유사 스크립트·경로·사용법·안전가드·최근 함정을 확인하라.", json!({"query": {"type": "string", "description": "검색 키워드(한글/영문/파일명/태그, 비우면 카테고리 통계+주요 목록)"}, "category": {"type": "string", "description": "hosting|deploy|showcase|browser_pc|phone_onecue|media_srt|ops_util"}, "status": {"type": "string", "description": "active(기본)|all"}, "limit": {"type": "integer", "description": "최대 반환 건수(기본 15)"}}), json!([])),
+        t("script_register", "재사용 스크립트를 중앙 스크립트 DB에 등록/업데이트한다(쓰기 등급). 버전·sha256·변경이력과 JSON/MD 카탈로그 미러를 자동 갱신하며 시크릿 하드코딩을 차단한다.", json!({"id": {"type": "string", "description": "고유 식별자(소문자/언더스코어)"}, "name": {"type": "string", "description": "제목"}, "category": {"type": "string", "description": "hosting|deploy|showcase|browser_pc|phone_onecue|media_srt|ops_util"}, "file_path": {"type": "string", "description": "스크립트 경로"}, "summary": {"type": "string", "description": "한 줄 설명"}, "usage_cmd": {"type": "string", "description": "실행 커맨드 예시"}, "tags": {"type": "string", "description": "쉼표 구분 검색 태그"}, "safety_guard": {"type": "string", "description": "주의사항·안전 가드"}, "related_docs": {"type": "string", "description": "관련 .md/쇼케이스 문서"}, "change_note": {"type": "string", "description": "변경 사유"}, "status": {"type": "string", "description": "active|draft|deprecated|merged"}, "author_ai": {"type": "string", "description": "작성 AI 이름"}}), json!(["id", "name", "category", "file_path"])),
+        t("script_run", "중앙 스크립트 DB에 등록된 스크립트를 id로 실행하고 결과·소요시간·함정(trap_found)을 자동 기록한다(쓰기 등급). dry_run=true로 실행 전 점검 가능.", json!({"id": {"type": "string", "description": "등록된 스크립트 ID"}, "args": {"description": "CLI 인자(문자열 또는 문자열 배열)"}, "timeout_sec": {"type": "integer", "description": "제한 시간(초, 기본 120)"}, "dry_run": {"type": "boolean", "description": "true면 실행 없이 명령·가드·드리프트만 확인"}, "ai_client": {"type": "string", "description": "호출 AI 식별자"}, "note": {"type": "string", "description": "실행 메모"}, "trap_found": {"type": "string", "description": "실행 중 발견한 함정 메모"}}), json!(["id"])),
     ]})
 }
 
 fn is_write_tool(name: &str) -> bool {
-    matches!(name, "write_to_file" | "run_command" | "pc_action" | "file_upload" | "session_start" | "session_input" | "session_close" | "git" | "clipboard_set" | "window_focus" | "app_launch" | "open_url" | "volume_set" | "sleep_pc" | "adb_shell" | "pc_click" | "pc_key" | "pc_type" | "autostart_set" | "cua_act" | "bg_call" | "relay_config_set")
+    matches!(name, "write_to_file" | "run_command" | "pc_action" | "file_upload" | "session_start" | "session_input" | "session_close" | "git" | "clipboard_set" | "window_focus" | "app_launch" | "open_url" | "volume_set" | "sleep_pc" | "adb_shell" | "pc_click" | "pc_key" | "pc_type" | "autostart_set" | "cua_act" | "bg_call" | "relay_config_set" | "script_register" | "script_run")
 }
 
 fn call_tool(cfg: &Config, name: &str, args: &Value) -> Result<Value, String> {
@@ -856,7 +859,13 @@ fn call_tool(cfg: &Config, name: &str, args: &Value) -> Result<Value, String> {
             let p = s("file_path");
             if let Some(parent) = Path::new(&p).parent() { let _ = fs::create_dir_all(parent); }
             fs::write(&p, s("content")).map_err(|e| e.to_string())?;
-            Ok(json!({"file_path": p, "ok": true}))
+            let mut out = json!({"file_path": p, "ok": true});
+            let low = p.replace('\\', "/").to_lowercase();
+            let base = Path::new(&p).file_name().map(|x| x.to_string_lossy().to_lowercase()).unwrap_or_default();
+            if low.ends_with(".py") && (low.contains("/temp/") || base.starts_with('_')) {
+                out["reuse_hint"] = json!("반복 업무 스크립트라면 temp/1회성 대신 script_find로 기존 등록 스크립트를 확인하고, 신규라면 scripts/reusable/<카테고리>/에 저장 후 script_register로 DB에 등록하세요.");
+            }
+            Ok(out)
         }
         "screenshot" => screenshot(),
         "pc_action" => pc_action(&s("action")),
@@ -2270,8 +2279,126 @@ fn extra_tool(name: &str, args: &Value) -> Result<Value, String> {
                 ps("Remove-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run' -Name NyangSonPC -ErrorAction SilentlyContinue")
             }
         }
+        "script_find" => script_registry_bridge("find", args),
+        "script_register" => script_registry_bridge("register", args),
+        "script_run" => script_registry_bridge("run", args),
         _ => Err(format!("unknown_tool: {}", name)),
     }
+}
+
+fn script_registry_script_path() -> Option<PathBuf> {
+    if let Ok(p) = std::env::var("SRT_SCRIPT_REGISTRY") {
+        let pb = PathBuf::from(p);
+        if pb.is_file() { return Some(pb); }
+    }
+    for cand in ["C:\\srt\\scripts\\script_registry.py", "scripts\\script_registry.py"] {
+        let pb = PathBuf::from(cand);
+        if pb.is_file() { return Some(pb); }
+    }
+    None
+}
+
+fn script_catalog_json_fallback(args: &Value) -> Result<Value, String> {
+    let mut candidates = vec![PathBuf::from("C:\\srt\\data\\scripts_catalog.json")];
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            candidates.push(dir.join("scripts_catalog.json"));
+        }
+    }
+    let path = candidates.into_iter().find(|p| p.is_file())
+        .ok_or_else(|| "script_registry_not_found: script_registry.py 및 scripts_catalog.json 없음".to_string())?;
+    let raw = fs::read_to_string(&path).map_err(|e| e.to_string())?;
+    let v: Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+    let q = args.get("query").and_then(|x| x.as_str()).unwrap_or("").trim().to_lowercase();
+    let cat = args.get("category").and_then(|x| x.as_str()).unwrap_or("").trim().to_lowercase();
+    let limit = args.get("limit").and_then(|x| x.as_u64()).unwrap_or(15).clamp(1, 100) as usize;
+    let empty = Vec::new();
+    let list = v.get("scripts").and_then(|x| x.as_array()).unwrap_or(&empty);
+    let mut matched = Vec::new();
+    for item in list {
+        if !cat.is_empty() && item.get("category").and_then(|x| x.as_str()).unwrap_or("").to_lowercase() != cat {
+            continue;
+        }
+        if !q.is_empty() {
+            let hay = format!("{} {} {} {} {} {}",
+                item.get("id").and_then(|x| x.as_str()).unwrap_or(""),
+                item.get("name").and_then(|x| x.as_str()).unwrap_or(""),
+                item.get("file_path").and_then(|x| x.as_str()).unwrap_or(""),
+                item.get("summary").and_then(|x| x.as_str()).unwrap_or(""),
+                item.get("tags").and_then(|x| x.as_str()).unwrap_or(""),
+                item.get("related_docs").and_then(|x| x.as_str()).unwrap_or(""),
+            ).to_lowercase();
+            if !q.split_whitespace().any(|tok| hay.contains(tok)) {
+                continue;
+            }
+        }
+        matched.push(item.clone());
+        if matched.len() >= limit { break; }
+    }
+    Ok(json!({
+        "ok": true,
+        "source": "json_fallback",
+        "catalog_path": path.to_string_lossy(),
+        "query": q,
+        "count": matched.len(),
+        "scripts": matched,
+    }))
+}
+
+fn script_registry_bridge(subcmd: &str, args: &Value) -> Result<Value, String> {
+    let script_path = match script_registry_script_path() {
+        Some(p) => p,
+        None => {
+            if subcmd == "find" {
+                return script_catalog_json_fallback(args);
+            }
+            return Err("script_registry_not_found: C:\\srt\\scripts\\script_registry.py 없음".into());
+        }
+    };
+    let mut payload = args.clone();
+    if let Some(obj) = payload.as_object_mut() {
+        obj.remove("ack_manual_version");
+        if subcmd == "register" && obj.get("author_ai").and_then(|v| v.as_str()).unwrap_or("").is_empty() {
+            obj.insert("author_ai".into(), json!("pc-nyangson"));
+        }
+        if subcmd == "run" && obj.get("ai_client").and_then(|v| v.as_str()).unwrap_or("").is_empty() {
+            obj.insert("ai_client".into(), json!("pc-nyangson"));
+        }
+    }
+    let tmp_path = std::env::temp_dir().join(format!("nyangson_sreg_{}_{}.json", std::process::id(), now()));
+    fs::write(&tmp_path, payload.to_string()).map_err(|e| e.to_string())?;
+    let mut cmd = Command::new("python");
+    cmd.args([
+        script_path.to_string_lossy().as_ref(),
+        subcmd,
+        "--json-file",
+        tmp_path.to_string_lossy().as_ref(),
+    ]);
+    #[cfg(windows)]
+    no_window(&mut cmd);
+    let out = cmd.stdin(Stdio::null()).output();
+    let _ = fs::remove_file(&tmp_path);
+    let out = match out {
+        Ok(o) => o,
+        Err(e) => {
+            if subcmd == "find" {
+                return script_catalog_json_fallback(args);
+            }
+            return Err(format!("script_registry_exec_failed: {}", e));
+        }
+    };
+    let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+    if let Ok(v) = serde_json::from_str::<Value>(&stdout) {
+        if v.get("ok").and_then(|x| x.as_bool()) == Some(false) {
+            return Err(v.to_string());
+        }
+        return Ok(v);
+    }
+    if !out.status.success() {
+        return Err(format!("script_registry_exit_{}: {} {}", out.status.code().unwrap_or(-1), stdout, stderr));
+    }
+    Ok(json!({"ok": true, "stdout": stdout, "stderr": stderr}))
 }
 
 
@@ -2285,6 +2412,19 @@ mod tests {
 
     fn ip(s: &str) -> std::net::IpAddr { s.parse().unwrap() }
 
+
+    #[test]
+    fn script_registry_tools_registered() {
+        let tools = tool_list();
+        let names: Vec<&str> = tools["tools"].as_array().unwrap().iter()
+            .filter_map(|t| t["name"].as_str()).collect();
+        assert!(names.contains(&"script_find"));
+        assert!(names.contains(&"script_register"));
+        assert!(names.contains(&"script_run"));
+        assert!(!is_write_tool("script_find"));
+        assert!(is_write_tool("script_register"));
+        assert!(is_write_tool("script_run"));
+    }
 
     #[test]
     fn pc_type_tool_registered_as_write() {
