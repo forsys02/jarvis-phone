@@ -21,6 +21,12 @@
 - "담았어요" 문구가 보일 때만 성공으로 센다. 안 보이면 실패로 보고하고 멈춘다.
 - 좌표는 1080x2400 기준 실측값이며, snapshot bounds로 화면 크기를 읽어 비례 조정한다.
   담기 버튼처럼 노드가 보이는 곳은 좌표가 아니라 노드 bounds 중심을 누른다.
+- 라이브 광고 영상 닫기(--close-live-ad): 영상 가운데 한 번 터치하면
+  커지면서 오른쪽 위에 X가 뜬다. 1초 안에 X를 눌러야 닫힌다.
+  스와이프·길게 누르기는 안 먹는다. 퀀텀6 1080x2340 실측 좌표
+  영상 가운데 (870,1870), X (965,1385). 구조 덤프에 안 잡히므로
+  캡쳐(screenshot)로 확인한다. program_run은 screenshot 단계가
+  금지라 batch로 보낸다. 두 탭은 같은 배치에 넣어 대기 최소화.
 """
 import argparse
 import datetime
@@ -36,6 +42,34 @@ import uuid
 
 PKG = "com.dbs.kurly.m2"
 REF_W, REF_H = 1080, 2400  # 좌표 실측 기준 해상도
+# 라이브 광고 영상 닫기 실측 기준(퀀텀6 1080x2340).
+# 환산: x' = round(x * 화면너비 / 1080), y' = round(y * 화면높이 / 2340)
+LIVE_AD_REF_W, LIVE_AD_REF_H = 1080, 2340
+LIVE_AD_CENTER = (870, 1870)  # 영상 가운데
+LIVE_AD_CLOSE_X = (965, 1385)  # 커진 뒤 오른쪽 위 X
+
+
+def live_ad_xy(x, y, width, height):
+    return {"x": round(x * width / LIVE_AD_REF_W),
+            "y": round(y * height / LIVE_AD_REF_H)}
+
+
+def close_live_ad_steps(width=LIVE_AD_REF_W, height=LIVE_AD_REF_H):
+    """라이브 광고 영상 닫기 원큐(batch) 단계.
+
+    캡쳐로 영상 확인 → 가운데 탭 → 250ms 대기(X 등장) → X 탭 →
+    캡쳐로 닫힘 확인. 탭 스트로크 40ms, 배치 단계 사이 강제 대기가
+    없어 두 탭 간격은 약 0.3초로 1초 제한 안에 든다.
+    스와이프·길게 누르기는 쓰지 않는다(안 먹음 실측).
+    """
+    return [
+        {"action": "screenshot", "payload": {}},
+        {"action": "tap", "payload": live_ad_xy(*LIVE_AD_CENTER, width, height)},
+        {"action": "wait", "payload": {"ms": 250}},
+        {"action": "tap", "payload": live_ad_xy(*LIVE_AD_CLOSE_X, width, height)},
+        {"action": "wait", "payload": {"ms": 800}},
+        {"action": "screenshot", "payload": {}},
+    ]
 DANGER_LABELS = ("결제하기", "주문하기", "구매하기", "바로구매")
 
 
@@ -294,10 +328,29 @@ def main():
     p.add_argument("--no-resume-auto", action="store_true",
                    help="중간진입 자동 합류 끄기")
     p.add_argument("--start-at-step", help="명시 중간진입 step_id/번호")
+    p.add_argument("--close-live-ad", action="store_true",
+                   help="라이브 광고 영상 닫기 batch 출력/실행")
+    p.add_argument("--screen-width", type=int, default=LIVE_AD_REF_W,
+                   help="화면 너비(기본 1080, 좌표 비례 환산)")
+    p.add_argument("--screen-height", type=int, default=LIVE_AD_REF_H,
+                   help="화면 높이(기본 2340, 좌표 비례 환산)")
     p.add_argument("--practice", action="store_true",
                    help="검색 결과까지만(담지 않음), expect program 출력")
     a = p.parse_args()
     terms = ([a.query] if a.query else []) + a.terms
+    if a.close_live_ad:
+        steps = close_live_ad_steps(a.screen_width, a.screen_height)
+        if a.dry_run or not a.pair_file:
+            print(json.dumps({"action": "batch", "target_package": PKG,
+                              "payload": {"steps": steps, "observe": "none"},
+                              "note": "캡쳐 확인→가운데 탭→250ms→X 탭(1초 안)"
+                                      "→캡쳐로 닫힘 확인"},
+                             ensure_ascii=False, indent=2))
+            return 0
+        single_flight()
+        kurly = Kurly(Relay(a.relay_url, a.pair_file))
+        kurly.batch("close_live_ad", steps)
+        return 0
     if not terms:
         p.error("검색어를 인자로 넣어주세요")
     if a.qty < 1:
