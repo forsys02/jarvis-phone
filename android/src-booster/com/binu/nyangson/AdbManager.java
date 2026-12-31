@@ -38,7 +38,11 @@ import io.github.muntashirakon.adb.android.AdbMdns;
  * 셸은 화이트리스트 명령만 허용하고 셸 메타문자는 거부한다.
  */
 final class AdbManager extends AbsAdbConnectionManager {
-    private static final String KEY_ALIAS = "nyangson_adb";
+    // v2: v1 키는 RSA-PSS 서명 패딩이 없어 TLS 1.3 핸드셰이크에서
+    // "SSL RSA internal error"로 페어링이 실패했다(2026-12-31 실측).
+    // 페어링 성공 전이라 옛 키를 버리고 새 별칭으로 다시 만든다.
+    private static final String KEY_ALIAS = "nyangson_adb_v2";
+    private static final String OLD_KEY_ALIAS = "nyangson_adb";
     private static final int MAX_OUTPUT = 8000;
     private static AdbManager instance;
 
@@ -66,11 +70,15 @@ final class AdbManager extends AbsAdbConnectionManager {
         try {
             KeyStore ks = KeyStore.getInstance("AndroidKeyStore");
             ks.load(null);
+            if (ks.containsAlias(OLD_KEY_ALIAS)) {
+                try { ks.deleteEntry(OLD_KEY_ALIAS); } catch (Exception ignored) {}
+            }
             KeyStore.Entry entry = ks.getEntry(KEY_ALIAS, null);
             if (entry instanceof KeyStore.PrivateKeyEntry) {
                 return (KeyStore.PrivateKeyEntry) entry;
             }
             Calendar start = Calendar.getInstance();
+            start.add(Calendar.DAY_OF_YEAR, -1);
             Calendar end = Calendar.getInstance();
             end.add(Calendar.YEAR, 30);
             KeyPairGenerator gen = KeyPairGenerator.getInstance(
@@ -80,9 +88,14 @@ final class AdbManager extends AbsAdbConnectionManager {
                             | KeyProperties.PURPOSE_ENCRYPT
                             | KeyProperties.PURPOSE_DECRYPT)
                     .setKeySize(2048)
-                    .setDigests(KeyProperties.DIGEST_SHA256, KeyProperties.DIGEST_SHA512)
-                    .setSignaturePaddings(KeyProperties.SIGNATURE_PADDING_RSA_PKCS1)
-                    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_RSA_PKCS1)
+                    .setDigests(KeyProperties.DIGEST_SHA1, KeyProperties.DIGEST_SHA256,
+                            KeyProperties.DIGEST_SHA384, KeyProperties.DIGEST_SHA512)
+                    // TLS 1.3은 RSA-PSS 서명을 요구한다. PKCS1만 허용하면
+                    // Conscrypt가 내부 오류로 핸드셰이크를 끊는다.
+                    .setSignaturePaddings(KeyProperties.SIGNATURE_PADDING_RSA_PKCS1,
+                            KeyProperties.SIGNATURE_PADDING_RSA_PSS)
+                    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_RSA_PKCS1,
+                            KeyProperties.ENCRYPTION_PADDING_RSA_OAEP)
                     .setCertificateSubject(new X500Principal("CN=nyangson"))
                     .setCertificateSerialNumber(BigInteger.ONE)
                     .setCertificateNotBefore(start.getTime())
