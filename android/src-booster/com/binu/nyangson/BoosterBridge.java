@@ -51,7 +51,7 @@ final class BoosterBridge {
                 return Booster.openScreen(ctx, step.optString("screen", ""));
             case "adb_pair":
                 Booster.requireConsent(ctx, action);
-                return AdbManager.get(ctx).pairWithCode(step.optString("code", ""));
+                return AdbManager.get(ctx).pairWithCode(step.optString("code", ""), step.optInt("pairing_port", -1));
             case "adb_connect":
                 Booster.requireConsent(ctx, action);
                 return AdbManager.get(ctx).connectInternal();

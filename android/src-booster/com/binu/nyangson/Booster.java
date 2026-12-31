@@ -101,6 +101,7 @@ final class Booster {
         o.put("adb_paired", adbPaired(ctx));
         o.put("adb_connected", AdbManager.connectedNow());
         o.put("boot_recover", bootRecover(ctx));
+        o.put("pair_stage", Config.prefs(ctx).getString("booster_pair_stage", ""));
 
         JSONObject ts = new JSONObject();
         String version = packageVersion(ctx, TAILSCALE_PKG);

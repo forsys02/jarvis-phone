@@ -258,19 +258,55 @@ final class AdbManager extends AbsAdbConnectionManager {
      * 코드는 이 호출 안에서만 쓰고 저장·로그하지 않는다.
      */
     JSONObject pairWithCode(String code) throws Exception {
+        return pairWithCode(code, -1);
+    }
+
+    private void pairStage(String stage) {
+        Config.prefs(ctx).edit().putString("booster_pair_stage", stage)
+                .putLong("booster_pair_stage_at", System.currentTimeMillis()).apply();
+    }
+
+    JSONObject pairWithCode(String code, int portHint) throws Exception {
         if (code == null || !code.trim().matches("\\d{6}")) {
             throw new IllegalArgumentException("pair_code_must_be_6_digits");
         }
         if (Build.VERSION.SDK_INT < 30) {
             throw new IllegalStateException("wireless_debugging_needs_android11");
         }
-        int port = discoverPort(AdbMdns.SERVICE_TYPE_TLS_PAIRING, 15_000);
+        pairStage("discover_start");
+        int port = portHint > 0 ? portHint
+                : discoverPort(AdbMdns.SERVICE_TYPE_TLS_PAIRING, 15_000);
+        pairStage("discover_done_port_" + port);
         if (port < 0) {
             throw new IllegalStateException("pairing_port_not_found: "
                     + "무선 디버깅이 켜져 있고 \"페어링 코드로 기기 페어링\" "
                     + "다이얼로그가 열려 있는지 확인하세요");
         }
-        boolean paired = pair("127.0.0.1", port, code.trim());
+        pairStage("pair_start");
+        // pair()가 매달리면 작업 스레드 전체가 막힌다(2026-12-31 실측
+        // 121초 타임아웃). 별도 스레드+35초 상한으로 끊어 보고한다.
+        final boolean[] pairResult = new boolean[1];
+        final Exception[] pairError = new Exception[1];
+        Thread pairThread = new Thread(() -> {
+            try {
+                pairResult[0] = pair("127.0.0.1", port, code.trim());
+            } catch (Exception e) {
+                pairError[0] = e;
+            }
+        }, "nyangson-adb-pair");
+        pairThread.setDaemon(true);
+        pairThread.start();
+        pairThread.join(35_000);
+        if (pairThread.isAlive()) {
+            pairStage("pair_timeout_35s");
+            throw new IllegalStateException("adb_pair_timeout_35s_port_" + port);
+        }
+        if (pairError[0] != null) {
+            pairStage("pair_error");
+            throw pairError[0];
+        }
+        boolean paired = pairResult[0];
+        pairStage("pair_done_" + paired);
         if (!paired) throw new IllegalStateException("adb_pair_failed");
         Booster.setAdbPaired(ctx, true);
         JSONObject o = new JSONObject();
