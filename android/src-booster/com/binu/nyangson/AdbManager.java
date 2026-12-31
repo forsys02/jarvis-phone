@@ -47,12 +47,28 @@ final class AdbManager extends AbsAdbConnectionManager {
     private static AdbManager instance;
 
     private final Context ctx;
+    // 자동 켜기(2026-12-31 사용자 결정): 안 쓸 때는 adbd(무선 디버깅)를
+    // 꺼두고, ADB 작업이 들어올 때만 켜서 붙고, 유휴 IDLE_OFF_MS 뒤 끈다.
+    // 우리가 켠 경우에만 끈다 — 사람이 켜둔 상태는 건드리지 않는다.
+    private static final long IDLE_OFF_MS = 120_000;
+    private final android.os.Handler idleHandler =
+            new android.os.Handler(android.os.Looper.getMainLooper());
+    private volatile boolean autoTurnedOn;
+    private volatile long lastUseAt;
+    private final Runnable idleOff;
 
     private AdbManager(Context ctx) {
         this.ctx = ctx.getApplicationContext();
         setHostAddress("127.0.0.1");
         setApi(Build.VERSION.SDK_INT);
         setTimeout(10, TimeUnit.SECONDS);
+        idleOff = () -> {
+            if (System.currentTimeMillis() - lastUseAt < IDLE_OFF_MS) return;
+            if (!autoTurnedOn) return;
+            autoTurnedOn = false;
+            disconnectQuietly();
+            try { Booster.wirelessDebug(this.ctx, false); } catch (Exception ignored) {}
+        };
     }
 
     static synchronized AdbManager get(Context ctx) {
@@ -179,6 +195,29 @@ final class AdbManager extends AbsAdbConnectionManager {
                     + e.getMessage());
         }
         return o;
+    }
+
+    /**
+     * ADB 작업 진입점: 페어링 안 됐으면 사람 게이트로 보고하고,
+     * 무선 디버깅이 꺼져 있으면 켜서 붙을 준비를 한다.
+     * 최초 페어링을 대신하지 않는다.
+     */
+    synchronized void ensureAwake() throws Exception {
+        lastUseAt = System.currentTimeMillis();
+        idleHandler.removeCallbacks(idleOff);
+        idleHandler.postDelayed(idleOff, IDLE_OFF_MS);
+        if (isConnected()) return;
+        if (!Booster.adbPaired(ctx)) {
+            throw new IllegalStateException("adb_not_paired_human_gate: "
+                    + "최초 페어링은 사람이 직접 해야 합니다");
+        }
+        boolean on = Settings.Global.getInt(ctx.getContentResolver(),
+                "adb_wifi_enabled", 0) == 1;
+        if (!on) {
+            Booster.wirelessDebug(ctx, true);
+            autoTurnedOn = true;
+            Thread.sleep(2000);
+        }
     }
 
     JSONObject connectInternal() throws Exception {
@@ -348,7 +387,7 @@ final class AdbManager extends AbsAdbConnectionManager {
      * 원래 목록으로 복원하고 실패로 보고한다.
      */
     JSONObject ensureAccessibilityEnabled() throws Exception {
-        if (!isConnected()) connectInternal();
+        ensureAwake(); if (!isConnected()) connectInternal();
         String mine = "com.binu.nyangson/com.binu.nyangson.HandService";
         String before = shellRaw(
                 "settings get secure enabled_accessibility_services").trim();
@@ -395,7 +434,7 @@ final class AdbManager extends AbsAdbConnectionManager {
             throw new SecurityException("adb_shell_not_allowed: " + command);
         }
         gateInputCommand(command.trim());
-        if (!isConnected()) connectInternal();
+        ensureAwake(); if (!isConnected()) connectInternal();
         String out = shellRaw(command.trim());
         JSONObject o = new JSONObject();
         o.put("ok", true);
@@ -422,7 +461,7 @@ final class AdbManager extends AbsAdbConnectionManager {
                         + commands.optString(i, ""));
             }
         }
-        if (!isConnected()) connectInternal();
+        ensureAwake(); if (!isConnected()) connectInternal();
         long t0 = System.currentTimeMillis();
         JSONArray steps = new JSONArray();
         for (int i = 0; i < commands.length(); i++) {
@@ -442,6 +481,8 @@ final class AdbManager extends AbsAdbConnectionManager {
         o.put("steps", steps);
         o.put("step_count", steps.length());
         o.put("total_elapsed_ms", System.currentTimeMillis() - t0);
+        o.put("adbd_auto_on", autoTurnedOn);
+        o.put("adbd_idle_off_seconds", IDLE_OFF_MS / 1000);
         return o;
     }
 
@@ -473,7 +514,7 @@ final class AdbManager extends AbsAdbConnectionManager {
             o.put("already_granted", true);
             return o;
         }
-        if (!isConnected()) connectInternal();
+        ensureAwake(); if (!isConnected()) connectInternal();
         shellRaw("pm grant com.binu.nyangson "
                 + "android.permission.WRITE_SECURE_SETTINGS");
         boolean granted = ctx.checkSelfPermission(
