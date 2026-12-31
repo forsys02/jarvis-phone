@@ -55,6 +55,9 @@ final class BoosterBridge {
             case "adb_connect":
                 Booster.requireConsent(ctx, action);
                 return AdbManager.get(ctx).connectInternal();
+            case "adb_batch":
+                Booster.requireConsent(ctx, action);
+                return AdbManager.get(ctx).batch(step.optJSONArray("commands"));
             case "adb_shell":
                 Booster.requireConsent(ctx, action);
                 return AdbManager.get(ctx).shell(step.optString("command", ""));

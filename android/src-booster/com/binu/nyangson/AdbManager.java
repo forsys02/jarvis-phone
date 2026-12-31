@@ -7,6 +7,7 @@ import android.provider.Settings;
 import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyProperties;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
@@ -391,6 +392,46 @@ final class AdbManager extends AbsAdbConnectionManager {
         return o;
     }
 
+
+    /**
+     * 원큐 배치: 화이트리스트 명령 묶음을 폰 안에서 한 번에 실행한다.
+     * 릴레이 왕복이 단계마다 끼지 않아 ADB 스크립트 속도를 그대로 쓴다.
+     * 각 명령은 shell()과 같은 화이트리스트·입력 게이트를 거치고,
+     * 하나라도 거부/실패하면 그 지점에서 멈춘다(거짓 성공 금지).
+     */
+    JSONObject batch(JSONArray commands) throws Exception {
+        if (commands == null || commands.length() == 0 || commands.length() > 50) {
+            throw new IllegalArgumentException("adb_batch_commands_1_to_50");
+        }
+        for (int i = 0; i < commands.length(); i++) {
+            if (!shellAllowed(commands.optString(i, ""))) {
+                throw new SecurityException("adb_shell_not_allowed: "
+                        + commands.optString(i, ""));
+            }
+        }
+        if (!isConnected()) connectInternal();
+        long t0 = System.currentTimeMillis();
+        JSONArray steps = new JSONArray();
+        for (int i = 0; i < commands.length(); i++) {
+            String cmd = commands.optString(i, "").trim();
+            long s0 = System.currentTimeMillis();
+            gateInputCommand(cmd);
+            String out = shellRaw(cmd);
+            JSONObject st = new JSONObject();
+            st.put("command", cmd);
+            st.put("elapsed_ms", System.currentTimeMillis() - s0);
+            st.put("output", out.length() > MAX_OUTPUT
+                    ? out.substring(0, MAX_OUTPUT) + "\n…(잘림)" : out);
+            steps.put(st);
+        }
+        JSONObject o = new JSONObject();
+        o.put("ok", true);
+        o.put("steps", steps);
+        o.put("step_count", steps.length());
+        o.put("total_elapsed_ms", System.currentTimeMillis() - t0);
+        return o;
+    }
+
     private String shellRaw(String command) throws Exception {
         AdbStream stream = openStream("shell:" + command);
         try {
@@ -436,6 +477,79 @@ final class AdbManager extends AbsAdbConnectionManager {
         return o;
     }
 
+
+    /**
+     * 재부팅 후 자동 재페어링. 최초 페어링 자동화는 금지다 — 사람이
+     * 한 번 페어링한 기기(booster_adb_paired=true)에서만, 화면 잠금
+     * 해제 상태이고 냥손 접근성이 살아 있을 때만 실행한다. 시도와
+     * 결과는 prefs에 기록하고 알림으로 보고한다. 코드는 저장하지 않는다.
+     */
+    boolean autoRepairAfterBoot() {
+        String result;
+        try {
+            if (!Booster.adbPaired(ctx)) return false;
+            android.app.KeyguardManager km = ctx.getSystemService(
+                    android.app.KeyguardManager.class);
+            if (km != null && km.isKeyguardLocked()) {
+                recordRepair("locked_skip");
+                return false;
+            }
+            HandService hand = HandService.instance;
+            if (hand == null) {
+                recordRepair("accessibility_dead_skip");
+                return false;
+            }
+            Booster.openScreen(ctx, "wireless_debug");
+            Thread.sleep(2500);
+            // 무선 디버깅 토글/페어링 항목을 접근성 텍스트로 찾는다.
+            String[] labels = {"페어링 코드로 기기 페어링",
+                    "Pair device with pairing code", "무선 디버깅",
+                    "Wireless debugging"};
+            boolean opened = false;
+            for (String label : labels) {
+                try {
+                    hand.tapText(label, false);
+                    opened = true;
+                    Thread.sleep(2000);
+                    break;
+                } catch (Exception ignored) {}
+            }
+            if (!opened) {
+                recordRepair("pairing_screen_not_found");
+                return false;
+            }
+            String code = null;
+            for (int i = 0; i < 10 && code == null; i++) {
+                JSONObject snap = hand.snapshot("compact", 200);
+                java.util.regex.Matcher m = java.util.regex.Pattern
+                        .compile("\\b(\\d{6})\\b")
+                        .matcher(snap.toString());
+                if (m.find()) code = m.group(1);
+                else Thread.sleep(1000);
+            }
+            if (code == null) {
+                recordRepair("pairing_code_not_found");
+                return false;
+            }
+            pairWithCode(code);
+            result = isConnected() ? "repaired_connected" : "paired_not_connected";
+            recordRepair(result);
+            Booster.notifyResult(ctx, "냥손 내장 ADB 자가 복구",
+                    "재부팅 후 자동 재페어링 결과: " + result);
+            return isConnected();
+        } catch (Exception e) {
+            recordRepair("failed: " + e.getMessage());
+            return false;
+        }
+    }
+
+    private void recordRepair(String result) {
+        Config.prefs(ctx).edit()
+                .putString("booster_last_repair_result", result)
+                .putLong("booster_last_repair_at", System.currentTimeMillis())
+                .apply();
+    }
+
     /**
      * 재부팅 복구: 권한이 있으면 무선 디버깅을 스스로 다시 켜고 재접속한다.
      * Wi-Fi 연결보다 먼저 시도하면 실패하므로 호출 쪽이 재시도한다.
@@ -450,7 +564,14 @@ final class AdbManager extends AbsAdbConnectionManager {
                         "adb_wifi_enabled", 1);
                 Thread.sleep(2000);
             }
-            connectInternal();
+            try {
+                connectInternal();
+            } catch (Exception connectFailed) {
+                // 재부팅 재페어링 자동(2026-12-31 사용자 결정): 최초
+                // 페어링을 사람이 마친 기기(adb_paired)만, 잠금 해제+
+                // 접근성 생존 조건에서 코드 화면을 열어 자동 입력한다.
+                if (!autoRepairAfterBoot()) throw connectFailed;
+            }
             if (isConnected()) {
                 // 재부팅으로 접근성이 꺼졌으면 자기 항목만 병합해 되켠다.
                 try {

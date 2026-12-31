@@ -529,6 +529,21 @@ final class JobExecutor {
             case "tailscale_on": case "tailscale_off":
                 step.put("action", action);
                 break;
+            case "adb_batch": {
+                org.json.JSONArray cmds = payload.optJSONArray("commands");
+                if (cmds == null || cmds.length() == 0 || cmds.length() > 50) {
+                    throw new IllegalArgumentException("adb_batch_commands_1_to_50");
+                }
+                for (int i = 0; i < cmds.length(); i++) {
+                    if (!BoosterBridge.shellAllowed(cmds.optString(i, ""))) {
+                        throw new SecurityException("adb_shell_not_allowed: "
+                                + cmds.optString(i, ""));
+                    }
+                }
+                step.put("action", action);
+                step.put("commands", cmds);
+                break;
+            }
             case "adb_shell": {
                 String command = payload.optString("command", "").trim();
                 if (!BoosterBridge.shellAllowed(command)) {
@@ -1486,7 +1501,7 @@ final class JobExecutor {
             case "media_volume_up": case "media_volume_down":
             case "media_volume_mute": case "media_shuffle_all":
             case "booster_status": case "booster_open": case "adb_pair":
-            case "adb_connect": case "adb_shell": case "adb_grant_self":
+            case "adb_connect": case "adb_shell": case "adb_batch": case "adb_grant_self":
             case "wireless_debug_on": case "wireless_debug_off":
             case "tailscale_on": case "tailscale_off":
             case "file_list": case "file_read": case "file_write":

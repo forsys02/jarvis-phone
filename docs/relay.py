@@ -142,7 +142,7 @@ class _NoRedirect(HTTPRedirectHandler):
 PC_QUEUE = []
 PC_RESULTS = {}
 PC_LAST_SEEN = [0]
-VERSION = "0.10.91"
+VERSION = "0.10.92"
 BLUEPRINT_VERSION = "0.10.80"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
 SPACE_VERSION = BLUEPRINT_VERSION  # 같은 값의 별칭
 PROTOCOL_VERSION = "1.0"  # APK-릴레이 규약. 메이저가 다르면 호환 불가
@@ -1119,7 +1119,7 @@ ALLOWED_ACTIONS = {"snapshot", "tap", "type", "search", "tap_best", "pick_and_ta
                    "routine_set_enabled", "routine_run", "program_run",
                    # page2 고급 부스터 (필요한 사람만, 앱 허용 게이트)
                    "booster_status", "booster_open", "adb_pair", "adb_connect",
-                   "adb_shell", "adb_grant_self", "wireless_debug_on",
+                   "adb_shell", "adb_batch", "adb_grant_self", "wireless_debug_on",
                    "wireless_debug_off", "tailscale_on", "tailscale_off"}
 # ALLOWED_ACTIONS는 릴레이가 아는 액션 카탈로그이지 통과 게이트가 아니다.
 # 폰(APK)에 새 액션이 먼저 들어가도 릴레이 업데이트를 기다리지 않게,
@@ -1302,6 +1302,8 @@ CAPABILITIES = {
         "adb_pair": {"payload": {"code": "사용자가 설정 다이얼로그에서 본 6자리"},
                      "note": "mDNS로 페어링 포트 자동 발견, 코드는 저장 안 함. snapshot으로 코드를 읽어 자동 페어링하지 않는다(본인 존재 증명). 페어링 직후 접속+자기 권한 부여 시도"},
         "adb_connect": {"note": "127.0.0.1 자기 adbd에만 접속. 외부 주소 연결 없음"},
+        "adb_batch": {"payload": {"commands": ["화이트리스트 명령 1~50개"]},
+                      "note": "원큐 배치: 폰 안에서 한 번에 실행, 단계별 elapsed_ms+총 소요 반환. ADB=빠른 실행, 접근성=구조 판단"},
         "adb_shell": {"payload": {"command": "화이트리스트만: id, getprop, settings get, adb_wifi_enabled/접근성 복구 put, 자기 pm grant, input tap/swipe/keyevent 숫자, dumpsys accessibility, cmd package list packages"},
                       "note": "셸 메타문자·임의 명령 거부, 출력 8000자 절단"},
         "adb_grant_self": {"note": "WRITE_SECURE_SETTINGS 자기 부여. 샤오미는 USB 디버깅(보안 설정) 추가 토글 필요할 수 있음"},
@@ -1319,7 +1321,7 @@ CAPABILITIES = {
 ROUTINE_STEP_ACTIONS = (ALLOWED_ACTIONS - {"batch", "routine_create", "routine_list",
                         "routine_delete", "routine_set_enabled", "routine_run",
                         # page2 페어링/셸/화면 이동은 예약 실행하지 않는다.
-                        "adb_pair", "adb_shell", "adb_grant_self",
+                        "adb_pair", "adb_shell", "adb_batch", "adb_grant_self",
                         "booster_open",
                         # 파일 액션은 예약 실행하지 않는다(반복 유출/변경 방지).
                         "file_list", "file_read", "file_write", "file_mkdir",
@@ -3132,6 +3134,13 @@ class Relay:
         elif action == "adb_shell":
             if not cls._adb_shell_allowed(str(payload.get("command", ""))):
                 return "adb_shell_not_allowed"
+        elif action == "adb_batch":
+            cmds = payload.get("commands")
+            if not isinstance(cmds, list) or not 1 <= len(cmds) <= 50:
+                return "adb_batch_commands_1_to_50"
+            for c in cmds:
+                if not cls._adb_shell_allowed(str(c)):
+                    return "adb_shell_not_allowed"
         elif action in ("file_list", "file_read", "file_write", "file_mkdir",
                         "file_rename", "file_delete", "file_stat"):
             return cls._file_check(action, payload)
