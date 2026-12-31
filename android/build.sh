@@ -99,6 +99,11 @@ SPAKE2_SHA="8798fb6c04b5d53a6307ed9481e9afe563227abd4e8b9e917c8514fa850071bb"
 # BouncyCastle bcprov 1.81: libadb가 쓰는 AES-GCM/HKDF/SHA256/Base64 부분만 추린다.
 BCPROV_URL="https://repo1.maven.org/maven2/org/bouncycastle/bcprov-jdk15to18/1.81/bcprov-jdk15to18-1.81.jar"
 BCPROV_SHA="0ef9c4d9536719aaa1c92a7c694d87981fa9d4d64dd9479cc322a08aebbc651e"
+# Conscrypt 2.5.2: 플랫폼 숨은 com.android.org.conscrypt의
+# exportKeyingMaterial가 막혀 페어링 실패(2026-12-31 실측).
+# 공개 org.conscrypt를 번들하면 libadb가 이쪽을 쓴다.
+CONSCRYPT_URL="https://repo1.maven.org/maven2/org/conscrypt/conscrypt-android/2.5.2/conscrypt-android-2.5.2.aar"
+CONSCRYPT_SHA="42d18979caf53f5ef68548c76d4c98b41adb910a32ad9448133f9c5b20bd65a3"
 
 prepare_booster_deps() {
   fetch_dep() {  # $1=url $2=sha256 $3=dest
@@ -118,9 +123,11 @@ prepare_booster_deps() {
   fetch_dep "$LIBADB_URL" "$LIBADB_SHA" "$DEPS/libadb-android-3.1.1.aar"
   fetch_dep "$SPAKE2_URL" "$SPAKE2_SHA" "$DEPS/spake2-android-2.2.1.aar"
   fetch_dep "$BCPROV_URL" "$BCPROV_SHA" "$DEPS/bcprov-jdk15to18-1.81.jar"
-  rm -rf build/deps && mkdir -p build/deps/libadb build/deps/spake2 build/deps/bcmin
+  fetch_dep "$CONSCRYPT_URL" "$CONSCRYPT_SHA" "$DEPS/conscrypt-android-2.5.2.aar"
+  rm -rf build/deps && mkdir -p build/deps/libadb build/deps/spake2 build/deps/bcmin build/deps/conscrypt
   (cd build/deps/libadb && "$JAVA_HOME/bin/jar" xf "$DEPS/libadb-android-3.1.1.aar" classes.jar)
   (cd build/deps/spake2 && "$JAVA_HOME/bin/jar" xf "$DEPS/spake2-android-2.2.1.aar" classes.jar jni)
+  (cd build/deps/conscrypt && "$JAVA_HOME/bin/jar" xf "$DEPS/conscrypt-android-2.5.2.aar" classes.jar jni)
   # BouncyCastle 최소 부분만: AES-GCM/HKDF/SHA256/Base64 실행 경로 클래스.
   (cd build/deps/bcmin && "$JAVA_HOME/bin/jar" xf "$DEPS/bcprov-jdk15to18-1.81.jar" \
     org/bouncycastle/crypto/BlockCipher.class \
@@ -266,7 +273,7 @@ echo "[3/6] d8"
 if [ "$FLAVOR" = "booster" ]; then
   "$BT/d8" --lib "$ANDROID_JAR" --min-api 26 --output build/dex \
     $(find build/classes -name '*.class') \
-    build/deps/libadb/classes.jar build/deps/spake2/classes.jar build/deps/bcmin.jar
+    build/deps/libadb/classes.jar build/deps/spake2/classes.jar build/deps/bcmin.jar build/deps/conscrypt/classes.jar
 else
   "$BT/d8" --lib "$ANDROID_JAR" --min-api 26 --output build/dex \
     $(find build/classes -name '*.class')
@@ -278,6 +285,7 @@ done
 if [ "$FLAVOR" = "booster" ] && [ -d build/deps/spake2/jni ]; then
   rm -rf build/native && mkdir -p build/native/lib
   cp -r build/deps/spake2/jni/* build/native/lib/
+  cp -r build/deps/conscrypt/jni/* build/native/lib/
   (cd build/native && "$JAVA_HOME/bin/jar" uf ../unsigned.apk lib)
 fi
 
