@@ -18,14 +18,14 @@ raw 링크로 내려받아 `catalog.json`의 sha256과 대조한 뒤 쓴다. 없
 | `dcinside` | 디시인사이드 원큐 | 구름이 | [raw](https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/dcinside.py) · [보기](https://github.com/forsys02/jarvis-phone/blob/main/scripts/dcinside.py) | `92465d6f9d69004b…` |
 | `diagnose` | 냥손 진단 보고 | 구름이 | [raw](https://raw.githubusercontent.com/forsys02/jarvis-phone/main/tools/diagnose.py) · [보기](https://github.com/forsys02/jarvis-phone/blob/main/tools/diagnose.py) | `70c27ec097d00f6e…` |
 | `hiby` | HiBy Music 원큐 | 구름이 | [raw](https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/hiby.py) · [보기](https://github.com/forsys02/jarvis-phone/blob/main/scripts/hiby.py) | `2df44436a7fe83f1…` |
-| `hometax` | 홈택스 원큐 | 구름이 | [raw](https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/hometax.py) · [보기](https://github.com/forsys02/jarvis-phone/blob/main/scripts/hometax.py) | `9a618ec039ab95cb…` |
+| `hometax` | 홈택스 원큐 | 구름이 | [raw](https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/hometax.py) · [보기](https://github.com/forsys02/jarvis-phone/blob/main/scripts/hometax.py) | `6b03ebc04c6b66c5…` |
 | `hometax-tax-invoice-template` | 홈택스 전자세금계산서 연습 템플릿 | 구름이 | [raw](https://raw.githubusercontent.com/forsys02/jarvis-phone/main/examples/hometax-tax-invoice-template.py) · [보기](https://github.com/forsys02/jarvis-phone/blob/main/examples/hometax-tax-invoice-template.py) | `852844814a59f655…` |
 | `install` | 냥손 소스 복제 설치 | 구름이 | [raw](https://raw.githubusercontent.com/forsys02/jarvis-phone/main/tools/install.py) · [보기](https://github.com/forsys02/jarvis-phone/blob/main/tools/install.py) | `973605cc8a32e775…` |
 | `jetaudio` | jetAudio 원큐 | 구름이 | [raw](https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/jetaudio.py) · [보기](https://github.com/forsys02/jarvis-phone/blob/main/scripts/jetaudio.py) | `65a6863a3941c56c…` |
 | `kakao_notify` | 카카오톡 자기계정 알림/요약/끝말잇기 | 구름이 | [raw](https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/kakao_notify.py) · [보기](https://github.com/forsys02/jarvis-phone/blob/main/scripts/kakao_notify.py) | `921a7e016f96d061…` |
 | `kakaotalk` | 카카오톡 원큐 | 구름이 | [raw](https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/kakaotalk.py) · [보기](https://github.com/forsys02/jarvis-phone/blob/main/scripts/kakaotalk.py) | `afa3431711e4634b…` |
 | `korail` | 코레일톡 원큐 | 구름이 | [raw](https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/korail.py) · [보기](https://github.com/forsys02/jarvis-phone/blob/main/scripts/korail.py) | `842a1b4a7bb4f7ee…` |
-| `kurly` | 컬리 일반 장바구니 담기 | 척척이 (구름이 정리) | [raw](https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/kurly.py) · [보기](https://github.com/forsys02/jarvis-phone/blob/main/scripts/kurly.py) | `a2f8865f607b7b4a…` |
+| `kurly` | 컬리 일반 장바구니 담기 | 척척이 (구름이 정리) | [raw](https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/kurly.py) · [보기](https://github.com/forsys02/jarvis-phone/blob/main/scripts/kurly.py) | `4c3c0be5558488ae…` |
 | `muse` | 뮤즈앱 원큐 | 구름이 | [raw](https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/muse.py) · [보기](https://github.com/forsys02/jarvis-phone/blob/main/scripts/muse.py) | `9c0e1671439be447…` |
 | `music` | 음악앱 통합 원큐 | 구름이 | [raw](https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/music.py) · [보기](https://github.com/forsys02/jarvis-phone/blob/main/scripts/music.py) | `33a59779f5f9eb49…` |
 | `mxplayer` | MX Player 원큐 | 구름이 | [raw](https://raw.githubusercontent.com/forsys02/jarvis-phone/main/scripts/mxplayer.py) · [보기](https://github.com/forsys02/jarvis-phone/blob/main/scripts/mxplayer.py) | `9a670efc98ad2a47…` |
@@ -97,3 +97,13 @@ raw 링크로 내려받아 `catalog.json`의 sha256과 대조한 뒤 쓴다. 없
 구매·결제·삭제·송금·비밀번호·인증번호는 어떤 스크립트도 자동 실행하지 않는다.
 자기 값(방 이름·기기·금액·계정)은 실행 시 인자/환경변수로만 넣고 저장소에 커밋하지 않는다.
 카탈로그 해시 검증: `python3 tools/check_scripts_catalog.py`
+
+## 확정 운용 규칙 (2027-01-01)
+
+- 화면 읽기 타임아웃: 화면 읽기가 1분 이내에 끝나지 않으면 실패로 보고하고 멈춘다. 무한 대기·무보고 재시도 금지.
+- ADB 키보드 복원: 폰 자동화 입력은 ADB 키보드를 쓰되, 작업을 최종 마친 경우 원래 키보드(플레이키보드)로 복원하고 전후 입력기 값을 확인해 보고한다.
+- 팝업 닫기: 「x일간 열지 않기/오늘 하루 보지 않기/다시 보지 않기」 옵션이 미체크면 먼저 체크한 뒤 닫는다.
+- 장바구니 테스트 선택 요약: 담기 테스트가 끝나면 담은 항목·수량·장바구니 개수 전후를 요약해 보고한다. 구매·결제·삭제는 하지 않는다.
+- 세금계산서: 공급가액은 부가세 제외 금액으로 입력하고 작성일자를 입력한다. 최종 비밀번호 화면에서 멈추고, 입력 요약(공급가액·부가세·작성일자·영수/청구)을 먼저 알린 뒤 비밀번호는 사람이 직접 입력한다.
+- 설치 완료 기준: 릴레이 페어링 토큰을 저장까지 해야 설치 완료다. 토큰 저장 전에는 완료로 보고하지 않는다.
+- 관제 UI: 설치·활성화는 자동 진행하고, 안 되는 것만 객관식으로 묻는다. 폰 상태·빠른 실행을 앞에 두고 설치 순서는 접힌 토글로 둔다.
