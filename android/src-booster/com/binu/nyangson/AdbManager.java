@@ -449,8 +449,16 @@ final class AdbManager extends AbsAdbConnectionManager {
                 : discoverPort(AdbMdns.SERVICE_TYPE_TLS_CONNECT, 10_000);
         boolean ok;
         if (port > 0) {
-            String host = bindWifiForAdb();
-            try { ok = connect(host, port); } finally { unbindWifiForAdb(); }
+            // adbd는 *:포트에 듣는다. 루프백 직접이 가장 안정적이고,
+            // VPN이 막을 때만 Wi-Fi 바인딩으로 우회한다.
+            try { ok = connect("127.0.0.1", port); }
+            catch (Exception e) { ok = false; }
+            if (!ok || !isConnected()) {
+                disconnectQuietly();
+                String host = bindWifiForAdb();
+                try { ok = connect(host, port); }
+                finally { unbindWifiForAdb(); }
+            }
         } else {
             // 구형 TCP 서비스(_adb._tcp)까지 포함해 라이브러리 자동 발견에 맡긴다.
             ok = autoConnect(ctx, 10_000);
@@ -682,13 +690,16 @@ final class AdbManager extends AbsAdbConnectionManager {
                         + commands.optString(i, ""));
             }
         }
+        pairStage("batch_start");
         ensureAwake(); if (!isConnected()) connectInternal();
+        pairStage("batch_connected");
         long t0 = System.currentTimeMillis();
         JSONArray steps = new JSONArray();
         for (int i = 0; i < commands.length(); i++) {
             String cmd = commands.optString(i, "").trim();
             long s0 = System.currentTimeMillis();
             gateInputCommand(cmd);
+            pairStage("batch_step_" + i);
             String out = shellRawRetry(cmd);
             JSONObject st = new JSONObject();
             st.put("command", cmd);
@@ -724,15 +735,10 @@ final class AdbManager extends AbsAdbConnectionManager {
                     || c.equals("cmd package list packages");
             if (!readOnly) throw e;
             java.io.IOException last = e;
-            for (int attempt = 0; attempt < 3; attempt++) {
+            for (int attempt = 0; attempt < 2; attempt++) {
                 try {
                     disconnectQuietly();
                     Thread.sleep(1000);
-                    if (attempt == 1) {
-                        // 저장 포트가 낡았을 수 있어 mDNS 재발견으로 간다.
-                        Config.prefs(ctx).edit()
-                                .remove("booster_connect_port").apply();
-                    }
                     ensureAwake();
                     connectInternal();
                     return shellRaw(command);
@@ -746,21 +752,33 @@ final class AdbManager extends AbsAdbConnectionManager {
 
     private String shellRaw(String command) throws Exception {
         AdbStream stream = openStream("shell:" + command);
-        try {
-            InputStream in = stream.openInputStream();
-            ByteArrayOutputStream buf = new ByteArrayOutputStream();
-            byte[] chunk = new byte[4096];
-            long deadline = System.currentTimeMillis() + 15_000;
-            int n;
-            while ((n = in.read(chunk)) >= 0) {
-                buf.write(chunk, 0, n);
-                if (buf.size() > MAX_OUTPUT * 2) break;
-                if (System.currentTimeMillis() > deadline) break;
+        // settings get처럼 스트림이 안 닫히는 명령 실측(2026-12-31):
+        // 읽기 스레드+상한으로 끊고, 상한 초과는 실패로 보고한다.
+        final ByteArrayOutputStream buf = new ByteArrayOutputStream();
+        final Exception[] readError = new Exception[1];
+        Thread reader = new Thread(() -> {
+            try {
+                InputStream in = stream.openInputStream();
+                byte[] chunk = new byte[4096];
+                int n;
+                while ((n = in.read(chunk)) >= 0) {
+                    synchronized (buf) { buf.write(chunk, 0, n); }
+                    if (buf.size() > MAX_OUTPUT * 2) break;
+                }
+            } catch (Exception e) {
+                readError[0] = e;
             }
-            return buf.toString("UTF-8");
-        } finally {
-            try { stream.close(); } catch (Exception ignored) {}
+        }, "nyangson-adb-read");
+        reader.setDaemon(true);
+        reader.start();
+        reader.join(10_000);
+        try { stream.close(); } catch (Exception ignored) {}
+        if (reader.isAlive()) {
+            disconnectQuietly();
+            throw new java.io.IOException("adb_shell_timeout_10s: " + command);
         }
+        if (readError[0] != null && buf.size() == 0) throw readError[0];
+        synchronized (buf) { return buf.toString("UTF-8"); }
     }
 
     /** 자기 자신에게 WRITE_SECURE_SETTINGS 부여 (재부팅 복구·접근성 복구용). */
