@@ -242,12 +242,20 @@ final class AdbManager extends AbsAdbConnectionManager {
                 latch.countDown();
             }
         });
-        mdns.start();
-        try {
-            latch.await(timeoutMs, TimeUnit.MILLISECONDS);
-        } finally {
-            mdns.stop();
-        }
+        // NsdManager start/stop이 VPN 환경에서 매달릴 수 있어(2026-12-31
+        // 실측 discover_start에서 정지) 별도 스레드+상한으로 감싼다.
+        Thread mdnsThread = new Thread(() -> {
+            try {
+                mdns.start();
+                latch.await(timeoutMs, TimeUnit.MILLISECONDS);
+            } catch (Exception ignored) {
+            } finally {
+                try { mdns.stop(); } catch (Exception ignored) {}
+            }
+        }, "nyangson-mdns");
+        mdnsThread.setDaemon(true);
+        mdnsThread.start();
+        mdnsThread.join(timeoutMs + 5_000);
         return found.get();
     }
 

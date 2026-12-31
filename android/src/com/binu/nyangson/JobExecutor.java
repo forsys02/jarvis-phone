@@ -522,6 +522,10 @@ final class JobExecutor {
                 }
                 step.put("action", action);
                 step.put("code", code);
+                int pairingPort = payload.optInt("pairing_port", -1);
+                if (pairingPort > 0 && pairingPort < 65536) {
+                    step.put("pairing_port", pairingPort);
+                }
                 break;
             }
             case "adb_connect": case "adb_grant_self":
