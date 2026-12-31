@@ -4,8 +4,6 @@ import android.content.Context;
 import android.content.pm.PackageManager;
 import android.os.Build;
 import android.provider.Settings;
-import android.security.keystore.KeyGenParameterSpec;
-import android.security.keystore.KeyProperties;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -13,17 +11,25 @@ import org.json.JSONObject;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.math.BigInteger;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.security.KeyFactory;
+import java.security.KeyPair;
 import java.security.KeyPairGenerator;
-import java.security.KeyStore;
 import java.security.PrivateKey;
+import java.security.Signature;
 import java.security.cert.Certificate;
-import java.util.Calendar;
+import java.security.cert.CertificateFactory;
+import java.security.spec.PKCS8EncodedKeySpec;
+import java.text.SimpleDateFormat;
+import java.util.Date;
+import java.util.Locale;
+import java.util.TimeZone;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Pattern;
-
-import javax.security.auth.x500.X500Principal;
 
 import io.github.muntashirakon.adb.AbsAdbConnectionManager;
 import io.github.muntashirakon.adb.AdbStream;
@@ -34,15 +40,15 @@ import io.github.muntashirakon.adb.android.AdbMdns;
  *
  * 폰 자기 자신의 무선 디버깅 adbd(127.0.0.1)에만 붙는다. 외부 주소로는 절대
  * 연결하지 않는다 — adbd를 인터넷에 여는 통로가 되면 안 된다.
- * 키는 AndroidKeyStore RSA 2048(개인키 추출 불가), 페어링 코드는 저장하지 않는다.
+ * 키는 소프트웨어 RSA 2048+자체서명 인증서를 앱 전용 저장소에 보관한다.
+ * AndroidKeyStore 추출 불가 키는 libadb TLS 1.3 원시 RSA 연산을 못 해
+ * 페어링이 SSL RSA 내부 오류로 실패했다(2026-12-31 실측, Shizuku 방식).
+ * 페어링 코드는 저장하지 않는다.
  * 셸은 화이트리스트 명령만 허용하고 셸 메타문자는 거부한다.
  */
 final class AdbManager extends AbsAdbConnectionManager {
-    // v2: v1 키는 RSA-PSS 서명 패딩이 없어 TLS 1.3 핸드셰이크에서
-    // "SSL RSA internal error"로 페어링이 실패했다(2026-12-31 실측).
-    // 페어링 성공 전이라 옛 키를 버리고 새 별칭으로 다시 만든다.
-    private static final String KEY_ALIAS = "nyangson_adb_v2";
-    private static final String OLD_KEY_ALIAS = "nyangson_adb";
+    private static final String KEY_FILE = "adb_key.pkcs8";
+    private static final String CERT_FILE = "adb_cert.der";
     private static final int MAX_OUTPUT = 8000;
     private static AdbManager instance;
 
@@ -80,58 +86,143 @@ final class AdbManager extends AbsAdbConnectionManager {
         return instance != null && instance.isConnected();
     }
 
-    // ---- 키 (AndroidKeyStore) ------------------------------------------
+    // ---- 키 (소프트웨어 RSA, 앱 전용 저장소) ---------------------------
 
-    private KeyStore.PrivateKeyEntry keyEntry() {
+    private PrivateKey cachedKey;
+    private Certificate cachedCert;
+
+    private synchronized void loadOrCreateKey() {
+        if (cachedKey != null && cachedCert != null) return;
         try {
-            KeyStore ks = KeyStore.getInstance("AndroidKeyStore");
-            ks.load(null);
-            if (ks.containsAlias(OLD_KEY_ALIAS)) {
-                try { ks.deleteEntry(OLD_KEY_ALIAS); } catch (Exception ignored) {}
+            File keyFile = new File(ctx.getFilesDir(), KEY_FILE);
+            File certFile = new File(ctx.getFilesDir(), CERT_FILE);
+            if (keyFile.isFile() && certFile.isFile()) {
+                byte[] keyBytes = readAll(keyFile);
+                cachedKey = KeyFactory.getInstance("RSA")
+                        .generatePrivate(new PKCS8EncodedKeySpec(keyBytes));
+                try (FileInputStream in = new FileInputStream(certFile)) {
+                    cachedCert = CertificateFactory.getInstance("X.509")
+                            .generateCertificate(in);
+                }
+                return;
             }
-            KeyStore.Entry entry = ks.getEntry(KEY_ALIAS, null);
-            if (entry instanceof KeyStore.PrivateKeyEntry) {
-                return (KeyStore.PrivateKeyEntry) entry;
-            }
-            Calendar start = Calendar.getInstance();
-            start.add(Calendar.DAY_OF_YEAR, -1);
-            Calendar end = Calendar.getInstance();
-            end.add(Calendar.YEAR, 30);
-            KeyPairGenerator gen = KeyPairGenerator.getInstance(
-                    KeyProperties.KEY_ALGORITHM_RSA, "AndroidKeyStore");
-            gen.initialize(new KeyGenParameterSpec.Builder(KEY_ALIAS,
-                    KeyProperties.PURPOSE_SIGN | KeyProperties.PURPOSE_VERIFY
-                            | KeyProperties.PURPOSE_ENCRYPT
-                            | KeyProperties.PURPOSE_DECRYPT)
-                    .setKeySize(2048)
-                    .setDigests(KeyProperties.DIGEST_SHA1, KeyProperties.DIGEST_SHA256,
-                            KeyProperties.DIGEST_SHA384, KeyProperties.DIGEST_SHA512)
-                    // TLS 1.3은 RSA-PSS 서명을 요구한다. PKCS1만 허용하면
-                    // Conscrypt가 내부 오류로 핸드셰이크를 끊는다.
-                    .setSignaturePaddings(KeyProperties.SIGNATURE_PADDING_RSA_PKCS1,
-                            KeyProperties.SIGNATURE_PADDING_RSA_PSS)
-                    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_RSA_PKCS1,
-                            KeyProperties.ENCRYPTION_PADDING_RSA_OAEP)
-                    .setCertificateSubject(new X500Principal("CN=nyangson"))
-                    .setCertificateSerialNumber(BigInteger.ONE)
-                    .setCertificateNotBefore(start.getTime())
-                    .setCertificateNotAfter(end.getTime())
-                    .build());
-            gen.generateKeyPair();
-            return (KeyStore.PrivateKeyEntry) ks.getEntry(KEY_ALIAS, null);
+            KeyPairGenerator gen = KeyPairGenerator.getInstance("RSA");
+            gen.initialize(2048);
+            KeyPair pair = gen.generateKeyPair();
+            byte[] certDer = selfSignedCert(pair);
+            writePrivate(keyFile, pair.getPrivate().getEncoded());
+            writePrivate(certFile, certDer);
+            cachedKey = pair.getPrivate();
+            cachedCert = CertificateFactory.getInstance("X.509")
+                    .generateCertificate(new java.io.ByteArrayInputStream(certDer));
         } catch (Exception e) {
             throw new IllegalStateException("adb_key_failed: " + e.getMessage(), e);
         }
     }
 
+    private static byte[] readAll(File f) throws Exception {
+        try (FileInputStream in = new FileInputStream(f);
+             ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            byte[] buf = new byte[4096];
+            int n;
+            while ((n = in.read(buf)) >= 0) out.write(buf, 0, n);
+            return out.toByteArray();
+        }
+    }
+
+    private static void writePrivate(File f, byte[] data) throws Exception {
+        try (FileOutputStream out = new FileOutputStream(f)) {
+            out.write(data);
+        }
+        // 앱 전용 저장소(filesDir)는 기본 비공개지만 권한을 명시적으로 좁힌다.
+        f.setReadable(false, false);
+        f.setReadable(true, true);
+        f.setWritable(false, false);
+        f.setWritable(true, true);
+    }
+
+    // X.509 v1 자체서명 인증서 DER 직접 생성 (BC 전체를 싣지 않기 위함).
+    private static byte[] selfSignedCert(KeyPair pair) throws Exception {
+        byte[] algId = derSeq(derOidSha256WithRsa(), new byte[]{0x05, 0x00});
+        byte[] name = derSeq(derSet(derSeq(
+                new byte[]{0x06, 0x03, 0x55, 0x04, 0x03}, // OID 2.5.4.3 CN
+                derUtf8("nyangson"))));
+        long now = System.currentTimeMillis();
+        byte[] validity = derSeq(
+                derUtcTime(new Date(now - 86_400_000L)),
+                derUtcTime(new Date(now + 30L * 365 * 86_400_000L)));
+        byte[] tbs = derSeq(
+                derInt(BigInteger.ONE),
+                algId,
+                name,
+                validity,
+                name,
+                pair.getPublic().getEncoded());
+        Signature sig = Signature.getInstance("SHA256withRSA");
+        sig.initSign(pair.getPrivate());
+        sig.update(tbs);
+        byte[] signature = sig.sign();
+        ByteArrayOutputStream bit = new ByteArrayOutputStream();
+        bit.write(0); // unused bits
+        bit.write(signature);
+        return derSeq(tbs, algId, derTlv(0x03, bit.toByteArray()));
+    }
+
+    private static byte[] derOidSha256WithRsa() {
+        // 1.2.840.113549.1.1.11
+        return new byte[]{0x06, 0x09, 0x2A, (byte) 0x86, 0x48, (byte) 0x86,
+                (byte) 0xF7, 0x0D, 0x01, 0x01, 0x0B};
+    }
+
+    private static byte[] derTlv(int tag, byte[] content) throws Exception {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        out.write(tag);
+        int len = content.length;
+        if (len < 128) {
+            out.write(len);
+        } else if (len < 256) {
+            out.write(0x81); out.write(len);
+        } else {
+            out.write(0x82); out.write(len >> 8); out.write(len & 0xFF);
+        }
+        out.write(content);
+        return out.toByteArray();
+    }
+
+    private static byte[] derSeq(byte[]... parts) throws Exception {
+        ByteArrayOutputStream body = new ByteArrayOutputStream();
+        for (byte[] part : parts) body.write(part);
+        return derTlv(0x30, body.toByteArray());
+    }
+
+    private static byte[] derSet(byte[] part) throws Exception {
+        return derTlv(0x31, part);
+    }
+
+    private static byte[] derInt(BigInteger v) throws Exception {
+        return derTlv(0x02, v.toByteArray());
+    }
+
+    private static byte[] derUtf8(String v) throws Exception {
+        return derTlv(0x0C, v.getBytes("UTF-8"));
+    }
+
+    private static byte[] derUtcTime(Date d) throws Exception {
+        SimpleDateFormat fmt = new SimpleDateFormat("yyMMddHHmmss'Z'", Locale.US);
+        fmt.setTimeZone(TimeZone.getTimeZone("UTC"));
+        return derTlv(0x17, fmt.format(d).getBytes("US-ASCII"));
+    }
+
     @Override
     protected PrivateKey getPrivateKey() {
-        return keyEntry().getPrivateKey();
+        loadOrCreateKey();
+        return cachedKey;
     }
 
     @Override
     protected Certificate getCertificate() {
-        return keyEntry().getCertificate();
+        loadOrCreateKey();
+        return cachedCert;
     }
 
     @Override
