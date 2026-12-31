@@ -873,6 +873,165 @@ final class AdbManager extends AbsAdbConnectionManager {
         return null;
     }
 
+
+    // ---- 시트 마감(최소구매수량 분기 포함) -------------------------------
+    // 옵션 시트에서 담기 완료까지 폰 안에서 끝낸다. 수량 +/- 아이콘은
+    // 라벨이 없어 텍스트로는 못 찾으므로, 수량 숫자 노드 오른쪽의
+    // 라벨 없는 클릭 가능 노드를 구조로 찾는다(실측: 수량 1 오른쪽
+    // ImageView가 +, 왼쪽이 -). 최소구매수량 알림이 뜨면 숫자 N을
+    // 읽어 확인 후 수량을 N까지 올리고 다시 담는다.
+    private static class Node {
+        String text = ""; boolean clickable; int x1, y1, x2, y2;
+        int cx() { return (x1 + x2) / 2; } int cy() { return (y1 + y2) / 2; }
+    }
+
+    private java.util.List<Node> dumpNodes() throws Exception {
+        String xml = dumpXml();
+        java.util.List<Node> out = new java.util.ArrayList<>();
+        java.util.regex.Matcher m = Pattern.compile("<node ([^>]*?)/?>").matcher(xml);
+        while (m.find()) {
+            String a = m.group(1);
+            java.util.regex.Matcher b = Pattern.compile(
+                    "bounds=\"\\[(\\d+),(\\d+)\\]\\[(\\d+),(\\d+)\\]\"").matcher(a);
+            if (!b.find()) continue;
+            Node n = new Node();
+            n.x1 = Integer.parseInt(b.group(1)); n.y1 = Integer.parseInt(b.group(2));
+            n.x2 = Integer.parseInt(b.group(3)); n.y2 = Integer.parseInt(b.group(4));
+            java.util.regex.Matcher t = Pattern.compile(
+                    "(?:text|content-desc)=\"([^\"]*)\"").matcher(a);
+            StringBuilder sb = new StringBuilder();
+            while (t.find()) { if (t.group(1).length() > 0) sb.append(t.group(1)).append(' '); }
+            n.text = sb.toString().trim();
+            n.clickable = a.contains("clickable=\"true\"");
+            out.add(n);
+        }
+        // 웹뷰 영역 보완: 접근성 노드 합치기(중복 허용, 찾기 전용)
+        try {
+            HandService hand = HandService.instance;
+            if (hand != null) {
+                JSONArray nodes = hand.snapshot("compact", 400).optJSONArray("nodes");
+                if (nodes != null) for (int i = 0; i < nodes.length(); i++) {
+                    JSONObject j = nodes.getJSONObject(i);
+                    JSONArray bb = j.optJSONArray("bounds");
+                    if (bb == null || bb.length() != 4) continue;
+                    Node n = new Node();
+                    n.text = (j.optString("text", "") + " "
+                            + j.optString("content_description", "")).trim();
+                    n.clickable = j.optBoolean("clickable", false);
+                    n.x1 = bb.getInt(0); n.y1 = bb.getInt(1);
+                    n.x2 = bb.getInt(2); n.y2 = bb.getInt(3);
+                    out.add(n);
+                }
+            }
+        } catch (Exception ignored) {}
+        return out;
+    }
+
+    private static Node findNode(java.util.List<Node> ns, String sub, boolean clickableOnly) {
+        Node best = null;
+        for (Node n : ns) {
+            if (!n.text.contains(sub)) continue;
+            if (clickableOnly && !n.clickable) continue;
+            if (n.x2 - n.x1 < 4 || n.y2 - n.y1 < 4) continue;
+            if (best == null || (n.x2 - n.x1) * (n.y2 - n.y1)
+                    < (best.x2 - best.x1) * (best.y2 - best.y1)) best = n;
+        }
+        return best;
+    }
+
+    private void tapNode(Node n) throws Exception {
+        gateInputCommand("input tap " + n.cx() + " " + n.cy());
+        shellRawRetry("input tap " + n.cx() + " " + n.cy());
+    }
+
+    // 반환: [성공여부, 최소수량분기횟수, dump횟수, 마지막화면텍스트]
+    private Object[] sheetFinish(long timeoutMs) throws Exception {
+        long deadline = System.currentTimeMillis() + timeoutMs;
+        int minQtyBranches = 0, dumpsUsed = 0;
+        String lastTexts = "";
+        boolean tappedAdd = false;
+        while (System.currentTimeMillis() < deadline) {
+            java.util.List<Node> ns;
+            try { ns = dumpNodes(); dumpsUsed++; }
+            catch (Exception e) { Thread.sleep(800); continue; }
+            StringBuilder tb = new StringBuilder();
+            for (Node n : ns) if (!n.text.isEmpty() && tb.length() < 600)
+                tb.append(n.text).append(" | ");
+            lastTexts = tb.toString();
+            if (findNode(ns, "담았어요", false) != null
+                    || findNode(ns, "담은 상품", false) != null) {
+                return new Object[]{true, minQtyBranches, dumpsUsed, lastTexts};
+            }
+            Node minAlert = findNode(ns, "최소", false);
+            if (minAlert != null && (minAlert.text.contains("수량")
+                    || minAlert.text.contains("구매"))) {
+                minQtyBranches++;
+                int need = 2;
+                java.util.regex.Matcher nm = Pattern.compile("(\\d+)\\s*개")
+                        .matcher(minAlert.text);
+                if (nm.find()) need = Math.max(2, Integer.parseInt(nm.group(1)));
+                Node ok = findNode(ns, "확인", true);
+                if (ok != null) { tapNode(ok); Thread.sleep(1200); ns = dumpNodes(); dumpsUsed++; }
+                // 수량 숫자 노드(순수 숫자, 시트 하단) 찾기
+                Node qty = null;
+                for (Node n : ns) {
+                    if (!n.text.matches("\\d{1,2}")) continue;
+                    if (n.cy() < 1200) continue;
+                    if (qty == null || n.cy() > qty.cy()) qty = n;
+                }
+                if (qty != null) {
+                    int cur = Integer.parseInt(qty.text);
+                    Node plus = null;
+                    for (Node n : ns) {
+                        if (!n.clickable || !n.text.isEmpty()) continue;
+                        if (n.cx() <= qty.cx()) continue;
+                        if (Math.abs(n.cy() - qty.cy()) > 80) continue;
+                        if (n.x2 - n.x1 > 200 || n.y2 - n.y1 > 200) continue;
+                        if (plus == null || n.cx() < plus.cx()) plus = n;
+                    }
+                    if (plus != null) {
+                        for (int k = cur; k < need && k < cur + 5; k++) {
+                            tapNode(plus); Thread.sleep(600);
+                        }
+                    }
+                }
+                tappedAdd = false;
+                Thread.sleep(600);
+                continue;
+            }
+            Node add = findNode(ns, "장바구니 담기", true);
+            if (add != null && !tappedAdd) {
+                tapNode(add); tappedAdd = true; Thread.sleep(1800); continue;
+            }
+            Node ok = findNode(ns, "확인", true);
+            if (ok != null && add == null) { tapNode(ok); Thread.sleep(1200); continue; }
+            Thread.sleep(700);
+        }
+        return new Object[]{false, minQtyBranches, dumpsUsed, lastTexts};
+    }
+
+    // 장바구니 배지 숫자 읽기(dump/a11y). 못 읽으면 -1과 후보 텍스트.
+    private Object[] cartBadge() throws Exception {
+        java.util.List<Node> ns = dumpNodes();
+        StringBuilder cand = new StringBuilder();
+        int badge = -1;
+        for (Node n : ns) {
+            if (n.text.contains("장바구니") && cand.length() < 300)
+                cand.append(n.text).append(" @").append(n.cx()).append(',').append(n.cy()).append(" | ");
+            java.util.regex.Matcher m = Pattern.compile("장바구니[^0-9]*(\\d+)").matcher(n.text);
+            if (m.find()) badge = Integer.parseInt(m.group(1));
+        }
+        if (badge < 0) {
+            // 상단 우측 순수 숫자 노드(배지 위치 관례)
+            for (Node n : ns) {
+                if (n.text.matches("\\d{1,3}") && n.cy() < 400 && n.cx() > 800) {
+                    badge = Integer.parseInt(n.text);
+                }
+            }
+        }
+        return new Object[]{badge, cand.toString()};
+    }
+
     JSONObject oneCue(JSONArray ops) throws Exception {
         if (ops == null || ops.length() == 0 || ops.length() > 30) {
             throw new IllegalArgumentException("adb_one_cue_ops_1_to_30");
@@ -967,6 +1126,25 @@ final class AdbManager extends AbsAdbConnectionManager {
                             gateInputCommand("input tap " + xy[0] + " " + xy[1]);
                             shellRawRetry("input tap " + xy[0] + " " + xy[1]);
                         }
+                        break;
+                    }
+                    case "sheet_finish": {
+                        checkpoints++;
+                        Object[] r = sheetFinish(Math.min(
+                                op.optInt("timeout_ms", 45000), 90000));
+                        dumps += (Integer) r[2];
+                        st.put("min_qty_branches", (Integer) r[1]);
+                        if (!(Boolean) r[0]) {
+                            st.put("screen_texts", String.valueOf(r[3]));
+                            throw new IllegalStateException("sheet_finish_timeout");
+                        }
+                        break;
+                    }
+                    case "cart_badge": {
+                        checkpoints++;
+                        Object[] r = cartBadge(); dumps++;
+                        st.put("cart_badge", (Integer) r[0]);
+                        st.put("badge_candidates", String.valueOf(r[1]));
                         break;
                     }
                     default:

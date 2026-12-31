@@ -3,7 +3,7 @@
 
 항목 1개 = 릴레이 왕복 1회(adb_one_cue). dump로 화면 구조를 읽고
 좌표를 계산해 탭까지 폰 안에서 끝낸다. snapshot 눈 판단 0회,
-체크포인트는 wait/tap 검증 지점만 센다(정상 경로 5개).
+체크포인트는 wait/tap/시트/배지 검증 지점만 센다(정상 경로 5개).
 구매·결제·삭제 op는 릴레이·APK 양쪽에서 거부된다.
 
 계산(실측 기준): dump 1회 약 2.5초, 정상 경로 dump 5~7회,
@@ -27,14 +27,15 @@ def build_ops(term):
         {"op": "type_text", "text": term, "focus_x": 534, "focus_y": 182},
         {"op": "keyevent", "code": 66},
         {"op": "wait_text", "text": "담기", "exact": True, "timeout_ms": 20000},
+        {"op": "cart_badge"},  # 담기 전 개수(검색 화면 배지)
         {"op": "tap_text", "text": "담기", "exact": True, "index": 0, "timeout_ms": 8000},
         {"op": "sleep", "ms": 1800},
-        # 옵션 시트면 확인/담기 버튼, 아니면 건너뜀
-        {"op": "tap_text_optional", "text": "장바구니 담기", "exact": False, "timeout_ms": 5000},
-        {"op": "tap_text_optional", "text": "확인", "exact": True, "timeout_ms": 4000},
-        {"op": "tap_text_optional", "text": "+", "exact": True, "timeout_ms": 4000},
-        {"op": "tap_text_optional", "text": "장바구니 담기", "exact": False, "timeout_ms": 4000},
-        {"op": "wait_text", "text": "담았어요", "exact": False, "timeout_ms": 12000},
+        # 시트 마감: 옵션 확인/최소구매수량 알림(수량 + 구조 탐지)/담기
+        # 완료까지 폰 안에서. 실패 시 screen_texts가 돌아와 snapshot 불필요.
+        {"op": "sheet_finish", "timeout_ms": 60000},
+        {"op": "keyevent", "code": 4},
+        {"op": "sleep", "ms": 1500},
+        {"op": "cart_badge"},  # 담기 후 개수
     ]
 
 def main():
@@ -70,6 +71,9 @@ def main():
                       "dumps=", r.get("dumps"),
                       "checkpoints=", r.get("checkpoints"),
                       "snapshot=", r.get("snapshot_count"))
+                for st in r.get("steps", []):
+                    if "min_qty_branches" in st or "cart_badge" in st:
+                        print(" ", json.dumps(st, ensure_ascii=False))
                 if not r.get("ok"):
                     print(json.dumps(r.get("steps"), ensure_ascii=False))
                 break

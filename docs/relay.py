@@ -142,7 +142,7 @@ class _NoRedirect(HTTPRedirectHandler):
 PC_QUEUE = []
 PC_RESULTS = {}
 PC_LAST_SEEN = [0]
-VERSION = "0.10.94"
+VERSION = "0.10.95"
 BLUEPRINT_VERSION = "0.10.80"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
 SPACE_VERSION = BLUEPRINT_VERSION  # 같은 값의 별칭
 PROTOCOL_VERSION = "1.0"  # APK-릴레이 규약. 메이저가 다르면 호환 불가
@@ -3148,7 +3148,8 @@ class Relay:
             for op in ops:
                 if not isinstance(op, dict) or op.get("op") not in (
                         "open_app", "sleep", "tap_xy", "keyevent", "type_text",
-                        "tap_text", "tap_text_optional", "wait_text"):
+                        "tap_text", "tap_text_optional", "wait_text",
+                        "sheet_finish", "cart_badge"):
                     return "bad_one_cue_op"
                 txt = str(op.get("text", ""))
                 if any(d in txt for d in ("결제", "주문하기", "구매하기",
