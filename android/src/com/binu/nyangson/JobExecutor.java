@@ -556,6 +556,15 @@ final class JobExecutor {
                 step.put("commands", cmds);
                 break;
             }
+            case "adb_one_cue": {
+                org.json.JSONArray ops = payload.optJSONArray("ops");
+                if (ops == null || ops.length() == 0 || ops.length() > 30) {
+                    throw new IllegalArgumentException("adb_one_cue_ops_1_to_30");
+                }
+                step.put("action", action);
+                step.put("ops", ops);
+                break;
+            }
             case "adb_shell": {
                 String command = payload.optString("command", "").trim();
                 if (!BoosterBridge.shellAllowed(command)) {
@@ -1513,7 +1522,7 @@ final class JobExecutor {
             case "media_volume_up": case "media_volume_down":
             case "media_volume_mute": case "media_shuffle_all":
             case "booster_status": case "booster_open": case "adb_pair":
-            case "adb_connect": case "adb_shell": case "adb_batch": case "adb_grant_self":
+            case "adb_connect": case "adb_shell": case "adb_batch": case "adb_one_cue": case "adb_grant_self":
             case "wireless_debug_on": case "wireless_debug_off":
             case "tailscale_on": case "tailscale_off":
             case "file_list": case "file_read": case "file_write":

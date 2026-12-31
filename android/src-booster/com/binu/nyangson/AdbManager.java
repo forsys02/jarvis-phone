@@ -54,7 +54,7 @@ import io.github.muntashirakon.adb.android.AdbMdns;
 final class AdbManager extends AbsAdbConnectionManager {
     private static final String KEY_FILE = "adb_key.pkcs8";
     private static final String CERT_FILE = "adb_cert.der";
-    private static final int MAX_OUTPUT = 8000;
+    private static final int MAX_OUTPUT = 262144;
     private static AdbManager instance;
 
     private final Context ctx;
@@ -556,6 +556,8 @@ final class AdbManager extends AbsAdbConnectionManager {
             Pattern.compile("^input (tap|swipe) \\d{1,5} \\d{1,5}( \\d{1,5} \\d{1,5}( \\d{1,5})?)?$"),
             Pattern.compile("^input keyevent \\d{1,4}$"),
             Pattern.compile("^dumpsys accessibility$"),
+            Pattern.compile("^uiautomator dump /sdcard/nyangson_dump\\.xml$"),
+            Pattern.compile("^cat /sdcard/nyangson_dump\\.xml$"),
             Pattern.compile("^cmd package list packages$"),
     };
 
@@ -793,6 +795,208 @@ final class AdbManager extends AbsAdbConnectionManager {
         return o;
     }
 
+
+    // ---- 원큐(dump 판단 폰 내 완결) -------------------------------------
+    // 항목당 릴레이 왕복 1회: dump로 화면 구조를 읽고 좌표를 계산해
+    // 탭까지 폰 안에서 끝낸다. snapshot 눈 판단 0회, 체크포인트는
+    // op별 검증 지점만 센다. 위험 라벨(결제/주문/구매/삭제/송금)은
+    // tap_text 대상에서 거부한다.
+    private static final String[] ONE_CUE_DANGER =
+            {"결제", "주문하기", "구매하기", "바로구매", "삭제", "송금", "비밀번호"};
+
+    private String dumpXml() throws Exception {
+        shellRawRetry("uiautomator dump /sdcard/nyangson_dump.xml");
+        // cat은 내부 ADB 스트림이 4096자에서 잘리는 실측이 있어
+        // 파일 직접 읽기를 먼저 시도하고, 안 되면 dd 조각으로 읽는다.
+        try {
+            java.io.File f = new java.io.File("/sdcard/nyangson_dump.xml");
+            byte[] buf = new byte[(int) Math.min(f.length(), 1048576)];
+            java.io.FileInputStream in = new java.io.FileInputStream(f);
+            int off = 0, n;
+            while (off < buf.length && (n = in.read(buf, off, buf.length - off)) > 0) off += n;
+            in.close();
+            if (off > 4096) return new String(buf, 0, off, "UTF-8");
+        } catch (Exception ignored) {}
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < 64; i++) {
+            String part = shellRawRetry(
+                    "dd if=/sdcard/nyangson_dump.xml bs=3500 skip=" + i + " count=1");
+            if (part == null || part.isEmpty()) break;
+            sb.append(part);
+            if (part.length() < 3500) break;
+        }
+        return sb.toString();
+    }
+
+    private static int[] findInDump(String xml, String text, boolean exact, int index) {
+        java.util.regex.Matcher m = Pattern.compile(
+                "(?:text|content-desc)=\"([^\"]*)\"[^>]*?bounds=\"\\[(\\d+),(\\d+)\\]\\[(\\d+),(\\d+)\\]\"")
+                .matcher(xml);
+        int seen = 0;
+        while (m.find()) {
+            String t = m.group(1);
+            boolean hit = exact ? t.equals(text) : t.contains(text);
+            if (!hit) continue;
+            if (seen++ < index) continue;
+            int x1 = Integer.parseInt(m.group(2)), y1 = Integer.parseInt(m.group(3));
+            int x2 = Integer.parseInt(m.group(4)), y2 = Integer.parseInt(m.group(5));
+            if (x2 - x1 < 4 || y2 - y1 < 4) continue;
+            return new int[]{(x1 + x2) / 2, (y1 + y2) / 2};
+        }
+        return null;
+    }
+
+    // dump가 못 보는 웹뷰 영역은 폰 내 접근성 구조로 찾는다.
+    // 릴레이 snapshot 왕복·뇌 눈 판단은 0회다.
+    private int[] findInA11y(String text, boolean exact, int index) {
+        try {
+            HandService hand = HandService.instance;
+            if (hand == null) return null;
+            JSONObject snap = hand.snapshot("compact", 400);
+            JSONArray nodes = snap.optJSONArray("nodes");
+            if (nodes == null) return null;
+            int seen = 0;
+            for (int i = 0; i < nodes.length(); i++) {
+                JSONObject n = nodes.getJSONObject(i);
+                String t = n.optString("text", "");
+                if (t.isEmpty()) t = n.optString("content_description", "");
+                boolean hit = exact ? t.equals(text) : t.contains(text);
+                if (!hit) continue;
+                if (seen++ < index) continue;
+                JSONArray b = n.optJSONArray("bounds");
+                if (b == null || b.length() != 4) continue;
+                int x1 = b.getInt(0), y1 = b.getInt(1), x2 = b.getInt(2), y2 = b.getInt(3);
+                if (x2 - x1 < 4 || y2 - y1 < 4) continue;
+                return new int[]{(x1 + x2) / 2, (y1 + y2) / 2};
+            }
+        } catch (Exception ignored) {}
+        return null;
+    }
+
+    JSONObject oneCue(JSONArray ops) throws Exception {
+        if (ops == null || ops.length() == 0 || ops.length() > 30) {
+            throw new IllegalArgumentException("adb_one_cue_ops_1_to_30");
+        }
+        ensureAwake(); if (!isConnected()) connectInternal();
+        try { shellRaw("id"); } catch (Exception stale) {
+            disconnectQuietly(); ensureAwake(); connectInternal(); shellRaw("id");
+        }
+        long t0 = System.currentTimeMillis();
+        JSONArray steps = new JSONArray();
+        int dumps = 0, checkpoints = 0;
+        for (int i = 0; i < ops.length(); i++) {
+            JSONObject op = ops.getJSONObject(i);
+            String kind = op.optString("op", "");
+            long s0 = System.currentTimeMillis();
+            JSONObject st = new JSONObject();
+            st.put("op", kind);
+            try {
+                switch (kind) {
+                    case "open_app": {
+                        String pkg = op.getString("package");
+                        if (!pkg.matches("[A-Za-z0-9_.]+")) throw new SecurityException("bad_package");
+                        shellRawRetry("monkey -p " + pkg
+                                + " -c android.intent.category.LAUNCHER 1");
+                        break;
+                    }
+                    case "sleep":
+                        Thread.sleep(Math.min(op.optInt("ms", 500), 10000));
+                        break;
+                    case "tap_xy": {
+                        int x = op.getInt("x"), y = op.getInt("y");
+                        gateInputCommand("input tap " + x + " " + y);
+                        shellRawRetry("input tap " + x + " " + y);
+                        break;
+                    }
+                    case "keyevent": {
+                        int code = op.getInt("code");
+                        gateInputCommand("input keyevent " + code);
+                        shellRawRetry("input keyevent " + code);
+                        break;
+                    }
+                    case "type_text": {
+                        String text = op.getString("text");
+                        if (text.length() > 200) throw new IllegalArgumentException("text_too_long");
+                        for (String d : ONE_CUE_DANGER) {
+                            if (text.contains(d)) throw new SecurityException("danger_text");
+                        }
+                        // ADB 키보드 규칙: 전환 후 B64 방송으로 입력.
+                        shellRawRetry("ime enable com.android.adbkeyboard/.AdbIME");
+                        shellRawRetry("ime set com.android.adbkeyboard/.AdbIME");
+                        Thread.sleep(800);
+                        if (op.has("focus_x")) {
+                            int fx = op.getInt("focus_x"), fy = op.getInt("focus_y");
+                            gateInputCommand("input tap " + fx + " " + fy);
+                            shellRawRetry("input tap " + fx + " " + fy);
+                            Thread.sleep(700);
+                        }
+                        shellRawRetry("am broadcast -a ADB_CLEAR_TEXT");
+                        Thread.sleep(400);
+                        String b64 = android.util.Base64.encodeToString(
+                                text.getBytes("UTF-8"), android.util.Base64.NO_WRAP);
+                        shellRawRetry("am broadcast -a ADB_INPUT_B64 --es msg " + b64);
+                        Thread.sleep(600);
+                        break;
+                    }
+                    case "tap_text": case "tap_text_optional": case "wait_text": {
+                        String text = op.getString("text");
+                        for (String d : ONE_CUE_DANGER) {
+                            if (text.contains(d)) throw new SecurityException("danger_label: " + text);
+                        }
+                        boolean exact = op.optBoolean("exact", true);
+                        int index = op.optInt("index", 0);
+                        long deadline = System.currentTimeMillis()
+                                + Math.min(op.optInt("timeout_ms", 12000), 60000);
+                        int[] xy = null;
+                        while (System.currentTimeMillis() < deadline) {
+                            String xml = dumpXml(); dumps++;
+                            xy = findInDump(xml, text, exact, index);
+                            if (xy == null) xy = findInA11y(text, exact, index);
+                            if (xy != null) break;
+                            Thread.sleep(500);
+                        }
+                        checkpoints++;
+                        if (xy == null) {
+                            if ("tap_text_optional".equals(kind)) {
+                                st.put("skipped", true); break;
+                            }
+                            throw new IllegalStateException("dump_text_not_found: " + text);
+                        }
+                        st.put("x", xy[0]); st.put("y", xy[1]);
+                        if (!"wait_text".equals(kind)) {
+                            gateInputCommand("input tap " + xy[0] + " " + xy[1]);
+                            shellRawRetry("input tap " + xy[0] + " " + xy[1]);
+                        }
+                        break;
+                    }
+                    default:
+                        throw new IllegalArgumentException("bad_one_cue_op: " + kind);
+                }
+                st.put("ok", true);
+            } catch (Exception e) {
+                st.put("ok", false);
+                st.put("error", String.valueOf(e.getMessage()));
+                st.put("elapsed_ms", System.currentTimeMillis() - s0);
+                steps.put(st);
+                JSONObject o = new JSONObject();
+                o.put("ok", false); o.put("steps", steps);
+                o.put("dumps", dumps); o.put("checkpoints", checkpoints);
+                o.put("snapshot_count", 0);
+                o.put("total_elapsed_ms", System.currentTimeMillis() - t0);
+                o.put("failed_op", i);
+                return o;
+            }
+            st.put("elapsed_ms", System.currentTimeMillis() - s0);
+            steps.put(st);
+        }
+        JSONObject o = new JSONObject();
+        o.put("ok", true); o.put("steps", steps);
+        o.put("dumps", dumps); o.put("checkpoints", checkpoints);
+        o.put("snapshot_count", 0);
+        o.put("total_elapsed_ms", System.currentTimeMillis() - t0);
+        return o;
+    }
+
     /**
      * 끊긴 연결 재사용 복구: 유휴/설치 뒤 isConnected가 true여도
      * 실제 스트림은 닫혀 있을 수 있다(Stream closed 실측). 읽기 전용
@@ -807,6 +1011,8 @@ final class AdbManager extends AbsAdbConnectionManager {
             boolean readOnly = c.equals("id") || c.startsWith("getprop ")
                     || c.startsWith("settings get ")
                     || c.equals("dumpsys accessibility")
+                    || c.startsWith("uiautomator dump ")
+                    || c.startsWith("cat /sdcard/nyangson_dump")
                     || c.equals("cmd package list packages");
             if (!readOnly) throw e;
             java.io.IOException last = e;
