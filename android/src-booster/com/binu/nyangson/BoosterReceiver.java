@@ -30,7 +30,15 @@ public class BoosterReceiver extends BroadcastReceiver {
             final PendingResult pending = goAsync();
             new Thread(() -> {
                 try {
-                    AdbManager.get(app).pairWithCode(code.toString());
+                    // "123456" 또는 "123456 37119" / "123456:37119"
+                    String raw = code.toString().trim();
+                    String[] parts = raw.split("[\\s:]+");
+                    int port = -1;
+                    if (parts.length > 1) {
+                        try { port = Integer.parseInt(parts[1]); }
+                        catch (NumberFormatException ignored) {}
+                    }
+                    AdbManager.get(app).pairWithCode(parts[0], port);
                     Booster.notifyResult(app, "냥손 무선디버깅 페어링 완료",
                             "내장 ADB가 연결됐어요. page2에서 상태를 확인하세요.");
                 } catch (Exception e) {

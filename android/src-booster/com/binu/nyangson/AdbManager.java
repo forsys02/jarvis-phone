@@ -102,9 +102,16 @@ final class AdbManager extends AbsAdbConnectionManager {
             File keyFile = new File(ctx.getFilesDir(), KEY_FILE);
             File certFile = new File(ctx.getFilesDir(), CERT_FILE);
             if (keyFile.isFile() && certFile.isFile()) {
+                // 개인키 보관 점검: allowBackup=false + filesDir 비공개에 더해
+                // 읽을 때마다 권한을 소유자 전용으로 다시 좁힌다.
+                tightenPrivate(keyFile); tightenPrivate(certFile);
                 byte[] keyBytes = readAll(keyFile);
-                cachedKey = KeyFactory.getInstance("RSA")
-                        .generatePrivate(new PKCS8EncodedKeySpec(keyBytes));
+                try {
+                    cachedKey = KeyFactory.getInstance("RSA")
+                            .generatePrivate(new PKCS8EncodedKeySpec(keyBytes));
+                } finally {
+                    java.util.Arrays.fill(keyBytes, (byte) 0);
+                }
                 try (FileInputStream in = new FileInputStream(certFile)) {
                     cachedCert = CertificateFactory.getInstance("X.509")
                             .generateCertificate(in);
@@ -133,6 +140,12 @@ final class AdbManager extends AbsAdbConnectionManager {
             while ((n = in.read(buf)) >= 0) out.write(buf, 0, n);
             return out.toByteArray();
         }
+    }
+
+    private static void tightenPrivate(File f) {
+        f.setReadable(false, false); f.setReadable(true, true);
+        f.setWritable(false, false); f.setWritable(true, true);
+        f.setExecutable(false, false);
     }
 
     private static void writePrivate(File f, byte[] data) throws Exception {
@@ -344,7 +357,30 @@ final class AdbManager extends AbsAdbConnectionManager {
                 .putLong("booster_pair_stage_at", System.currentTimeMillis()).apply();
     }
 
+    private final java.util.concurrent.atomic.AtomicBoolean pairInProgress =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
+
     JSONObject pairWithCode(String code, int portHint) throws Exception {
+        if (!pairInProgress.compareAndSet(false, true)) {
+            throw new IllegalStateException("adb_pair_in_progress");
+        }
+        try {
+            return pairWithCodeGuarded(code, portHint);
+        } catch (IllegalStateException e) {
+            // 타임아웃이면 백그라운드 스레드가 가드를 들고 있다가 끝날 때
+            // 푼다. 그 외 실패는 여기서 푼다.
+            if (e.getMessage() == null
+                    || !e.getMessage().startsWith("adb_pair_timeout")) {
+                pairInProgress.set(false);
+            }
+            throw e;
+        } catch (Exception e) {
+            pairInProgress.set(false);
+            throw e;
+        }
+    }
+
+    private JSONObject pairWithCodeGuarded(String code, int portHint) throws Exception {
         if (code == null || !code.trim().matches("\\d{6}")) {
             throw new IllegalArgumentException("pair_code_must_be_6_digits");
         }
@@ -369,8 +405,15 @@ final class AdbManager extends AbsAdbConnectionManager {
         Thread pairThread = new Thread(() -> {
             try {
                 pairResult[0] = pair(pairHost, port, code.trim());
+                // 타임아웃 뒤 백그라운드에서 성공해도 paired를 기록한다.
+                if (pairResult[0]) {
+                    Booster.setAdbPaired(ctx, true);
+                    pairStage("pair_done_true_background");
+                }
             } catch (Throwable e) {
                 pairError[0] = e;
+            } finally {
+                pairInProgress.set(false);
             }
         }, "nyangson-adb-pair");
         pairThread.setDaemon(true);
@@ -447,18 +490,18 @@ final class AdbManager extends AbsAdbConnectionManager {
         }
         int port = portHint > 0 ? portHint
                 : discoverPort(AdbMdns.SERVICE_TYPE_TLS_CONNECT, 10_000);
-        boolean ok;
-        if (port > 0) {
-            // adbd는 *:포트에 듣는다. 루프백 직접이 가장 안정적이고,
-            // VPN이 막을 때만 Wi-Fi 바인딩으로 우회한다.
-            try { ok = connect("127.0.0.1", port); }
-            catch (Exception e) { ok = false; }
-            if (!ok || !isConnected()) {
-                disconnectQuietly();
-                String host = bindWifiForAdb();
-                try { ok = connect(host, port); }
-                finally { unbindWifiForAdb(); }
+        boolean ok = tryConnectPort(port);
+        if (!ok && portHint > 0) {
+            // 저장 포트가 바뀌었으면 mDNS 재발견으로 폴백한다.
+            int discovered = discoverPort(
+                    AdbMdns.SERVICE_TYPE_TLS_CONNECT, 10_000);
+            if (discovered > 0 && discovered != port) {
+                port = discovered;
+                ok = tryConnectPort(port);
             }
+        }
+        if (port > 0) {
+            // tryConnectPort에서 이미 시도했다.
         } else {
             // 구형 TCP 서비스(_adb._tcp)까지 포함해 라이브러리 자동 발견에 맡긴다.
             ok = autoConnect(ctx, 10_000);
@@ -478,6 +521,21 @@ final class AdbManager extends AbsAdbConnectionManager {
         return o;
     }
 
+    private boolean tryConnectPort(int port) {
+        if (port <= 0) return false;
+        boolean ok;
+        try { ok = connect("127.0.0.1", port); }
+        catch (Exception e) { ok = false; }
+        if (!ok || !isConnected()) {
+            disconnectQuietly();
+            String host = bindWifiForAdb();
+            try { ok = connect(host, port); }
+            catch (Exception e) { ok = false; }
+            finally { unbindWifiForAdb(); }
+        }
+        return ok && isConnected();
+    }
+
     void disconnectQuietly() {
         try { disconnect(); } catch (Exception ignored) {}
     }
@@ -488,11 +546,11 @@ final class AdbManager extends AbsAdbConnectionManager {
             Pattern.compile("^id$"),
             Pattern.compile("^getprop [A-Za-z0-9._-]+$"),
             Pattern.compile("^settings get (global|secure|system) [A-Za-z0-9_]+$"),
-            Pattern.compile("^settings put global adb_wifi_enabled [01]$"),
+            Pattern.compile("^settings put global adb_wifi_enabled 1$"), // 끄기(0)는 화이트리스트 제외
             // enabled_accessibility_services 교체는 릴레이 셸로 허용하지
             // 않는다: 임의 목록으로 바꾸면 다른 접근성 서비스가 지워진다.
             // 자기 항목 추가는 ensureAccessibilityEnabled() 병합 경로만 쓴다.
-            Pattern.compile("^settings put secure accessibility_enabled [01]$"),
+            Pattern.compile("^settings put secure accessibility_enabled 1$"), // 끄기(0)는 화이트리스트 제외
             Pattern.compile("^pm grant com\\.binu\\.nyangson "
                     + "android\\.permission\\.(WRITE_SECURE_SETTINGS|POST_NOTIFICATIONS)$"),
             Pattern.compile("^input (tap|swipe) \\d{1,5} \\d{1,5}( \\d{1,5} \\d{1,5}( \\d{1,5})?)?$"),
@@ -692,6 +750,23 @@ final class AdbManager extends AbsAdbConnectionManager {
         }
         pairStage("batch_start");
         ensureAwake(); if (!isConnected()) connectInternal();
+        // input 탭은 중복 실행 위험으로 재시도 못 한다. 죽은 연결이면
+        // 첫 탭에서 Stream closed로 죽으므로 배치 전에 id로 검증하고
+        // 끊겼으면 다시 붙는다.
+        boolean hasInput = false;
+        for (int i = 0; i < commands.length(); i++) {
+            if (commands.optString(i, "").trim().startsWith("input ")) {
+                hasInput = true; break;
+            }
+        }
+        if (hasInput) {
+            try { shellRaw("id"); }
+            catch (Exception stale) {
+                disconnectQuietly();
+                ensureAwake(); connectInternal();
+                shellRaw("id");
+            }
+        }
         pairStage("batch_connected");
         long t0 = System.currentTimeMillis();
         JSONArray steps = new JSONArray();
@@ -777,7 +852,16 @@ final class AdbManager extends AbsAdbConnectionManager {
             disconnectQuietly();
             throw new java.io.IOException("adb_shell_timeout_10s: " + command);
         }
-        if (readError[0] != null && buf.size() == 0) throw readError[0];
+        if (readError[0] != null && buf.size() == 0) {
+            // input tap/swipe/keyevent는 출력이 없고 스트림이 먼저 닫혀
+            // Stream closed로 오는 경우가 실측됐다. 실행 자체는 됐으므로
+            // 빈 출력 성공으로 본다(탭 결과는 다음 체크포인트에서 검증).
+            String c = command.trim();
+            boolean inputCmd = c.startsWith("input tap ")
+                    || c.startsWith("input swipe ")
+                    || c.startsWith("input keyevent ");
+            if (!inputCmd) throw readError[0];
+        }
         synchronized (buf) { return buf.toString("UTF-8"); }
     }
 
@@ -831,10 +915,10 @@ final class AdbManager extends AbsAdbConnectionManager {
             }
             Booster.openScreen(ctx, "wireless_debug");
             Thread.sleep(2500);
-            // 무선 디버깅 토글/페어링 항목을 접근성 텍스트로 찾는다.
+            // 페어링 항목만 탭한다. "무선 디버깅" 행을 탭하면 켜진
+            // 무선 디버깅이 꺼지므로 절대 탭하지 않는다.
             String[] labels = {"페어링 코드로 기기 페어링",
-                    "Pair device with pairing code", "무선 디버깅",
-                    "Wireless debugging"};
+                    "Pair device with pairing code"};
             boolean opened = false;
             for (String label : labels) {
                 try {
@@ -845,23 +929,36 @@ final class AdbManager extends AbsAdbConnectionManager {
                 } catch (Exception ignored) {}
             }
             if (!opened) {
+                // 2차 탐색: 스크롤하며 양방향으로 다시 찾는다.
+                for (String label : labels) {
+                    try {
+                        hand.scrollFind(label, 6, "down", "tap",
+                                true, "", false);
+                        opened = true;
+                        Thread.sleep(2000);
+                        break;
+                    } catch (Exception ignored) {}
+                }
+            }
+            if (!opened) {
                 recordRepair("pairing_screen_not_found");
                 return false;
             }
             String code = null;
+            int dialogPort = -1;
             for (int i = 0; i < 10 && code == null; i++) {
                 JSONObject snap = hand.snapshot("compact", 200);
-                java.util.regex.Matcher m = java.util.regex.Pattern
-                        .compile("\\b(\\d{6})\\b")
-                        .matcher(snap.toString());
-                if (m.find()) code = m.group(1);
-                else Thread.sleep(1000);
+                String[] found = extractPairingCodeAndPort(snap);
+                if (found != null) {
+                    code = found[0];
+                    dialogPort = Integer.parseInt(found[1]);
+                } else Thread.sleep(1000);
             }
             if (code == null) {
                 recordRepair("pairing_code_not_found");
                 return false;
             }
-            pairWithCode(code);
+            pairWithCode(code, dialogPort);
             result = isConnected() ? "repaired_connected" : "paired_not_connected";
             recordRepair(result);
             Booster.notifyResult(ctx, "냥손 내장 ADB 자가 복구",
@@ -870,6 +967,45 @@ final class AdbManager extends AbsAdbConnectionManager {
         } catch (Exception e) {
             recordRepair("failed: " + e.getMessage());
             return false;
+        }
+    }
+
+    /**
+     * 다이얼로그 스냅샷에서 코드와 포트를 회수한다. 스냅샷 전체 첫
+     * 6자리 숫자를 집지 않는다: 노드 텍스트가 정확히 6자리인 후보만,
+     * 페어링 문맥(코드/페어링/IP 주소 라벨)이 화면에 있을 때만,
+     * 후보가 하나로 유일할 때만 인정한다. 포트는 IP:포트 형태에서만.
+     */
+    static String[] extractPairingCodeAndPort(JSONObject snap) {
+        try {
+            org.json.JSONArray nodes = snap.optJSONArray("nodes");
+            if (nodes == null) nodes = snap.optJSONArray("touchable");
+            if (nodes == null) return null;
+            boolean context = false;
+            java.util.Set<String> codes = new java.util.HashSet<>();
+            int port = -1;
+            java.util.regex.Pattern ipPort = java.util.regex.Pattern
+                    .compile("(\\d{1,3}(?:\\.\\d{1,3}){3}):(\\d{2,5})");
+            for (int i = 0; i < nodes.length(); i++) {
+                JSONObject n = nodes.optJSONObject(i);
+                if (n == null) continue;
+                String text = (n.optString("text", "") + " "
+                        + n.optString("desc", "")).trim();
+                if (text.contains("페어링") || text.contains("pairing")
+                        || text.contains("Pairing") || text.contains("코드")
+                        || text.contains("IP 주소")) context = true;
+                if (text.matches("\\d{6}")) codes.add(text);
+                java.util.regex.Matcher m = ipPort.matcher(text);
+                if (m.find()) {
+                    int p = Integer.parseInt(m.group(2));
+                    if (p > 0 && p < 65536) port = p;
+                }
+            }
+            if (!context || codes.size() != 1) return null;
+            return new String[]{codes.iterator().next(),
+                    String.valueOf(port)};
+        } catch (Exception e) {
+            return null;
         }
     }
 

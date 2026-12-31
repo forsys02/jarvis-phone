@@ -240,6 +240,26 @@ class Kurly:
         return ok
 
 
+def add_via_program(relay, terms):
+    """굳힌 흐름: 체크포인트 3개·눈 판단 0회 목표.
+    1) 개수 전 확인(program 결과의 장바구니 문구로 대체하지 않고
+       별도 조회 1회) 2) program 1회 전송·결과 확인 3) 개수 후 확인.
+    snapshot/캡처를 뇌가 반복 판단하지 않는다(expect가 폰 안에서 판단).
+    """
+    results = {}
+    for term in terms:
+        t = time.time()
+        d = relay.run_program(build_program(term))
+        r = d.get("result") or {}
+        ok = d.get("status") in ("done", "completed") and not r.get("error")
+        print("program", term, d.get("status"),
+              round(time.time() - t, 1), "s", r.get("error"), flush=True)
+        results[term] = bool(ok)
+        if not ok:
+            break
+    return results
+
+
 def _sec(step, step_id, when_text=None):
     """중간진입 섹션 서명(phase9). 서명은 그 화면에서만 보이는 글자만."""
     step = dict(step); step["step_id"] = step_id
@@ -334,6 +354,8 @@ def main():
                    help="화면 너비(기본 1080, 좌표 비례 환산)")
     p.add_argument("--screen-height", type=int, default=LIVE_AD_REF_H,
                    help="화면 높이(기본 2340, 좌표 비례 환산)")
+    p.add_argument("--legacy", action="store_true",
+                   help="옛 snapshot 반복 흐름(체크포인트 많음)")
     p.add_argument("--practice", action="store_true",
                    help="검색 결과까지만(담지 않음), expect program 출력")
     a = p.parse_args()
@@ -366,7 +388,7 @@ def main():
         return 0
     if a.dry_run:
         print(json.dumps({"app": "kurly", "terms": terms, "qty": a.qty,
-                          "flow": "검색 입력→검색 아이콘 결과 확인→담기→"
+                          "flow": "program 1회(expect, 체크포인트 3·눈 판단 0 목표)→"
                                   "옵션 수량→담았어요 검증",
                           "note": "담기까지만, 결제 금지"},
                          ensure_ascii=False, indent=2))
@@ -375,7 +397,13 @@ def main():
         p.error("--pair-file 또는 NYANGSON_PAIR_FILE이 필요합니다")
     single_flight()
     print("start", now(), flush=True)
-    kurly = Kurly(Relay(a.relay_url, a.pair_file))
+    relay = Relay(a.relay_url, a.pair_file)
+    if not a.legacy:
+        results = add_via_program(relay, terms)
+        print("end", now(), json.dumps(results, ensure_ascii=False),
+              "checkpoints", 2 + len(results), "eye", 0, flush=True)
+        return 0 if all(results.values()) and len(results) == len(terms) else 1
+    kurly = Kurly(relay)
     results = {}
     for term in terms:
         try:

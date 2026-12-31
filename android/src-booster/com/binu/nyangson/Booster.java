@@ -329,7 +329,7 @@ final class Booster {
                     CHANNEL, "냥손 고급 부스터", NotificationManager.IMPORTANCE_HIGH));
         }
         RemoteInput remoteInput = new RemoteInput.Builder("pair_code")
-                .setLabel("페어링 코드 6자리")
+                .setLabel("페어링 코드 6자리 (포트 알면 코드 포트)")
                 .build();
         Intent reply = new Intent(ACTION_PAIR_REPLY).setPackage(ctx.getPackageName());
         PendingIntent pending = PendingIntent.getBroadcast(ctx, 0, reply,
