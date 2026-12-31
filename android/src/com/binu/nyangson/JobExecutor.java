@@ -528,7 +528,15 @@ final class JobExecutor {
                 }
                 break;
             }
-            case "adb_connect": case "adb_grant_self":
+            case "adb_connect": {
+                step.put("action", action);
+                int connectPort = payload.optInt("connect_port", -1);
+                if (connectPort > 0 && connectPort < 65536) {
+                    step.put("connect_port", connectPort);
+                }
+                break;
+            }
+            case "adb_grant_self":
             case "wireless_debug_on": case "wireless_debug_off":
             case "tailscale_on": case "tailscale_off":
                 step.put("action", action);

@@ -4,6 +4,11 @@ import android.content.Context;
 import android.content.pm.PackageManager;
 import android.os.Build;
 import android.provider.Settings;
+import android.net.ConnectivityManager;
+import android.net.LinkAddress;
+import android.net.LinkProperties;
+import android.net.Network;
+import android.net.NetworkCapabilities;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -261,6 +266,71 @@ final class AdbManager extends AbsAdbConnectionManager {
 
     // ---- 페어링/접속 ------------------------------------------------------
 
+    // ---- Wi-Fi 바인딩 (2026-12-31 사용자 결정) -------------------------
+    // 상시 VPN(Tailscale) 환경에서 127.0.0.1 페어링 연결이 블랙홀에
+    // 빠지고, 페어링 서버는 loopback이 아닌 Wi-Fi 주소에 열린다(실측:
+    // 다이얼로그 포트가 ss 리스닝에 없음). 페어링/접속 동안 프로세스를
+    // Wi-Fi 네트워크에 바인딩하고 Wi-Fi 주소로 붙은 뒤 원래대로 돌린다.
+    private Network wifiNetwork() {
+        try {
+            ConnectivityManager cm = (ConnectivityManager)
+                    ctx.getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (cm == null) return null;
+            for (Network n : cm.getAllNetworks()) {
+                NetworkCapabilities cap = cm.getNetworkCapabilities(n);
+                if (cap != null
+                        && cap.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+                        && !cap.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) {
+                    return n;
+                }
+            }
+        } catch (Exception ignored) {}
+        return null;
+    }
+
+    private String wifiHostAddress(Network wifi) {
+        try {
+            ConnectivityManager cm = (ConnectivityManager)
+                    ctx.getSystemService(Context.CONNECTIVITY_SERVICE);
+            LinkProperties lp = cm.getLinkProperties(wifi);
+            if (lp != null) {
+                for (LinkAddress la : lp.getLinkAddresses()) {
+                    java.net.InetAddress a = la.getAddress();
+                    if (a instanceof java.net.Inet4Address && !a.isLoopbackAddress()) {
+                        return a.getHostAddress();
+                    }
+                }
+            }
+        } catch (Exception ignored) {}
+        return null;
+    }
+
+    /** Wi-Fi 바인딩을 걸고 host 주소를 돌려준다. 실패 시 127.0.0.1. */
+    private String bindWifiForAdb() {
+        Network wifi = wifiNetwork();
+        if (wifi == null) { pairStage("wifi_not_found_loopback"); return "127.0.0.1"; }
+        String host = wifiHostAddress(wifi);
+        try {
+            ConnectivityManager cm = (ConnectivityManager)
+                    ctx.getSystemService(Context.CONNECTIVITY_SERVICE);
+            boolean bound = cm.bindProcessToNetwork(wifi);
+            pairStage("wifi_bound_" + bound);
+        } catch (Exception e) {
+            pairStage("wifi_bind_failed");
+        }
+        return host != null ? host : "127.0.0.1";
+    }
+
+    private void unbindWifiForAdb() {
+        try {
+            ConnectivityManager cm = (ConnectivityManager)
+                    ctx.getSystemService(Context.CONNECTIVITY_SERVICE);
+            cm.bindProcessToNetwork(null);
+        } catch (Exception ignored) {}
+    }
+
+
+
     /**
      * 사용자가 설정 다이얼로그에서 본 6자리 코드로 페어링한다.
      * 코드는 이 호출 안에서만 쓰고 저장·로그하지 않는다.
@@ -290,28 +360,30 @@ final class AdbManager extends AbsAdbConnectionManager {
                     + "무선 디버깅이 켜져 있고 \"페어링 코드로 기기 페어링\" "
                     + "다이얼로그가 열려 있는지 확인하세요");
         }
+        final String pairHost = bindWifiForAdb();
         pairStage("pair_start");
         // pair()가 매달리면 작업 스레드 전체가 막힌다(2026-12-31 실측
         // 121초 타임아웃). 별도 스레드+35초 상한으로 끊어 보고한다.
         final boolean[] pairResult = new boolean[1];
-        final Exception[] pairError = new Exception[1];
+        final Throwable[] pairError = new Throwable[1];
         Thread pairThread = new Thread(() -> {
             try {
-                pairResult[0] = pair("127.0.0.1", port, code.trim());
-            } catch (Exception e) {
+                pairResult[0] = pair(pairHost, port, code.trim());
+            } catch (Throwable e) {
                 pairError[0] = e;
             }
         }, "nyangson-adb-pair");
         pairThread.setDaemon(true);
         pairThread.start();
         pairThread.join(35_000);
+        unbindWifiForAdb();
         if (pairThread.isAlive()) {
             pairStage("pair_timeout_35s");
             throw new IllegalStateException("adb_pair_timeout_35s_port_" + port);
         }
         if (pairError[0] != null) {
             pairStage("pair_error");
-            throw pairError[0];
+            throw new IllegalStateException(String.valueOf(pairError[0]));
         }
         boolean paired = pairResult[0];
         pairStage("pair_done_" + paired);
@@ -356,16 +428,29 @@ final class AdbManager extends AbsAdbConnectionManager {
     }
 
     JSONObject connectInternal() throws Exception {
+        return connectInternal(Config.prefs(ctx).getInt("booster_connect_port", -1));
+    }
+
+    JSONObject connectInternal(int portHint) throws Exception {
         if (isConnected()) {
-            JSONObject o = new JSONObject();
-            o.put("ok", true);
-            o.put("already_connected", true);
-            return o;
+            try {
+                shellRaw("id");
+                JSONObject o = new JSONObject();
+                o.put("ok", true);
+                o.put("already_connected", true);
+                return o;
+            } catch (Exception stale) {
+                // 설치/유휴 뒤 isConnected만 true인 끊긴 연결(Stream closed
+                // 실측). 끊고 아래에서 다시 붙는다.
+                disconnectQuietly();
+            }
         }
-        int port = discoverPort(AdbMdns.SERVICE_TYPE_TLS_CONNECT, 10_000);
+        int port = portHint > 0 ? portHint
+                : discoverPort(AdbMdns.SERVICE_TYPE_TLS_CONNECT, 10_000);
         boolean ok;
         if (port > 0) {
-            ok = connect("127.0.0.1", port);
+            String host = bindWifiForAdb();
+            try { ok = connect(host, port); } finally { unbindWifiForAdb(); }
         } else {
             // 구형 TCP 서비스(_adb._tcp)까지 포함해 라이브러리 자동 발견에 맡긴다.
             ok = autoConnect(ctx, 10_000);
@@ -377,15 +462,16 @@ final class AdbManager extends AbsAdbConnectionManager {
         JSONObject o = new JSONObject();
         o.put("ok", true);
         o.put("connected", true);
-        if (port > 0) o.put("connect_port", port);
+        if (port > 0) {
+            o.put("connect_port", port);
+            Config.prefs(ctx).edit().putInt("booster_connect_port", port).apply();
+        }
         o.put("id", shellRaw("id").trim());
         return o;
     }
 
     void disconnectQuietly() {
-        try {
-            if (isConnected()) disconnect();
-        } catch (Exception ignored) {}
+        try { disconnect(); } catch (Exception ignored) {}
     }
 
     // ---- 화이트리스트 셸 --------------------------------------------------
@@ -570,7 +656,7 @@ final class AdbManager extends AbsAdbConnectionManager {
         }
         gateInputCommand(command.trim());
         ensureAwake(); if (!isConnected()) connectInternal();
-        String out = shellRaw(command.trim());
+        String out = shellRawRetry(command.trim());
         JSONObject o = new JSONObject();
         o.put("ok", true);
         o.put("command", command.trim());
@@ -603,7 +689,7 @@ final class AdbManager extends AbsAdbConnectionManager {
             String cmd = commands.optString(i, "").trim();
             long s0 = System.currentTimeMillis();
             gateInputCommand(cmd);
-            String out = shellRaw(cmd);
+            String out = shellRawRetry(cmd);
             JSONObject st = new JSONObject();
             st.put("command", cmd);
             st.put("elapsed_ms", System.currentTimeMillis() - s0);
@@ -619,6 +705,43 @@ final class AdbManager extends AbsAdbConnectionManager {
         o.put("adbd_auto_on", autoTurnedOn);
         o.put("adbd_idle_off_seconds", IDLE_OFF_MS / 1000);
         return o;
+    }
+
+    /**
+     * 끊긴 연결 재사용 복구: 유휴/설치 뒤 isConnected가 true여도
+     * 실제 스트림은 닫혀 있을 수 있다(Stream closed 실측). 읽기 전용
+     * 명령만 끊고 다시 붙어 1회 재시도한다. input 계열은 중복 실행
+     * 위험이 있어 재시도하지 않는다.
+     */
+    private String shellRawRetry(String command) throws Exception {
+        try {
+            return shellRaw(command);
+        } catch (java.io.IOException e) {
+            String c = command.trim();
+            boolean readOnly = c.equals("id") || c.startsWith("getprop ")
+                    || c.startsWith("settings get ")
+                    || c.equals("dumpsys accessibility")
+                    || c.equals("cmd package list packages");
+            if (!readOnly) throw e;
+            java.io.IOException last = e;
+            for (int attempt = 0; attempt < 3; attempt++) {
+                try {
+                    disconnectQuietly();
+                    Thread.sleep(1000);
+                    if (attempt == 1) {
+                        // 저장 포트가 낡았을 수 있어 mDNS 재발견으로 간다.
+                        Config.prefs(ctx).edit()
+                                .remove("booster_connect_port").apply();
+                    }
+                    ensureAwake();
+                    connectInternal();
+                    return shellRaw(command);
+                } catch (java.io.IOException e2) {
+                    last = e2;
+                }
+            }
+            throw last;
+        }
     }
 
     private String shellRaw(String command) throws Exception {

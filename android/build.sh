@@ -135,6 +135,8 @@ prepare_booster_deps() {
     org/bouncycastle/crypto/CipherParameters.class \
     org/bouncycastle/crypto/Digest.class \
     org/bouncycastle/crypto/ExtendedDigest.class \
+    org/bouncycastle/crypto/SavableDigest.class \
+    org/bouncycastle/util/MemoableResetException.class \
     org/bouncycastle/crypto/DerivationFunction.class \
     org/bouncycastle/crypto/DerivationParameters.class \
     org/bouncycastle/crypto/InvalidCipherTextException.class \
@@ -164,6 +166,11 @@ prepare_booster_deps() {
     org/bouncycastle/crypto/modes/GCMModeCipher.class \
     org/bouncycastle/crypto/modes/gcm \
     org/bouncycastle/crypto/digests/SHA256Digest.class \
+    org/bouncycastle/crypto/digests/EncodableDigest.class \
+    'org/bouncycastle/crypto/digests/Utils$DefaultProperties.class' \
+    'org/bouncycastle/crypto/digests/Utils$DefaultPropertiesWithPRF.class' \
+    org/bouncycastle/util/StringList.class \
+    'org/bouncycastle/util/Arrays$Iterator.class' \
     org/bouncycastle/crypto/digests/GeneralDigest.class \
     org/bouncycastle/crypto/digests/Utils.class \
     org/bouncycastle/crypto/generators/HKDFBytesGenerator.class \
@@ -198,6 +205,9 @@ prepare_booster_deps() {
     org/bouncycastle/util/encoders/EncoderException.class \
     org/bouncycastle/util/encoders/Translator.class \
     org/bouncycastle/util/encoders/UTF8.class \
+    org/bouncycastle/asn1 \
+    org/bouncycastle/math \
+    org/bouncycastle/util \
     org/bouncycastle/math/raw/Interleave.class \
     org/bouncycastle/math/raw/Bits.class)
   (cd build/deps/bcmin && "$JAVA_HOME/bin/jar" cf ../bcmin.jar org)

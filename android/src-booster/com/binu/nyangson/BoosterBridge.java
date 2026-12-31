@@ -54,7 +54,7 @@ final class BoosterBridge {
                 return AdbManager.get(ctx).pairWithCode(step.optString("code", ""), step.optInt("pairing_port", -1));
             case "adb_connect":
                 Booster.requireConsent(ctx, action);
-                return AdbManager.get(ctx).connectInternal();
+                return AdbManager.get(ctx).connectInternal(step.optInt("connect_port", -1));
             case "adb_batch":
                 Booster.requireConsent(ctx, action);
                 return AdbManager.get(ctx).batch(step.optJSONArray("commands"));
