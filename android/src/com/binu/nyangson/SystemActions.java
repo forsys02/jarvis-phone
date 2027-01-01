@@ -1316,6 +1316,11 @@ final class SystemActions {
                 == android.content.pm.PackageManager.PERMISSION_GRANTED);
         o.put("screenshot_supported",
                 android.os.Build.VERSION.SDK_INT >= 30);
+        // 파일 접근 사전점검용: 재설치로 SAF 폴더 허용이 날아가면
+        // file_list에서야 실패하던 것을 settings_status에서 먼저 본다.
+        o.put("file_feature_enabled", Security.fileFeatureEnabled(ctx));
+        o.put("file_granted", FileAccess.granted(ctx));
+        o.put("file_write_granted", FileAccess.writeGranted(ctx));
         return o;
     }
 

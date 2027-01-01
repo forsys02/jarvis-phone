@@ -57,6 +57,9 @@ final class Booster {
 
     static void setConsent(Context c, boolean on) {
         Config.prefs(c).edit().putBoolean(KEY_CONSENT, on).apply();
+        // 허용을 끄면 예약된 부팅 복구 재시도 알람도 즉시 취소한다.
+        // 꺼진 상태에서는 헛스크롤·반복 알람이 돌지 않는다.
+        if (!on) BoosterReceiver.cancelBootRecovery(c);
     }
 
     static boolean adbPaired(Context c) {
@@ -124,6 +127,32 @@ final class Booster {
         o.put("fixed_5555_last_at", Config.prefs(ctx)
                 .getLong("booster_fixed_5555_last_at", 0));
         o.put("pair_stage", Config.prefs(ctx).getString("booster_pair_stage", ""));
+        o.put("last_repair_result", Config.prefs(ctx)
+                .getString("booster_last_repair_result", ""));
+        o.put("last_repair_at", Config.prefs(ctx)
+                .getLong("booster_last_repair_at", 0));
+        o.put("boot_retry_attempt", Config.prefs(ctx)
+                .getInt("booster_boot_retry_attempt", 0));
+        o.put("boot_retry_exhausted", Config.prefs(ctx)
+                .getBoolean("booster_boot_retry_exhausted", false));
+        // 자동 복구가 안 도는 이유를 값으로 명확히 한다.
+        o.put("auto_recover_blocked_reason", !consent(ctx) ? "consent_off"
+                : !adbPaired(ctx) ? "not_paired"
+                : Settings.Global.getInt(ctx.getContentResolver(),
+                        "adb_wifi_enabled", 0) != 1
+                        ? "wireless_debugging_off" : "");
+        // 5555 포트 여는 최후 경로는 냥손 릴레이다(2027-01-02 사용자
+        // 지시, 까먹지 말 것). ADB 5555가 죽어도 릴레이 온라인+
+        // 접근성 손이 살아 있으면 그걸로 설정 열어 무선 디버깅 켜고
+        // 5555를 수동으로 연다. 단 consent 꺼짐이면 릴레이 부스터
+        // 액션은 막히고, 자기 앱 consent 토글은 손으로 못 누르며
+        // (own_app_tap_blocked), 삼성은 무선 디버깅 행을 접근성
+        // 트리에서 숨겨 좌표 탭도 토글이 안 먹을 수 있다
+        // (2027-01-02 S23 FE 실측). 그때는 사람이 consent 또는
+        // 무선 디버깅 토글을 한 번 켜면 나머지는 릴레이로 된다.
+        o.put("manual_5555_last_resort",
+                "relay+accessibility_hand: consent_on -> wireless_debug_on"
+                + " -> adb_fixed_5555; consent_off면 사람 손 1회 필요");
 
         JSONObject ts = new JSONObject();
         String version = packageVersion(ctx, TAILSCALE_PKG);

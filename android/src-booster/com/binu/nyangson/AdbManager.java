@@ -1402,10 +1402,58 @@ final class AdbManager extends AbsAdbConnectionManager {
      * 해제 상태이고 냥손 접근성이 살아 있을 때만 실행한다. 시도와
      * 결과는 prefs에 기록하고 알림으로 보고한다. 코드는 저장하지 않는다.
      */
+    /** 무선 디버깅 현재값. 설정 화면을 열지 않고 값으로만 본다. */
+    private boolean wirelessDebuggingOn() {
+        return Settings.Global.getInt(ctx.getContentResolver(),
+                "adb_wifi_enabled", 0) == 1;
+    }
+
+    /**
+     * 무선 디버깅이 꺼져 있으면 화면 스크롤 탐색을 시작하지 않는다.
+     * WRITE_SECURE_SETTINGS가 있으면 값으로 직접 켜고, 못 켜면
+     * 사유를 기록하고 멈춘다. 개발자 옵션 목록에서 페어링 항목을
+     * 찾는 헛스크롤 금지(2027-01-02 S23 FE 실측: 삼성은 USB/무선
+     * 디버깅 행을 접근성 트리에서 숨겨 목록 탐색이 영원히 실패한다).
+     */
+    private boolean ensureWirelessDebuggingOn() throws Exception {
+        if (wirelessDebuggingOn()) return true;
+        if (ctx.checkSelfPermission("android.permission.WRITE_SECURE_SETTINGS")
+                != PackageManager.PERMISSION_GRANTED) {
+            recordRepair("wireless_debugging_off_no_permission_skip");
+            return false;
+        }
+        Settings.Global.putInt(ctx.getContentResolver(), "adb_wifi_enabled", 1);
+        long deadline = System.currentTimeMillis() + 5000;
+        while (System.currentTimeMillis() < deadline) {
+            if (wirelessDebuggingOn()) return true;
+            Thread.sleep(200);
+        }
+        recordRepair("wireless_debugging_on_failed_skip");
+        return false;
+    }
+
+    private boolean tapPairingLabel(HandService hand, String[] labels) {
+        for (String label : labels) {
+            try {
+                hand.tapText(label, true);
+                Thread.sleep(2000);
+                return true;
+            } catch (Exception ignored) {}
+        }
+        return false;
+    }
+
     boolean autoRepairAfterBoot() {
         String result;
         try {
+            // consent(2단계 고급 부스터 허용)가 꺼져 있으면 자동 복구는
+            // 정상적으로 안 돈다. 화면을 열거나 스크롤하지 않는다.
+            if (!Booster.consent(ctx)) {
+                recordRepair("consent_off_skip");
+                return false;
+            }
             if (!Booster.adbPaired(ctx)) return false;
+            if (!ensureWirelessDebuggingOn()) return false;
             android.app.KeyguardManager km = ctx.getSystemService(
                     android.app.KeyguardManager.class);
             if (km != null && km.isKeyguardLocked()) {
@@ -1419,29 +1467,42 @@ final class AdbManager extends AbsAdbConnectionManager {
             }
             Booster.openScreen(ctx, "wireless_debug");
             Thread.sleep(2500);
-            // 페어링 항목만 탭한다. "무선 디버깅" 행을 탭하면 켜진
-            // 무선 디버깅이 꺼지므로 절대 탭하지 않는다.
+            // 페어링 항목은 개발자 옵션 목록이 아니라 무선 디버깅
+            // 하위 화면 안에 있다. 목록에서 스크롤로 찾지 않는다.
+            // 순서: 페어링 항목 직접 탭 → "무선 디버깅" 행 텍스트를
+            // 눌러 하위 화면 진입(토글 스위치는 누르지 않는다) →
+            // 하위 화면 안에서만 짧게 스크롤 탐색.
             String[] labels = {"페어링 코드로 기기 페어링",
                     "Pair device with pairing code"};
-            boolean opened = false;
-            for (String label : labels) {
-                try {
-                    hand.tapText(label, false);
-                    opened = true;
-                    Thread.sleep(2000);
-                    break;
-                } catch (Exception ignored) {}
-            }
+            boolean opened = tapPairingLabel(hand, labels);
             if (!opened) {
-                // 2차 탐색: 스크롤하며 양방향으로 다시 찾는다.
-                for (String label : labels) {
+                boolean entered = false;
+                for (String row : new String[]{"무선 디버깅", "Wireless debugging"}) {
                     try {
-                        hand.scrollFind(label, 6, "down", "tap",
-                                true, "", false);
-                        opened = true;
+                        hand.tapText(row, true);
+                        entered = true;
                         Thread.sleep(2000);
                         break;
                     } catch (Exception ignored) {}
+                }
+                if (!entered) {
+                    // 삼성 등 일부 기기는 USB/무선 디버깅 행을 접근성
+                    // 트리에서 숨긴다(2027-01-02 S23 FE 실측). 행이
+                    // 안 보이면 스크롤 헛탐색 없이 멈추고 기록한다.
+                    recordRepair("pairing_row_hidden_skip");
+                    return false;
+                }
+                opened = tapPairingLabel(hand, labels);
+                if (!opened) {
+                    for (String label : labels) {
+                        try {
+                            hand.scrollFind(label, 3, "down", "tap",
+                                    false, "", false);
+                            opened = true;
+                            Thread.sleep(2000);
+                            break;
+                        } catch (Exception ignored) {}
+                    }
                 }
             }
             if (!opened) {
@@ -1526,6 +1587,10 @@ final class AdbManager extends AbsAdbConnectionManager {
      */
     boolean recoverAfterBoot() {
         try {
+            if (!Booster.consent(ctx)) {
+                recordRepair("consent_off_skip");
+                return false;
+            }
             if (ctx.checkSelfPermission("android.permission.WRITE_SECURE_SETTINGS")
                     == PackageManager.PERMISSION_GRANTED
                     && Settings.Global.getInt(ctx.getContentResolver(),

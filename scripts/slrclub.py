@@ -9,9 +9,19 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from one_cue_core import *
 
 def build(board=None, tab="북마크"):
-    steps = [open_expect("com.nullable.slrclub", ["북마크", "전체 삭제"],
-                         branches=[{"text": "전체 삭제", "steps": [
-                             prog_step("back", ["북마크", "방문기록"])]}])]
+    # 착지 팝업(공지/광고) 분기: 북마크 화면이 아닌 팝업에 착지하면
+    # 닫기/확인을 눌러 북마크·방문기록 화면으로 복귀한다
+    # (2027-01-01 팝업 착지 실패 + checkpoint 120초 대기 실측).
+    steps = [open_expect("com.nullable.slrclub",
+                         ["북마크", "전체 삭제", "닫기", "확인"],
+                         branches=[
+                             {"text": "전체 삭제", "steps": [
+                                 prog_step("back", ["북마크", "방문기록"])]},
+                             {"text": "닫기", "steps": [
+                                 tap_expect("닫기", ["북마크", "방문기록"])]},
+                             {"text": "확인", "steps": [
+                                 tap_expect("확인", ["북마크", "방문기록"])]},
+                         ])]
     if tab == "방문기록":
         steps.append(tap_expect("방문기록", ["전체 삭제", "더 보기"],
                                 step_id="history_open",

@@ -55,10 +55,28 @@ public class BoosterReceiver extends BroadcastReceiver {
             final PendingResult pending = goAsync();
             new Thread(() -> {
                 try {
-                    if (!Booster.bootRecover(app)) return;
+                    Config.prefs(app).edit()
+                            .putInt("booster_boot_retry_attempt", attempt)
+                            .apply();
+                    if (!Booster.bootRecover(app)) {
+                        // consent 꺼짐 등: 재시도 알람을 이어가지 않는다.
+                        cancelBootRecovery(app);
+                        return;
+                    }
                     boolean ok = AdbManager.get(app).recoverAfterBoot();
-                    if (!ok && attempt < 4) {
+                    if (ok) {
+                        Config.prefs(app).edit()
+                                .putInt("booster_boot_retry_attempt", 0)
+                                .putBoolean("booster_boot_retry_exhausted", false)
+                                .apply();
+                    } else if (attempt < 4) {
                         scheduleRetry(app, attempt + 1);
+                    } else {
+                        // 재시도 상한: 무한 주기 반복 금지. 멈추고
+                        // 실패를 booster_status에 노출한다.
+                        Config.prefs(app).edit()
+                                .putBoolean("booster_boot_retry_exhausted", true)
+                                .apply();
                     }
                 } finally {
                     pending.finish();
@@ -69,8 +87,29 @@ public class BoosterReceiver extends BroadcastReceiver {
 
     /** 부팅 직후: Wi-Fi 연결을 기다리며 30초→2분→5분 간격으로 재시도한다. */
     static void scheduleBootRecovery(Context ctx) {
-        if (!Booster.bootRecover(ctx)) return;
+        if (!Booster.bootRecover(ctx)) {
+            cancelBootRecovery(ctx);
+            return;
+        }
+        Config.prefs(ctx).edit()
+                .putInt("booster_boot_retry_attempt", 0)
+                .putBoolean("booster_boot_retry_exhausted", false)
+                .apply();
         scheduleRetry(ctx, 0);
+    }
+
+    /** 예약된 부팅 복구 재시도 알람 전부 취소(consent 끄기 등). */
+    static void cancelBootRecovery(Context ctx) {
+        AlarmManager am = ctx.getSystemService(AlarmManager.class);
+        for (int attempt = 0; attempt <= 4; attempt++) {
+            Intent i = new Intent(ctx, BoosterReceiver.class)
+                    .setAction(ACTION_BOOT_RETRY)
+                    .putExtra(EXTRA_ATTEMPT, attempt);
+            PendingIntent pi = PendingIntent.getBroadcast(ctx, 7000 + attempt, i,
+                    PendingIntent.FLAG_UPDATE_CURRENT
+                            | PendingIntent.FLAG_IMMUTABLE);
+            try { am.cancel(pi); } catch (Exception ignored) {}
+        }
     }
 
     private static void scheduleRetry(Context ctx, int attempt) {

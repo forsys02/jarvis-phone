@@ -22,9 +22,18 @@ from one_cue_core import open_expect, popup_branches, tap_expect
 
 
 def program(app_id, name, steps):
+    # 스모크는 답해줄 사람이 없는 자동 주행이라 checkpoint 대기가
+    # 실패 1건당 120초를 먹고 릴레이 TTL(150초) 만료로 찍혔다
+    # (2027-01-01 SLR 152.6초). 실패하면 바로 멈춰 값으로 보고한다.
     return {"format": "nyangson-program/1", "id": app_id, "name": name,
-            "on_error": "checkpoint", "steps": steps,
+            "on_error": "stop", "steps": steps,
             "resume_auto": True}
+
+
+def stop_on_error(prog):
+    prog = dict(prog)
+    prog["on_error"] = "stop"
+    return prog
 
 
 def apartner_list_steps():
@@ -50,7 +59,7 @@ def scenarios(query):
          program("coupang", "쿠팡 검색 smoke",
                  coupang.build(query, practice=True))),
         ("kurly", "컬리 검색(담기 없음)", "program",
-         kurly.build_program(query, practice=True)),
+         stop_on_error(kurly.build_program(query, practice=True))),
         ("korail", "코레일 열차 조회", "program",
          program("korail", "코레일 조회 smoke",
                  korail.build(lookup=True))),
@@ -165,6 +174,11 @@ def preflight(relay, base):
         step = ((d.get("result") or {}).get("steps") or [{}])[0]
         vals["overlay_granted"] = step.get("overlay_granted")
         vals["screen_on"] = step.get("screen_on")
+        # 파일 접근은 재설치로 SAF 허용이 날아갈 수 있어 값으로만
+        # 보고한다(폴더 재허용은 사람 손 필요, 전체 스모크를 막지 않음).
+        vals["file_feature_enabled"] = step.get("file_feature_enabled")
+        vals["file_granted"] = step.get("file_granted")
+        vals["file_write_granted"] = step.get("file_write_granted")
     except Exception as e:
         vals["settings_error"] = repr(e)[:120]
     vals["autostart"] = "unknown(ADB appops 10008/10021 확인)"
