@@ -162,7 +162,7 @@ final class RoutineManager {
             if ("batch".equals(a) || a.startsWith("routine_")
                     // page2 페어링/셸/화면 이동은 루틴으로 예약 실행하지 않는다.
                     || "adb_pair".equals(a) || "adb_shell".equals(a)
-                    || "adb_grant_self".equals(a) || "booster_open".equals(a)
+                    || "adb_grant_self".equals(a) || "adb_fixed_5555".equals(a) || "booster_open".equals(a)
                     || "program_run".equals(a) || a.startsWith("file_")) {
                 throw new SecurityException("routine_action_not_allowed: " + a);
             }

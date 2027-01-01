@@ -41,7 +41,7 @@ final class Security {
             "mobile_data_on", "mobile_data_off",
             "hotspot_on", "hotspot_off",
             "deep_link", "settings_open",
-            "adb_pair", "adb_connect", "adb_shell", "adb_grant_self",
+            "adb_pair", "adb_connect", "adb_shell", "adb_grant_self", "adb_fixed_5555",
             "tailscale_on", "tailscale_off",
             "wireless_debug_on", "wireless_debug_off",
             "routine_create", "routine_delete",

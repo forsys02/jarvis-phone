@@ -1,6 +1,6 @@
 # 냥손 자비스
 
-구성요소 버전 — APK **0.11.74** (내부 배포, 소스에서 자기 서명키로 빌드) · PC **0.4.24** (직접 HTTPS 8989, 출발지 서명+토큰) · 릴레이 **0.10.95** · 관제 공간 안내 **0.10.80** · 프로토콜 **1.0** (숫자는 따로 올린다. 원본은 `versions.json`, 전파는 `tools/sync_versions.py`)
+구성요소 버전 — APK **0.11.75** (내부 배포, 소스에서 자기 서명키로 빌드) · PC **0.4.24** (직접 HTTPS 8989, 출발지 서명+토큰) · 릴레이 **0.10.96** · 관제 공간 안내 **0.10.80** · 프로토콜 **1.0** (숫자는 따로 올린다. 원본은 `versions.json`, 전파는 `tools/sync_versions.py`)
 
 PC 없이 내 Muse와 안드로이드 핸드폰만으로, 화면 읽기·승인 후 탭·텍스트 입력·스크롤·배치를 맡기는 하이브리드 자비스입니다.
 
@@ -239,8 +239,8 @@ Gradle 없이 수동 빌드합니다. JDK와 Android SDK(build-tools, platforms)
 ```bash
 cd android
 ./build.sh
-# 출력: ../dist/nyangson-0.11.74.apk
-#       ../docs/nyangson-0.11.74.apk 복사 (GitHub Pages에서 바로 받게)
+# 출력: ../dist/nyangson-0.11.75.apk
+#       ../docs/nyangson-0.11.75.apk 복사 (GitHub Pages에서 바로 받게)
 #       ../docs/MANIFEST.json sha256 갱신
 ```
 
@@ -253,12 +253,12 @@ cd android
 배포본을 설치하기 전에 최소한 아래를 대조합니다.
 
 ```bash
-python3 tools/verify_apk.py docs/nyangson-0.11.74.apk --manifest docs/MANIFEST.json
+python3 tools/verify_apk.py docs/nyangson-0.11.75.apk --manifest docs/MANIFEST.json
 # 소스를 다시 빌드했다면 배포본과 내용 해시 비교(서명 파일·zip 타임스탬프 제외)
-python3 tools/verify_apk.py docs/nyangson-0.11.74.apk --manifest docs/MANIFEST.json --compare dist/nyangson-0.11.74.apk
-apksigner verify --print-certs docs/nyangson-0.11.74.apk
-aapt2 dump badging docs/nyangson-0.11.74.apk
-aapt2 dump permissions docs/nyangson-0.11.74.apk
+python3 tools/verify_apk.py docs/nyangson-0.11.75.apk --manifest docs/MANIFEST.json --compare dist/nyangson-0.11.75.apk
+apksigner verify --print-certs docs/nyangson-0.11.75.apk
+aapt2 dump badging docs/nyangson-0.11.75.apk
+aapt2 dump permissions docs/nyangson-0.11.75.apk
 ```
 
 MANIFEST 서명 공개키 지문(별도 게시): RSA-3072, 공개키 DER SHA256 `a9ebd49837083529a2bdaddec3c672ee6917ecac5452f73e147e88eae55c4a72`. 설치 페이지에도 같은 지문이 게시돼 있습니다. 해시만으로는 같은 출처에서 MANIFEST와 APK가 함께 변조된 경우를 막지 못하므로, 먼저 MANIFEST 서명을 이 지문의 공개키로 검증하고 그다음 해시를 대조하세요.

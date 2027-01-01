@@ -55,7 +55,7 @@ final class SystemActions {
             // 부스터 빌드에서는 앱 허용 토글(기본 OFF) 게이트를 거친다.
             case "booster_status": case "booster_open":
             case "adb_pair": case "adb_connect": case "adb_shell": case "adb_batch": case "adb_one_cue":
-            case "adb_grant_self":
+            case "adb_grant_self": case "adb_fixed_5555":
             case "wireless_debug_on": case "wireless_debug_off":
             case "tailscale_on": case "tailscale_off":
                 return BoosterBridge.run(ctx, action, step);

@@ -76,6 +76,9 @@ final class AdbManager extends AbsAdbConnectionManager {
         idleOff = () -> {
             if (System.currentTimeMillis() - lastUseAt < IDLE_OFF_MS) return;
             if (!autoTurnedOn) return;
+            // 5555 고정 모드: 무선디버깅을 끄면 리스너까지 죽을 수 있어
+            // 유휴 자동 꺼짐을 건너뛴다(고정 포트가 목적이다).
+            if (Booster.fixed5555(this.ctx)) return;
             autoTurnedOn = false;
             disconnectQuietly();
             try { Booster.wirelessDebug(this.ctx, false); } catch (Exception ignored) {}
@@ -1249,6 +1252,123 @@ final class AdbManager extends AbsAdbConnectionManager {
         synchronized (buf) { return buf.toString("UTF-8"); }
     }
 
+    /** 127.0.0.1:5555 리스너가 실제로 열려 있는지 소켓으로 확인한다. */
+    static boolean fixed5555Listening() {
+        try (java.net.Socket s = new java.net.Socket()) {
+            s.connect(new java.net.InetSocketAddress("127.0.0.1", 5555), 1500);
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /**
+     * 5555 고정 모드(2027-01-01 사용자 결정): 체크박스 ON이면 즉시,
+     * 부팅 복구 뒤에도 내장 ADB 연결로 adbd에 tcpip:5555 호스트 요청을
+     * 보내 5555 리스너를 연다. Termux+Tasker 포트 스캔 대체.
+     * getprop만 보고 already_fixed로 끝내지 않는다 — 무선디버깅 토글이
+     * service.adb.tcp.port를 0으로 되돌리고 리스너가 죽은 실측이 있어,
+     * 실제 소켓 리스닝까지 확인해야 고정 완료다.
+     * tcpip 실행 시 adbd가 재시작돼 내장 연결이 끊기므로 재접속을 시도하고,
+     * 재접속 실패해도 5555 리스닝이 확인되면 성공으로 보고한다.
+     */
+    JSONObject applyFixed5555(boolean on) throws Exception {
+        Booster.setFixed5555(ctx, on);
+        JSONObject o = new JSONObject();
+        o.put("ok", true);
+        o.put("fixed_5555", on);
+        if (!on) {
+            Booster.recordFixed5555(ctx, "off");
+            o.put("result", "off");
+            o.put("listening_5555", fixed5555Listening());
+            o.put("note", "고정 모드만 껐어요. 이미 열린 5555 리스너는 재부팅/무선디버깅 토글까지 남을 수 있어요.");
+            return o;
+        }
+        ensureAwake();
+        if (!isConnected()) connectInternal();
+        String tcpPort = "";
+        try { tcpPort = shellRaw("getprop service.adb.tcp.port").trim(); }
+        catch (Exception ignored) {}
+        if ("5555".equals(tcpPort) && fixed5555Listening()) {
+            Booster.recordFixed5555(ctx, "already_fixed");
+            o.put("result", "already_fixed");
+            o.put("listening_5555", true);
+            o.put("tcp_port", tcpPort);
+            return o;
+        }
+        // adbd에 tcpip:5555 서비스 요청. 응답을 짧게 읽고 끊긴다.
+        String response = "";
+        try {
+            AdbStream stream = openStream("tcpip:5555");
+            final ByteArrayOutputStream buf = new ByteArrayOutputStream();
+            Thread reader = new Thread(() -> {
+                try {
+                    InputStream in = stream.openInputStream();
+                    byte[] chunk = new byte[1024];
+                    int n;
+                    while ((n = in.read(chunk)) >= 0) {
+                        synchronized (buf) { buf.write(chunk, 0, n); }
+                        if (buf.size() > 4096) break;
+                    }
+                } catch (Exception ignored) {}
+            }, "nyangson-adb-tcpip");
+            reader.setDaemon(true);
+            reader.start();
+            reader.join(5000);
+            try { stream.close(); } catch (Exception ignored) {}
+            synchronized (buf) { response = buf.toString("UTF-8").trim(); }
+        } catch (Exception e) {
+            // adbd 재시작으로 스트림이 끊기는 것은 정상 경로다.
+            response = "stream_closed:" + e.getMessage();
+        }
+        disconnectQuietly();
+        boolean listening = false;
+        long deadline = System.currentTimeMillis() + 15000;
+        while (System.currentTimeMillis() < deadline) {
+            if (fixed5555Listening()) { listening = true; break; }
+            Thread.sleep(500);
+        }
+        // 내장 연결 복구 시도: TLS 랜덤 포트 먼저, 안 되면 5555로.
+        String reconnect = "not_tried";
+        try {
+            Thread.sleep(1000);
+            ensureAwake();
+            connectInternal();
+            reconnect = isConnected() ? "reconnected" : "failed";
+        } catch (Exception e1) {
+            try {
+                disconnectQuietly();
+                if (tryConnectPort(5555)) reconnect = "reconnected_via_5555";
+                else reconnect = "failed:" + e1.getMessage();
+            } catch (Exception e2) {
+                reconnect = "failed:" + e2.getMessage();
+            }
+        }
+        String afterPort = "";
+        if (isConnected()) {
+            try { afterPort = shellRaw("getprop service.adb.tcp.port").trim(); }
+            catch (Exception ignored) {}
+        }
+        if (!listening) listening = fixed5555Listening();
+        String result = listening ? "applied" : "failed";
+        Booster.recordFixed5555(ctx, listening ? result
+                : "fixed_5555_failed: tcp_port_after=" + afterPort);
+        o.put("ok", listening);
+        o.put("result", result);
+        o.put("listening_5555", listening);
+        o.put("tcp_port_before", tcpPort);
+        o.put("tcp_port_after", afterPort);
+        o.put("tcpip_response", response);
+        o.put("reconnect", reconnect);
+        o.put("adb_connected", isConnected());
+        if (!listening) {
+            throw new IllegalStateException(
+                    "fixed_5555_failed: tcp_port_after=" + afterPort
+                    + " response=" + response);
+        }
+        return o;
+    }
+
     /** 자기 자신에게 WRITE_SECURE_SETTINGS 부여 (재부팅 복구·접근성 복구용). */
     JSONObject grantSelf() throws Exception {
         if (ctx.checkSelfPermission("android.permission.WRITE_SECURE_SETTINGS")
@@ -1427,8 +1547,12 @@ final class AdbManager extends AbsAdbConnectionManager {
                 try {
                     ensureAccessibilityEnabled();
                 } catch (Exception ignored) {}
+                // 5555 고정 모드면 부팅 복구 뒤 tcpip:5555 재적용.
+                if (Booster.fixed5555(ctx)) {
+                    try { applyFixed5555(true); } catch (Exception ignored) {}
+                }
             }
-            return isConnected();
+            return isConnected() || fixed5555Listening();
         } catch (Exception e) {
             return false;
         }

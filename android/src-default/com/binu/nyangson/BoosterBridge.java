@@ -34,6 +34,10 @@ final class BoosterBridge {
     static JSONObject tailscale(Context c, boolean on) {
         throw notIncluded(on ? "tailscale_on" : "tailscale_off");
     }
+    static boolean fixed5555(Context c) { return false; }
+    static JSONObject setFixed5555(Context c, boolean on) {
+        throw notIncluded("adb_fixed_5555");
+    }
     static boolean shellAllowed(String command) { return false; }
     static void scheduleBootRecovery(Context c) { /* 기본 빌드: 부스터 없음 */ }
 

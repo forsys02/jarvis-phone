@@ -142,7 +142,7 @@ class _NoRedirect(HTTPRedirectHandler):
 PC_QUEUE = []
 PC_RESULTS = {}
 PC_LAST_SEEN = [0]
-VERSION = "0.10.95"
+VERSION = "0.10.96"
 BLUEPRINT_VERSION = "0.10.80"  # 관제 공간 안내 버전. 안내가 바뀔 때만 올리고, 그때만 공간 갱신 대상
 SPACE_VERSION = BLUEPRINT_VERSION  # 같은 값의 별칭
 PROTOCOL_VERSION = "1.0"  # APK-릴레이 규약. 메이저가 다르면 호환 불가
@@ -1119,7 +1119,8 @@ ALLOWED_ACTIONS = {"snapshot", "tap", "type", "search", "tap_best", "pick_and_ta
                    "routine_set_enabled", "routine_run", "program_run",
                    # page2 고급 부스터 (필요한 사람만, 앱 허용 게이트)
                    "booster_status", "booster_open", "adb_pair", "adb_connect",
-                   "adb_shell", "adb_batch", "adb_one_cue", "adb_grant_self", "wireless_debug_on",
+                   "adb_shell", "adb_batch", "adb_one_cue", "adb_grant_self", "adb_fixed_5555",
+                   "wireless_debug_on",
                    "wireless_debug_off", "tailscale_on", "tailscale_off"}
 # ALLOWED_ACTIONS는 릴레이가 아는 액션 카탈로그이지 통과 게이트가 아니다.
 # 폰(APK)에 새 액션이 먼저 들어가도 릴레이 업데이트를 기다리지 않게,
@@ -1307,6 +1308,8 @@ CAPABILITIES = {
         "adb_shell": {"payload": {"command": "화이트리스트만: id, getprop, settings get, adb_wifi_enabled/접근성 복구 put, 자기 pm grant, input tap/swipe/keyevent 숫자, dumpsys accessibility, uiautomator dump+cat(고정 경로), cmd package list packages"},
                       "note": "셸 메타문자·임의 명령 거부, 출력 8000자 절단"},
         "adb_grant_self": {"note": "WRITE_SECURE_SETTINGS 자기 부여. 샤오미는 USB 디버깅(보안 설정) 추가 토글 필요할 수 있음"},
+        "adb_fixed_5555": {"payload": {"on": True},
+                      "note": "5555 고정 모드 토글. 켜면 즉시+부팅 복구 뒤 tcpip:5555 재적용. 고정 포트 상시 노출이라 앱 체크박스 기본 OFF, 부스터 허용 게이트"},
         "wireless_debug_on/wireless_debug_off": "권한 부여 후 직접 토글, 없으면 개발자 옵션 화면 열고 사람 게이트. 재부팅 후 자동 재켜기+재접속(30초~5분 재시도)",
         "tailscale_on/tailscale_off": "공개 자동화 인텐트(AutomationActivity→IPNReceiver 폴백) 후 VPN 활성 실제 검증. 최초 로그인/VPN 동의는 사람 직접. auth key는 일회용으로 발급해 복사 가능한 한 줄로 주고 사용자가 직접 붙여넣는 것을 기본으로 한다(릴레이 payload에 키를 싣지 않음)",
         "human_gates": ["개발자 옵션 PIN", "이 네트워크에서 무선 디버깅 허용", "페어링 코드 직접 입력(알림 답장/앱 입력칸)", "Tailscale 설치 확인", "VPN 연결 요청 OK", "로그인 SSO/auth key", "기기 승인(켜진 tailnet)"],
@@ -1321,7 +1324,7 @@ CAPABILITIES = {
 ROUTINE_STEP_ACTIONS = (ALLOWED_ACTIONS - {"batch", "routine_create", "routine_list",
                         "routine_delete", "routine_set_enabled", "routine_run",
                         # page2 페어링/셸/화면 이동은 예약 실행하지 않는다.
-                        "adb_pair", "adb_shell", "adb_batch", "adb_one_cue", "adb_grant_self",
+                        "adb_pair", "adb_shell", "adb_batch", "adb_one_cue", "adb_grant_self", "adb_fixed_5555",
                         "booster_open",
                         # 파일 액션은 예약 실행하지 않는다(반복 유출/변경 방지).
                         "file_list", "file_read", "file_write", "file_mkdir",

@@ -45,6 +45,7 @@ final class Booster {
     static final String KEY_CONSENT = "booster_consent";
     static final String KEY_ADB_PAIRED = "booster_adb_paired";
     static final String KEY_BOOT_RECOVER = "booster_boot_recover";
+    static final String KEY_FIXED_5555 = "booster_fixed_5555";
     private static final String CHANNEL = "nyangson_booster";
     static final int PAIR_NOTIFICATION_ID = 4242;
 
@@ -65,6 +66,21 @@ final class Booster {
     static void setAdbPaired(Context c, boolean paired) {
         Config.prefs(c).edit().putBoolean(KEY_ADB_PAIRED, paired)
                 .putBoolean(KEY_BOOT_RECOVER, paired).apply();
+    }
+
+    static boolean fixed5555(Context c) {
+        return c != null && Config.prefs(c).getBoolean(KEY_FIXED_5555, false);
+    }
+
+    static void setFixed5555(Context c, boolean on) {
+        Config.prefs(c).edit().putBoolean(KEY_FIXED_5555, on).apply();
+    }
+
+    static void recordFixed5555(Context c, String result) {
+        Config.prefs(c).edit()
+                .putString("booster_fixed_5555_last_result", result)
+                .putLong("booster_fixed_5555_last_at", System.currentTimeMillis())
+                .apply();
     }
 
     static boolean bootRecover(Context c) {
@@ -101,6 +117,12 @@ final class Booster {
         o.put("adb_paired", adbPaired(ctx));
         o.put("adb_connected", AdbManager.connectedNow());
         o.put("boot_recover", bootRecover(ctx));
+        o.put("fixed_5555", fixed5555(ctx));
+        o.put("listening_5555", AdbManager.fixed5555Listening());
+        o.put("fixed_5555_last_result", Config.prefs(ctx)
+                .getString("booster_fixed_5555_last_result", ""));
+        o.put("fixed_5555_last_at", Config.prefs(ctx)
+                .getLong("booster_fixed_5555_last_at", 0));
         o.put("pair_stage", Config.prefs(ctx).getString("booster_pair_stage", ""));
 
         JSONObject ts = new JSONObject();

@@ -38,6 +38,10 @@ final class BoosterBridge {
     static JSONObject tailscale(Context c, boolean on) throws Exception {
         return Booster.tailscale(c, on);
     }
+    static boolean fixed5555(Context c) { return Booster.fixed5555(c); }
+    static JSONObject setFixed5555(Context c, boolean on) throws Exception {
+        return AdbManager.get(c).applyFixed5555(on);
+    }
     static boolean shellAllowed(String command) { return AdbManager.shellAllowed(command); }
     static void scheduleBootRecovery(Context c) { BoosterReceiver.scheduleBootRecovery(c); }
 
@@ -67,6 +71,9 @@ final class BoosterBridge {
             case "adb_grant_self":
                 Booster.requireConsent(ctx, action);
                 return AdbManager.get(ctx).grantSelf();
+            case "adb_fixed_5555":
+                Booster.requireConsent(ctx, action);
+                return AdbManager.get(ctx).applyFixed5555(step.optBoolean("on", true));
             case "wireless_debug_on":
                 Booster.requireConsent(ctx, action);
                 return Booster.wirelessDebug(ctx, true);

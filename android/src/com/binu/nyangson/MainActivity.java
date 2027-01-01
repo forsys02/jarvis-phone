@@ -66,6 +66,7 @@ public class MainActivity extends Activity {
     private TextView boosterMessage;
     private EditText pairCodeInput;
     private Button boosterConsentButton;
+    private Button fixed5555Button;
     private Button activateButton;
     private ScrollView scrollView;
     private LinearLayout pairCard;
@@ -506,6 +507,12 @@ public class MainActivity extends Activity {
         boosterBox.addView(button("A5. 자기 권한 부여 (재부팅 복구용)", v ->
                 runBooster("A5 자기 권한 부여",
                         () -> BoosterBridge.grantSelf(this))));
+        fixed5555Button = button("", v -> {
+            boolean target = !BoosterBridge.fixed5555(this);
+            runBooster(target ? "5555 고정 켜기" : "5555 고정 끄기",
+                    () -> BoosterBridge.setFixed5555(this, target));
+        });
+        boosterBox.addView(fixed5555Button);
         boosterBox.addView(button("되돌리기: 무선 디버깅 끄기", v ->
                 runBooster("무선 디버깅 끄기",
                         () -> BoosterBridge.wirelessDebug(this, false))));
@@ -1617,6 +1624,11 @@ public class MainActivity extends Activity {
                     ? "✅ 고급 부스터 허용 켜짐 (누르면 끄기)"
                     : "⬜ 고급 부스터 허용 꺼짐 (누르면 켜기)");
         }
+        if (fixed5555Button != null) {
+            fixed5555Button.setText(BoosterBridge.fixed5555(this)
+                    ? "✅ 5555 포트로 고정하여 부팅 시 무선 ADB (누르면 끄기)"
+                    : "⬜ 5555 포트로 고정하여 부팅 시 무선 ADB (누르면 켜기)");
+        }
         try {
             org.json.JSONObject st = BoosterBridge.status(this);
             org.json.JSONObject ts = st.optJSONObject("tailscale");
@@ -1625,6 +1637,8 @@ public class MainActivity extends Activity {
                     + (st.optBoolean("wireless_debugging_on") ? "✅" : "⬜") + " 무선 디버깅 켜짐\n"
                     + (st.optBoolean("adb_paired") ? "✅" : "⬜") + " 내장 ADB 페어링\n"
                     + (st.optBoolean("adb_connected") ? "✅" : "⬜") + " 내장 ADB 접속 중\n"
+                    + (st.optBoolean("fixed_5555") ? "✅" : "⬜") + " 5555 고정 모드"
+                    + (st.optBoolean("listening_5555") ? " · 리스닝 중" : " · 리스너 꺼짐") + "\n"
                     + (st.optBoolean("write_secure_settings_granted") ? "✅" : "⬜")
                     + " 자기 권한 (재부팅 복구)\n"
                     + (ts != null && ts.optBoolean("installed") ? "✅" : "⬜") + " Tailscale 설치"

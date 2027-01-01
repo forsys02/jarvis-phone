@@ -537,6 +537,11 @@ final class JobExecutor {
                 break;
             }
             case "adb_grant_self":
+            case "adb_fixed_5555": {
+                step.put("action", action);
+                step.put("on", payload.optBoolean("on", true));
+                break;
+            }
             case "wireless_debug_on": case "wireless_debug_off":
             case "tailscale_on": case "tailscale_off":
                 step.put("action", action);
@@ -1522,7 +1527,7 @@ final class JobExecutor {
             case "media_volume_up": case "media_volume_down":
             case "media_volume_mute": case "media_shuffle_all":
             case "booster_status": case "booster_open": case "adb_pair":
-            case "adb_connect": case "adb_shell": case "adb_batch": case "adb_one_cue": case "adb_grant_self":
+            case "adb_connect": case "adb_shell": case "adb_batch": case "adb_one_cue": case "adb_grant_self": case "adb_fixed_5555":
             case "wireless_debug_on": case "wireless_debug_off":
             case "tailscale_on": case "tailscale_off":
             case "file_list": case "file_read": case "file_write":
