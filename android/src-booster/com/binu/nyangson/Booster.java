@@ -131,6 +131,8 @@ final class Booster {
         // 대조해 어느 포트가 adbd인지 값으로 구분한다.
         o.put("adb_connect_port", Config.prefs(ctx)
                 .getInt("booster_connect_port", -1));
+        o.put("adb_connect_source", Config.prefs(ctx)
+                .getString("booster_connect_source", ""));
         o.put("last_repair_result", Config.prefs(ctx)
                 .getString("booster_last_repair_result", ""));
         o.put("last_repair_at", Config.prefs(ctx)

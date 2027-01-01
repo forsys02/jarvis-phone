@@ -1,8 +1,8 @@
 {
   "apk_distribution": "internal_binary_source_in_repo",
   "apk_url": "internal://not-in-repo",
-  "apk_version": "0.11.79",
-  "apk_version_code": 117,
+  "apk_version": "0.11.80",
+  "apk_version_code": 118,
   "booster_apk_sha256": "a9ba020dffcf6e0a56185e60388ca30d61fac805aae53fd3ac08d849f83c4fc5",
   "booster_apk_url": "internal://not-in-repo",
   "bootstrap_sha256": "0d32ed2adf6320b436a7814b4e1ba5d634747106b82da489ee249054234a00be",
@@ -54,10 +54,10 @@
   "relay_sha256": "5848b97d3d623d188bb45c6d2e2f25cf53a3f6b5e9a1d6bfca703c97de9a6129",
   "relay_url": "relay.py",
   "relay_version": "0.10.96",
-  "sha256": "b2d923f0f2d832116d64b34ec9908141860b88ea9eb006b269ea05916995ba62",
+  "sha256": "8461bc18384faf8bd158b6cbe0669e92027ada5db1081b8070ab904d0a23f04c",
   "source_repo": "https://github.com/forsys02/jarvis-phone",
   "space_version": "0.10.80",
   "supervisor_sha256": "a2ff010fbaf500f4ab4adde9463496eceb743562c48914522fa274c0dc56dea0",
   "supervisor_url": "tunnel_supervisor.py",
-  "version": "0.11.79"
+  "version": "0.11.80"
 }

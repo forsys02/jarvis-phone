@@ -605,6 +605,7 @@ final class AdbManager extends AbsAdbConnectionManager {
         }
         int port = portHint > 0 ? portHint
                 : discoverPort(AdbMdns.SERVICE_TYPE_TLS_CONNECT, 10_000);
+        String source = portHint > 0 ? "saved" : "mdns";
         boolean ok = tryConnectPort(port);
         if (!ok && portHint > 0) {
             // 저장 포트가 바뀌었으면 mDNS 재발견으로 폴백한다.
@@ -612,6 +613,7 @@ final class AdbManager extends AbsAdbConnectionManager {
                     AdbMdns.SERVICE_TYPE_TLS_CONNECT, 10_000);
             if (discovered > 0 && discovered != port) {
                 port = discovered;
+                source = "mdns";
                 ok = tryConnectPort(port);
             }
         }
@@ -627,6 +629,7 @@ final class AdbManager extends AbsAdbConnectionManager {
                 if (candidate == port) continue;
                 if (tryConnectPort(candidate)) {
                     port = candidate;
+                    source = "scan";
                     ok = true;
                     pairStage("port_scan_connected_" + candidate);
                     break;
@@ -646,7 +649,9 @@ final class AdbManager extends AbsAdbConnectionManager {
         o.put("connected", true);
         if (port > 0) {
             o.put("connect_port", port);
-            Config.prefs(ctx).edit().putInt("booster_connect_port", port).apply();
+            o.put("connect_source", source);
+            Config.prefs(ctx).edit().putInt("booster_connect_port", port)
+                    .putString("booster_connect_source", source).apply();
         }
         o.put("id", shellRaw("id").trim());
         return o;
@@ -1625,6 +1630,17 @@ final class AdbManager extends AbsAdbConnectionManager {
                 return false;
             }
             if (!Booster.adbPaired(ctx)) return false;
+            // 설정창은 마지막 수단이다(2027-01-02 형님 지시: 붙으면
+            // 디버깅 창은 꺼줘, 화면 방해 금지). 페어링 키가 있는
+            // 기기는 백그라운드 무선디버깅 켜기+mDNS/스캔 접속이
+            // 먼저고, 설정창 재페어링은 부팅 재시도 마지막 회차에만
+            // 연다. 그전 회차는 화면 안 열고 재시도 알람에 맡긴다.
+            int attempt = Config.prefs(ctx)
+                    .getInt("booster_boot_retry_attempt", 0);
+            if (attempt < 4) {
+                recordRepair("paired_background_retry_skip_settings");
+                return false;
+            }
             if (!ensureWirelessDebuggingOn()) return false;
             android.app.KeyguardManager km = ctx.getSystemService(
                     android.app.KeyguardManager.class);
@@ -1789,9 +1805,28 @@ final class AdbManager extends AbsAdbConnectionManager {
                     try { applyFixed5555(true); } catch (Exception ignored) {}
                 }
             }
-            return isConnected() || fixed5555Listening();
+            boolean ok = isConnected() || fixed5555Listening();
+            if (ok) closeSettingsIfForeground();
+            return ok;
         } catch (Exception e) {
             return false;
         }
+    }
+
+    /**
+     * 붙으면 디버깅 설정창은 꺼준다(2027-01-02 형님 지시). 설정 앱이
+     * 전경일 때만 홈으로 복귀하고, 다른 앱 사용 중이면 건드리지 않는다.
+     */
+    void closeSettingsIfForeground() {
+        try {
+            HandService hand = HandService.instance;
+            if (hand == null) return;
+            String cur = hand.currentPackage();
+            if ("com.android.settings".equals(cur)) {
+                hand.global(android.accessibilityservice.AccessibilityService
+                        .GLOBAL_ACTION_HOME);
+                recordRepair("settings_closed_home");
+            }
+        } catch (Exception ignored) {}
     }
 }
