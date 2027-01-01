@@ -266,12 +266,24 @@ final class AdbManager extends AbsAdbConnectionManager {
         // NsdManager start/stop이 VPN 환경에서 매달릴 수 있어(2026-12-31
         // 실측 discover_start에서 정지) 별도 스레드+상한으로 감싼다.
         Thread mdnsThread = new Thread(() -> {
+            android.net.wifi.WifiManager.MulticastLock lock = null;
             try {
+                // 멀티캐스트 락 없이는 mDNS 응답이 필터링돼 발견이
+                // 실패할 수 있다(리붓 후 포트 변경 실측).
+                android.net.wifi.WifiManager wm = (android.net.wifi.WifiManager)
+                        ctx.getApplicationContext()
+                                .getSystemService(Context.WIFI_SERVICE);
+                if (wm != null) {
+                    lock = wm.createMulticastLock("nyangson-mdns");
+                    lock.setReferenceCounted(false);
+                    lock.acquire();
+                }
                 mdns.start();
                 latch.await(timeoutMs, TimeUnit.MILLISECONDS);
             } catch (Exception ignored) {
             } finally {
                 try { mdns.stop(); } catch (Exception ignored) {}
+                if (lock != null) try { lock.release(); } catch (Exception ignored) {}
             }
         }, "nyangson-mdns");
         mdnsThread.setDaemon(true);
@@ -343,6 +355,106 @@ final class AdbManager extends AbsAdbConnectionManager {
                     ctx.getSystemService(Context.CONNECTIVITY_SERVICE);
             cm.bindProcessToNetwork(null);
         } catch (Exception ignored) {}
+    }
+
+    // ---- Wi-Fi 소켓 팩토리 프록시 (2027-01-02 S23 FE 실측) -------------
+    // bindProcessToNetwork(wifi)가 false를 반환하면(VPN 상시 환경) 프로세스
+    // 전체 바인딩으로는 adbd TLS 임의 포트에 닿지 못한다. libadb는 소켓을
+    // 직접 만들어 팩토리 주입이 안 되므로, 127.0.0.1 로컬 프록시를 열고
+    // Wi-Fi Network.getSocketFactory() 소켓으로 adbd에 중계한다. 소켓 단위
+    // 바인딩이라 VPN 라우팅을 우회하고, 인증은 libadb TLS+페어링 키가
+    // 그대로 수행한다(프록시는 바이트 중계만, 외부 노출 없음: 루프백 전용).
+    private java.net.ServerSocket adbProxyServer;
+    private volatile boolean adbProxyRunning;
+
+    private synchronized int startWifiProxy(Network wifi, String host, int port)
+            throws Exception {
+        stopWifiProxy();
+        java.net.ServerSocket server = new java.net.ServerSocket(
+                0, 1, java.net.InetAddress.getByName("127.0.0.1"));
+        adbProxyServer = server;
+        adbProxyRunning = true;
+        Thread acceptThread = new Thread(() -> {
+            while (adbProxyRunning) {
+                java.net.Socket client = null;
+                java.net.Socket upstream = null;
+                try {
+                    client = server.accept();
+                    upstream = wifi.getSocketFactory().createSocket();
+                    upstream.connect(
+                            new java.net.InetSocketAddress(host, port), 5000);
+                    pairStage("wifi_proxy_upstream_connected");
+                    final java.net.Socket c = client;
+                    final java.net.Socket u = upstream;
+                    Thread up = new Thread(() -> pump(c, u), "nyangson-adb-proxy-up");
+                    Thread down = new Thread(() -> pump(u, c), "nyangson-adb-proxy-down");
+                    up.setDaemon(true); down.setDaemon(true);
+                    up.start(); down.start();
+                } catch (Exception e) {
+                    pairStage("wifi_proxy_failed");
+                    closeQuietly(client); closeQuietly(upstream);
+                    if (!adbProxyRunning) break;
+                }
+            }
+        }, "nyangson-adb-proxy");
+        acceptThread.setDaemon(true);
+        acceptThread.start();
+        pairStage("wifi_proxy_started");
+        return server.getLocalPort();
+    }
+
+    private static void pump(java.net.Socket from, java.net.Socket to) {
+        try {
+            InputStream in = from.getInputStream();
+            java.io.OutputStream out = to.getOutputStream();
+            byte[] buf = new byte[16384];
+            int n;
+            while ((n = in.read(buf)) >= 0) {
+                out.write(buf, 0, n);
+                out.flush();
+            }
+        } catch (Exception ignored) {
+        } finally {
+            closeQuietly(from); closeQuietly(to);
+        }
+    }
+
+    private static void closeQuietly(java.net.Socket s) {
+        if (s != null) try { s.close(); } catch (Exception ignored) {}
+    }
+
+    private synchronized void stopWifiProxy() {
+        adbProxyRunning = false;
+        if (adbProxyServer != null) {
+            try { adbProxyServer.close(); } catch (Exception ignored) {}
+            adbProxyServer = null;
+        }
+    }
+
+    /** 프록시 경유 접속 시도. 성공하면 프록시는 연결 수명 동안 유지한다. */
+    private boolean tryConnectViaWifiProxy(int port) {
+        Network wifi = wifiNetwork();
+        if (wifi == null) { pairStage("wifi_proxy_no_wifi"); return false; }
+        String host = wifiHostAddress(wifi);
+        if (host == null) { pairStage("wifi_proxy_no_host"); return false; }
+        try {
+            int proxyPort = startWifiProxy(wifi, host, port);
+            boolean ok;
+            try { ok = connect("127.0.0.1", proxyPort); }
+            catch (Exception e) { ok = false; }
+            if (ok && isConnected()) {
+                pairStage("wifi_proxy_connected");
+                return true;
+            }
+            disconnectQuietly();
+            stopWifiProxy();
+            pairStage("wifi_proxy_connect_failed");
+            return false;
+        } catch (Exception e) {
+            stopWifiProxy();
+            pairStage("wifi_proxy_error");
+            return false;
+        }
     }
 
 
@@ -503,9 +615,25 @@ final class AdbManager extends AbsAdbConnectionManager {
                 ok = tryConnectPort(port);
             }
         }
-        if (port > 0) {
-            // tryConnectPort에서 이미 시도했다.
-        } else {
+        if (!ok) {
+            // 포트 스캔 폴백(2027-01-02 형님 아이디어, S23 FE 실측):
+            // 리붓하면 무선 디버깅 임의 포트가 바뀌고(38117→41091)
+            // mDNS 발견이 VPN 환경에서 실패할 수 있다. 자기 Wi-Fi 주소의
+            // 임시 포트를 스캔해 열린 포트 후보를 확정하고, 후보마다
+            // 페어링 키 TLS 인증으로 붙어본다. 인증되는 포트가 adbd다.
+            // 붙으면 applyFixed5555가 tcpip:5555로 5555 리스너로 전환한다.
+            // 단순 프록시 포워딩과 다르다: adbd 자체가 5555로 재시작된다.
+            for (int candidate : scanOpenPorts()) {
+                if (candidate == port) continue;
+                if (tryConnectPort(candidate)) {
+                    port = candidate;
+                    ok = true;
+                    pairStage("port_scan_connected_" + candidate);
+                    break;
+                }
+            }
+        }
+        if (!ok && port <= 0) {
             // 구형 TCP 서비스(_adb._tcp)까지 포함해 라이브러리 자동 발견에 맡긴다.
             ok = autoConnect(ctx, 10_000);
         }
@@ -524,6 +652,42 @@ final class AdbManager extends AbsAdbConnectionManager {
         return o;
     }
 
+    /**
+     * 자기 Wi-Fi 주소의 임시 포트(32768~65535)를 병렬 스캔해 열린 포트를
+     * 돌려준다. 자기 폰 주소만 스캔한다(외부 스캔 금지). Wi-Fi 소켓
+     * 팩토리로 붙어 VPN 라우팅을 우회한다.
+     */
+    private java.util.List<Integer> scanOpenPorts() {
+        java.util.List<Integer> open =
+                java.util.Collections.synchronizedList(new java.util.ArrayList<>());
+        Network wifi = wifiNetwork();
+        if (wifi == null) { pairStage("port_scan_no_wifi"); return open; }
+        String host = wifiHostAddress(wifi);
+        if (host == null) { pairStage("port_scan_no_host"); return open; }
+        pairStage("port_scan_start");
+        java.util.concurrent.ExecutorService pool =
+                java.util.concurrent.Executors.newFixedThreadPool(128);
+        java.util.concurrent.CountDownLatch done =
+                new java.util.concurrent.CountDownLatch(65535 - 32768 + 1);
+        for (int p = 32768; p <= 65535; p++) {
+            final int port = p;
+            pool.execute(() -> {
+                try (java.net.Socket s = wifi.getSocketFactory().createSocket()) {
+                    s.connect(new java.net.InetSocketAddress(host, port), 250);
+                    open.add(port);
+                } catch (Exception ignored) {
+                } finally {
+                    done.countDown();
+                }
+            });
+        }
+        try { done.await(60, TimeUnit.SECONDS); } catch (Exception ignored) {}
+        pool.shutdownNow();
+        java.util.Collections.sort(open);
+        pairStage("port_scan_done_" + open.size());
+        return open;
+    }
+
     private boolean tryConnectPort(int port) {
         if (port <= 0) return false;
         boolean ok;
@@ -536,11 +700,19 @@ final class AdbManager extends AbsAdbConnectionManager {
             catch (Exception e) { ok = false; }
             finally { unbindWifiForAdb(); }
         }
+        if (!ok || !isConnected()) {
+            // 프로세스 바인딩이 false인 환경(S23 FE 실측 wifi_bound_false):
+            // Wi-Fi 소켓 팩토리 프록시로 같은 임의 포트에 붙는다. 붙으면
+            // applyFixed5555가 tcpip:5555를 보내 5555 리스너로 전환한다.
+            disconnectQuietly();
+            ok = tryConnectViaWifiProxy(port);
+        }
         return ok && isConnected();
     }
 
     void disconnectQuietly() {
         try { disconnect(); } catch (Exception ignored) {}
+        stopWifiProxy();
     }
 
     // ---- 화이트리스트 셸 --------------------------------------------------
