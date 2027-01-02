@@ -252,6 +252,30 @@ button.ok{background:rgba(4,120,87,.12);color:var(--ok);border-color:rgba(4,120,
   margin-top:10px;padding:10px 12px;border-radius:12px;font-size:13px;font-weight:600;
   background:rgba(220,38,38,.1);color:var(--bad);border:1px solid rgba(220,38,38,.25);display:none
 }
+.tp-form{display:grid;grid-template-columns:1.2fr 1fr 110px;gap:8px;margin-bottom:8px}
+@media(max-width:640px){.tp-form{grid-template-columns:1fr}}
+.tp-form input,.tp-form select{
+  padding:8px 10px;border-radius:10px;border:1px solid var(--border);
+  background:var(--code);color:var(--text);font-size:13px
+}
+.tp-row{
+  display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;
+  background:var(--chip);border-radius:12px;padding:10px 12px;margin-top:8px
+}
+.tp-badge{
+  display:inline-block;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700;margin-left:6px
+}
+.tp-ro{background:rgba(4,120,87,.14);color:var(--ok)}
+.tp-rw{background:rgba(234,88,12,.14);color:var(--accent)}
+.token-box{
+  display:none;margin-top:10px;padding:12px;border-radius:12px;
+  background:rgba(4,120,87,.08);border:1px solid rgba(4,120,87,.3)
+}
+.token-code{
+  font-family:ui-monospace,Consolas,monospace;font-size:12px;word-break:break-all;
+  background:var(--code);padding:8px 10px;border-radius:8px;margin:6px 0;border:1px solid var(--border)
+}
+.chk{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:var(--muted);cursor:pointer}
 </style>
 </head>
 <body>
@@ -290,6 +314,35 @@ button.ok{background:rgba(4,120,87,.12);color:var(--ok);border-color:rgba(4,120,
       <button onclick="refreshAll()">🔄 새로고침</button>
     </div>
     <div class="muted" style="margin-top:8px">이 화면은 내 PC(127.0.0.1)에서만 열리며 외부·테일넷에서는 접근할 수 없어요.</div>
+  </div>
+
+  <div class="card t-green">
+    <h2>⏱️ 임시 출발지 IP 허용 (TTL · 메모리 전용)</h2>
+    <div class="muted" style="margin-bottom:10px">상시 바인딩(config.json)은 건드리지 않고, 지정한 IP/CIDR + 1회용 전용 토큰을 일정 시간만 열어둬요. 재시작하거나 만료되면 자동 차단돼요.</div>
+    <div class="tp-form">
+      <input id="tpCidr" placeholder="IP 또는 CIDR (예: 100.88.1.10 또는 x.x.x.x/32)">
+      <input id="tpLabel" placeholder="라벨 (예: Claude 임시 점검)">
+      <select id="tpTtl">
+        <option value="15">15분</option>
+        <option value="60" selected>1시간</option>
+        <option value="360">6시간</option>
+        <option value="1440">24시간</option>
+      </select>
+    </div>
+    <div class="row">
+      <label class="chk"><input type="checkbox" id="tpReadOnly" checked> 🔒 읽기 전용만 허용 (권장)</label>
+      <button class="primary" onclick="addTempPeer()">+ 임시 허용 · 전용 토큰 발급</button>
+    </div>
+    <div class="token-box" id="tpTokenBox">
+      <div style="font-size:13px;font-weight:700;color:var(--ok)">✅ 임시 전용 토큰이 발급됐어요 (다시 볼 수 없으니 지금 복사하세요!)</div>
+      <div class="token-code" id="tpTokenVal"></div>
+      <div class="controls">
+        <button class="ok" onclick="copyTempToken()">📋 토큰 복사</button>
+        <button onclick="hideTempToken()">닫기</button>
+      </div>
+    </div>
+    <div id="tpErr" class="muted" style="color:var(--bad);margin-top:6px;display:none"></div>
+    <div id="tpList" style="margin-top:8px"></div>
   </div>
 
   <div class="card t-blue">
@@ -395,8 +448,74 @@ async function refreshAll(){
     wBtn.className = d.allow_write ? "primary" : "";
 
     document.getElementById("flapWarn").style.display = d.relay_flapping ? "block" : "none";
+    renderTempPeers(d.temp_peers || []);
     renderLogs();
   }catch(e){}
+}
+function fmtRemain(sec){
+  if(sec <= 0) return "만료됨";
+  const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
+  return h > 0 ? `${h}시간 ${m}분 남음` : (m > 0 ? `${m}분 ${s}초 남음` : `${s}초 남음`);
+}
+function renderTempPeers(list){
+  const box = document.getElementById("tpList");
+  if(!list.length){
+    box.innerHTML = `<div class="muted">현재 활성화된 임시 허용이 없어요 (상시 바인딩만 허용 중).</div>`;
+    return;
+  }
+  const esc = s => String(s||"").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+  box.innerHTML = list.map(item => {
+    const roBadge = item.read_only
+      ? `<span class="tp-badge tp-ro">읽기 전용</span>`
+      : `<span class="tp-badge tp-rw">쓰기 허용</span>`;
+    return `<div class="tp-row">
+      <div>
+        <strong>${esc(item.label)}</strong>${roBadge}
+        <div class="muted" style="margin-top:2px">${esc(item.cidr)} · ${fmtRemain(item.remaining_sec||0)} · 호출 ${item.uses||0}회</div>
+      </div>
+      <button class="danger" onclick="revokeTempPeer('${esc(item.id)}')">즉시 해제</button>
+    </div>`;
+  }).join("");
+}
+async function addTempPeer(){
+  const errEl = document.getElementById("tpErr");
+  errEl.style.display = "none";
+  const cidr = document.getElementById("tpCidr").value.trim();
+  const label = document.getElementById("tpLabel").value.trim() || "임시 AI";
+  const ttl_minutes = Number(document.getElementById("tpTtl").value || 60);
+  const read_only = document.getElementById("tpReadOnly").checked;
+  const res = await fetch("/ui/api/temp_peers/add", {
+    method:"POST",
+    headers:{"Content-Type":"application/json","X-Nyangson-UI-Nonce":NONCE},
+    body:JSON.stringify({cidr, label, ttl_minutes, read_only})
+  });
+  const d = await res.json();
+  if(!res.ok || !d.ok){
+    errEl.textContent = "추가 실패: " + (d.error || res.status);
+    errEl.style.display = "block";
+    return;
+  }
+  document.getElementById("tpCidr").value = "";
+  document.getElementById("tpLabel").value = "";
+  document.getElementById("tpTokenVal").textContent = d.token_once;
+  document.getElementById("tpTokenBox").style.display = "block";
+  await refreshAll();
+}
+function copyTempToken(){
+  const t = document.getElementById("tpTokenVal").textContent;
+  navigator.clipboard.writeText(t).catch(()=>{});
+}
+function hideTempToken(){
+  document.getElementById("tpTokenVal").textContent = "";
+  document.getElementById("tpTokenBox").style.display = "none";
+}
+async function revokeTempPeer(id){
+  await fetch("/ui/api/temp_peers/revoke", {
+    method:"POST",
+    headers:{"Content-Type":"application/json","X-Nyangson-UI-Nonce":NONCE},
+    body:JSON.stringify({id})
+  });
+  await refreshAll();
 }
 async function doToggle(key){
   if(!lastData) return;

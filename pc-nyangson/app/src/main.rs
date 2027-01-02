@@ -27,6 +27,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 mod cua_addon;
 mod dashboard;
 mod iptime_pf;
+mod temp_peers;
 
 static ACTIVE_HTTP_PORT: AtomicU16 = AtomicU16::new(18790);
 static SESSION_SEQ: AtomicU64 = AtomicU64::new(1);
@@ -910,8 +911,15 @@ fn is_write_tool(name: &str) -> bool {
 }
 
 fn call_tool(cfg: &Config, name: &str, args: &Value) -> Result<Value, String> {
+    call_tool_with_access(cfg, name, args, false)
+}
+
+fn call_tool_with_access(cfg: &Config, name: &str, args: &Value, read_only_grant: bool) -> Result<Value, String> {
     if PAUSED.load(Ordering::Relaxed) {
         return Err("paused: 트레이에서 일시정지 상태".into());
+    }
+    if read_only_grant && is_write_tool(name) {
+        return Err("temp_peer_read_only: 임시 허용은 읽기 전용이에요".into());
     }
     if is_write_tool(name)
         && args.get("ack_manual_version").and_then(|v| v.as_str()) != Some(MANUAL_VERSION) {
@@ -1007,6 +1015,7 @@ fn call_tool(cfg: &Config, name: &str, args: &Value) -> Result<Value, String> {
             "http_port": ACTIVE_HTTP_PORT.load(Ordering::Relaxed),
             "relay_flapping": is_relay_flapping(),
             "sensitive_guard": true,
+            "temp_peer_count": temp_peers::active_count(now()),
             "port_check": external_port_check_cached(),
             "bg_addon": cua_addon::status(),
         })),
@@ -1113,6 +1122,10 @@ fn walk(dir: &Path, depth: usize, f: &mut dyn FnMut(&Path)) {
 }
 
 fn handle_rpc(cfg: &Config, req: &Value, peer: &str) -> Value {
+    handle_rpc_with_access(cfg, req, peer, false)
+}
+
+fn handle_rpc_with_access(cfg: &Config, req: &Value, peer: &str, read_only_grant: bool) -> Value {
     let id = req.get("id").cloned().unwrap_or(Value::Null);
     let method = req.get("method").and_then(|v| v.as_str()).unwrap_or("");
     let result = match method {
@@ -1127,7 +1140,7 @@ fn handle_rpc(cfg: &Config, req: &Value, peer: &str) -> Value {
             let params = req.get("params").cloned().unwrap_or(json!({}));
             let name = params.get("name").and_then(|v| v.as_str()).unwrap_or("");
             let args = params.get("arguments").cloned().unwrap_or(json!({}));
-            match call_tool(cfg, name, &args) {
+            match call_tool_with_access(cfg, name, &args, read_only_grant) {
                 Ok(v) => { audit(cfg, name, &format!("peer={} {}", peer, redact_args_for_audit(&args)), true);
                            json!({"content": [{"type": "text", "text": v.to_string()}], "isError": false}) }
                 Err(e) => { audit(cfg, name, &format!("peer={} {}", peer, e), false);
@@ -1615,28 +1628,51 @@ fn https_handle(cfg: Config, tls_cfg: std::sync::Arc<rustls::ServerConfig>,
         let client_cert_verified = stream.conn.peer_certificates()
             .map(|certs| !certs.is_empty()).unwrap_or(false);
         let peer_ip: Option<std::net::IpAddr> = peer.parse().ok();
+        let now_sec = now();
+        let perm_peer_ok = peer_ip
+            .map(|ip| https_peer_allowed(&ip, &cfg.https_bound_peer_ips, client_cert_verified))
+            .unwrap_or(false)
+            || origin_ok(&origin, &body);
+        let temp_peer_ok = peer_ip
+            .map(|ip| temp_peers::peer_allowed(&ip, now_sec))
+            .unwrap_or(false);
         let (code, payload) = if path == "/health" {
             (200, "{\"ok\":true,\"https\":true}".to_string())
-        } else if !(peer_ip.map(|ip| https_peer_allowed(&ip, &cfg.https_bound_peer_ips, client_cert_verified)).unwrap_or(false) || origin_ok(&origin, &body)) {
+        } else if !(perm_peer_ok || temp_peer_ok) {
             // 출발지 검사가 토큰 검사보다 먼저다. 토큰만으로 외부 통과 금지.
-            // /mobile/*는 모바일 토큰 경로로 출발지 규칙을 분리할 수 있게
-            // 여기서도 같은 게이트를 거치되, 규칙 분리는 후속 작업이다.
             audit(&cfg, "peer", &format!("peer={} https_forbidden", peer), false);
             (403, "forbidden: bound peer only".to_string())
         } else {
-            let auth_ok = auth.strip_prefix("Bearer ").map(|t| {
-                let current = TOKEN_HASH.lock().unwrap().clone()
-                    .unwrap_or_else(|| cfg.token_sha256.clone());
-                digest_eq(&sha256_hex(t), &current)
-            }).unwrap_or(false);
-            if !auth_ok {
+            let bearer_hash = auth.strip_prefix("Bearer ").map(sha256_hex);
+            let perm_auth_ok = perm_peer_ok
+                && bearer_hash
+                    .as_deref()
+                    .map(|h| {
+                        let current = TOKEN_HASH.lock().unwrap().clone()
+                            .unwrap_or_else(|| cfg.token_sha256.clone());
+                        digest_eq(h, &current)
+                    })
+                    .unwrap_or(false);
+            let temp_auth = if !perm_auth_ok {
+                match (peer_ip, bearer_hash.as_deref()) {
+                    (Some(ip), Some(h)) => temp_peers::authenticate(&ip, h, now_sec),
+                    _ => None,
+                }
+            } else {
+                None
+            };
+            if perm_auth_ok {
+                // 다이렉트 인증 성공만 기록한다(health·거부는 연결로 안 침).
+                LAST_DIRECT_OK.store(now_sec, Ordering::Relaxed);
+                let parsed: Value = serde_json::from_str(&body).unwrap_or(json!({}));
+                (200, handle_rpc_with_access(&cfg, &parsed, &peer, false).to_string())
+            } else if let Some(ta) = temp_auth {
+                let parsed: Value = serde_json::from_str(&body).unwrap_or(json!({}));
+                let peer_tag = format!("{}[temp:{}:{}]", peer, ta.id, ta.label);
+                (200, handle_rpc_with_access(&cfg, &parsed, &peer_tag, ta.read_only).to_string())
+            } else {
                 audit(&cfg, "auth", &format!("peer={} https_rejected", peer), false);
                 (401, "unauthorized".to_string())
-            } else {
-                // 다이렉트 인증 성공만 기록한다(health·거부는 연결로 안 침).
-                LAST_DIRECT_OK.store(now(), Ordering::Relaxed);
-                let parsed: Value = serde_json::from_str(&body).unwrap_or(json!({}));
-                (200, handle_rpc(&cfg, &parsed, &peer).to_string())
             }
         };
         let keep_alive = https_keep_alive(&http_version, &connection)
@@ -1779,8 +1815,78 @@ fn serve(cfg: Config) {
                 }));
                 if let Some(obj) = st.as_object_mut() {
                     obj.insert("audit".into(), json!(dashboard::read_recent_audit(&cfg.log_path, 80)));
+                    obj.insert("temp_peers".into(), json!(temp_peers::list_grants(now())));
                 }
                 respond_json(req, 200, &st);
+                continue;
+            }
+            if req.url() == "/ui/api/temp_peers" {
+                respond_json(req, 200, &json!({
+                    "ok": true,
+                    "temp_peers": temp_peers::list_grants(now()),
+                }));
+                continue;
+            }
+            if req.url() == "/ui/api/temp_peers/add" {
+                let nonce_ok = req.headers().iter()
+                    .find(|h| h.field.as_str().to_ascii_lowercase() == "x-nyangson-ui-nonce")
+                    .map(|h| dashboard::verify_ui_nonce(h.value.as_str().trim()))
+                    .unwrap_or(false);
+                if !nonce_ok {
+                    respond_json(req, 403, &json!({"ok": false, "error": "invalid_ui_nonce"}));
+                    continue;
+                }
+                let mut body = String::new();
+                let _ = req.as_reader().take(8192).read_to_string(&mut body);
+                let parsed: Value = serde_json::from_str(&body).unwrap_or(json!({}));
+                let cidr = parsed.get("cidr").and_then(|v| v.as_str()).unwrap_or("");
+                let label = parsed.get("label").and_then(|v| v.as_str()).unwrap_or("임시 AI");
+                let ttl_minutes = parsed.get("ttl_minutes").and_then(|v| v.as_u64()).unwrap_or(60);
+                let read_only = parsed.get("read_only").and_then(|v| v.as_bool()).unwrap_or(true);
+                let raw_token = format!("nst_{}", random_token());
+                let token_hash = sha256_hex(&raw_token);
+                match temp_peers::add_grant(cidr, label, ttl_minutes, read_only, token_hash, now()) {
+                    Ok(grant) => {
+                        audit(
+                            &cfg,
+                            "temp_peer_add",
+                            &format!(
+                                "peer=loopback id={} cidr={} ttl={}m ro={}",
+                                grant["id"].as_str().unwrap_or(""),
+                                grant["cidr"].as_str().unwrap_or(""),
+                                grant["ttl_minutes"].as_u64().unwrap_or(60),
+                                read_only
+                            ),
+                            true,
+                        );
+                        respond_json(req, 200, &json!({
+                            "ok": true,
+                            "grant": grant,
+                            "token_once": raw_token,
+                        }));
+                    }
+                    Err(e) => {
+                        respond_json(req, 400, &json!({"ok": false, "error": e}));
+                    }
+                }
+                continue;
+            }
+            if req.url() == "/ui/api/temp_peers/revoke" {
+                let nonce_ok = req.headers().iter()
+                    .find(|h| h.field.as_str().to_ascii_lowercase() == "x-nyangson-ui-nonce")
+                    .map(|h| dashboard::verify_ui_nonce(h.value.as_str().trim()))
+                    .unwrap_or(false);
+                if !nonce_ok {
+                    respond_json(req, 403, &json!({"ok": false, "error": "invalid_ui_nonce"}));
+                    continue;
+                }
+                let mut body = String::new();
+                let _ = req.as_reader().take(8192).read_to_string(&mut body);
+                let parsed: Value = serde_json::from_str(&body).unwrap_or(json!({}));
+                let id = parsed.get("id").and_then(|v| v.as_str()).unwrap_or("");
+                let removed = temp_peers::revoke_grant(id);
+                audit(&cfg, "temp_peer_revoke", &format!("peer=loopback id={} removed={}", id, removed), removed);
+                respond_json(req, 200, &json!({"ok": removed, "id": id}));
                 continue;
             }
             if req.url() == "/ui/api/toggle" {
@@ -1825,41 +1931,63 @@ fn serve(cfg: Config) {
             }
             continue;
         }
-        if !peer.map(|ip| peer_allowed_direct(&ip, ALLOW_LAN.load(Ordering::Relaxed), &cfg.bound_peer_ips, cfg.direct_enabled, cfg.owner_only)).unwrap_or(false) {
+        let now_sec = now();
+        let perm_peer_ok = peer
+            .map(|ip| peer_allowed_direct(&ip, ALLOW_LAN.load(Ordering::Relaxed), &cfg.bound_peer_ips, cfg.direct_enabled, cfg.owner_only))
+            .unwrap_or(false);
+        let temp_peer_ok = peer
+            .map(|ip| temp_peers::peer_allowed(&ip, now_sec))
+            .unwrap_or(false);
+        if !(perm_peer_ok || temp_peer_ok) {
             audit(&cfg, "peer", &format!("peer={} forbidden", peer_str), false);
             let _ = req.respond(tiny_http::Response::from_string("forbidden: bound peer only").with_status_code(403));
             continue;
         }
         // 모바일 기생 중계: 폰은 별도 모바일 토큰으로 큐를 폴링한다.
-        if cfg.mobile_relay_enabled && req.url().starts_with("/mobile/") {
+        if perm_peer_ok && cfg.mobile_relay_enabled && req.url().starts_with("/mobile/") {
             handle_mobile(&cfg, req, &peer_str);
             continue;
         }
-        let auth_ok = req.headers().iter()
+        let bearer_hash = req.headers().iter()
             .find(|h| h.field.as_str().to_ascii_lowercase() == "authorization")
-            .map(|h| {
-                let v = h.value.as_str();
-                v.strip_prefix("Bearer ").map(|t| {
+            .and_then(|h| h.value.as_str().strip_prefix("Bearer "))
+            .map(sha256_hex);
+        let perm_auth_ok = perm_peer_ok
+            && bearer_hash
+                .as_deref()
+                .map(|h| {
                     let current = TOKEN_HASH.lock().unwrap().clone()
                         .unwrap_or_else(|| cfg.token_sha256.clone());
-                    digest_eq(&sha256_hex(t), &current)
-                }).unwrap_or(false)
-            })
-            .unwrap_or(false);
-        if !auth_ok {
+                    digest_eq(h, &current)
+                })
+                .unwrap_or(false);
+        let temp_auth = if !perm_auth_ok {
+            match (peer, bearer_hash.as_deref()) {
+                (Some(ip), Some(h)) => temp_peers::authenticate(&ip, h, now_sec),
+                _ => None,
+            }
+        } else {
+            None
+        };
+        if !perm_auth_ok && temp_auth.is_none() {
             audit(&cfg, "auth", &format!("peer={} rejected", peer_str), false);
             let _ = req.respond(tiny_http::Response::from_string("unauthorized").with_status_code(401));
             continue;
         }
-        // 테일넷 출발지 인증 성공만 테일스케일 모드로 기록한다
-        // (health·거부·루프백·LAN은 연결로 안 침).
-        if peer.map(|ip| is_tailnet_ip(&ip)).unwrap_or(false) {
-            LAST_TAILSCALE_OK.store(now(), Ordering::Relaxed);
+        // 테일넷 출발지 영구 인증 성공만 테일스케일 모드로 기록한다
+        // (health·거부·루프백·LAN·임시 허용은 연결로 안 침).
+        if perm_auth_ok && peer.map(|ip| is_tailnet_ip(&ip)).unwrap_or(false) {
+            LAST_TAILSCALE_OK.store(now_sec, Ordering::Relaxed);
         }
         let mut body = String::new();
         let _ = req.as_reader().take(4_000_000).read_to_string(&mut body);
         let parsed: Value = serde_json::from_str(&body).unwrap_or(json!({}));
-        let resp = handle_rpc(&cfg, &parsed, &peer_str);
+        let resp = if let Some(ta) = temp_auth {
+            let peer_tag = format!("{}[temp:{}:{}]", peer_str, ta.id, ta.label);
+            handle_rpc_with_access(&cfg, &parsed, &peer_tag, ta.read_only)
+        } else {
+            handle_rpc_with_access(&cfg, &parsed, &peer_str, false)
+        };
         let _ = req.respond(
             tiny_http::Response::from_string(resp.to_string())
                 .with_header(tiny_http::Header::from_bytes(&b"Content-Type"[..], &b"application/json"[..]).unwrap()),
@@ -2874,6 +3002,65 @@ mod tests {
         let res = run_command_with_timeout("sleep 5", 1);
         assert!(res.is_err());
         assert!(res.unwrap_err().contains("command_timeout"));
+    }
+
+    #[test]
+    fn temp_peer_ttl_isolation_and_read_only() {
+        temp_peers::clear_for_test();
+        // 전체 공개 대역 거부
+        assert!(temp_peers::validate_cidr("0.0.0.0/0").is_err());
+        assert!(temp_peers::validate_cidr("10.0.0.0/4").is_err());
+        assert!(temp_peers::validate_cidr("not-an-ip").is_err());
+
+        let tok_a = sha256_hex("nst_secret_a");
+        let tok_b = sha256_hex("nst_secret_b");
+        let g = temp_peers::add_grant("100.88.1.10", "Claude 임시", 10, true, tok_a.clone(), 1000).unwrap();
+        let id = g["id"].as_str().unwrap().to_string();
+
+        // 허용 IP + 일치 토큰만 통과
+        assert!(temp_peers::peer_allowed(&ip("100.88.1.10"), 1200));
+        assert!(!temp_peers::peer_allowed(&ip("100.88.1.11"), 1200));
+        let auth = temp_peers::authenticate(&ip("100.88.1.10"), &tok_a, 1200).unwrap();
+        assert_eq!(auth.read_only, true);
+        // 다른 IP에서 같은 토큰 거부
+        assert!(temp_peers::authenticate(&ip("100.88.1.11"), &tok_a, 1200).is_none());
+        // 같은 IP에서 다른 토큰 거부
+        assert!(temp_peers::authenticate(&ip("100.88.1.10"), &tok_b, 1200).is_none());
+        // 만료 후 자동 거부
+        assert!(!temp_peers::peer_allowed(&ip("100.88.1.10"), 1600));
+        assert!(temp_peers::authenticate(&ip("100.88.1.10"), &tok_a, 1600).is_none());
+
+        // 즉시 해제
+        let g2 = temp_peers::add_grant("203.0.113.0/24", "NAT AI", 5, true, tok_b.clone(), 2000).unwrap();
+        let id2 = g2["id"].as_str().unwrap();
+        assert!(temp_peers::authenticate(&ip("203.0.113.42"), &tok_b, 2010).is_some());
+        assert!(temp_peers::revoke_grant(id2));
+        assert!(temp_peers::authenticate(&ip("203.0.113.42"), &tok_b, 2010).is_none());
+        let _ = id;
+
+        // read_only_grant=true는 쓰기 도구를 무조건 거부
+        let cfg = Config {
+            bind: "127.0.0.1:0".into(),
+            token_sha256: sha256_hex("perm"),
+            allow_write: true,
+            allow_lan: false,
+            network_mode: "tailscale".into(),
+            owner_only: true,
+            bound_peer_ips: vec!["100.117.7.13".into()],
+            https_bound_peer_ips: vec![],
+            bound_label: "test".into(),
+            direct_enabled: false,
+            upnp_enabled: false,
+            mobile_relay_enabled: false,
+            mobile_token_sha256: String::new(),
+            log_path: std::env::temp_dir().join("nyangson_tp_audit.log"),
+            started: 1000,
+        };
+        let err = call_tool_with_access(&cfg, "run_command", &json!({"command": "echo hi", "ack_manual_version": MANUAL_VERSION}), true).unwrap_err();
+        assert!(err.contains("temp_peer_read_only"));
+        let st = call_tool_with_access(&cfg, "get_status", &json!({}), true).unwrap();
+        assert_eq!(st["name"], "pc-nyangson");
+        temp_peers::clear_for_test();
     }
 
     #[test]
