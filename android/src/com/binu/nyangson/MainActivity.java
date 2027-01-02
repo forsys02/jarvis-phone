@@ -26,6 +26,7 @@ import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
+import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -54,6 +55,10 @@ public class MainActivity extends Activity {
     static final String EXTRA_REQUEST_SENSES = "request_senses_permission";
 
     private TextView checklist;
+    private TextView statusBadge;
+    private TextView chipA11y;
+    private TextView chipBattery;
+    private TextView chipRelay;
     private TextView wizardGuide;
     private TextView routineList;
     private TextView status;
@@ -62,6 +67,7 @@ public class MainActivity extends Activity {
     private EditText codeInput;
     private LinearLayout manualBox;
     private LinearLayout boosterBox;
+    private LinearLayout pairBody;
     private TextView boosterStatus;
     private TextView boosterMessage;
     private EditText pairCodeInput;
@@ -88,10 +94,11 @@ public class MainActivity extends Activity {
     private TextView auditList;
     private TextView blockedList;
     private EditText blockedInput;
-    private Button confirmToggleButton;
-    private Button fileToggleButton;
-    private Button settingsToggleButton;
-    private Button routineToggleButton;
+    private Switch confirmSwitch;
+    private Switch fileSwitch;
+    private Switch settingsSwitch;
+    private Switch routineSwitch;
+    private boolean syncingSwitches;
     private Button stopButton;
     private Button installStopButton;
     private Button rotateButton;
@@ -121,73 +128,133 @@ public class MainActivity extends Activity {
             requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 1);
         }
 
+        if (Build.VERSION.SDK_INT >= 23) {
+            getWindow().setStatusBarColor(Color.rgb(251, 248, 243));
+            getWindow().getDecorView().setSystemUiVisibility(
+                    View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);
+        }
+
+        boolean initialReady = Config.configured(this) && isAccessibilityEnabled();
+
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(Color.rgb(243, 239, 232));
+        root.setBackgroundColor(Color.rgb(251, 248, 243));
         int pad = dp(16);
-        root.setPadding(pad, pad, pad, pad);
+        root.setPadding(pad, dp(12), pad, dp(28));
 
-        LinearLayout headerCard = card(root);
+        // 1) 최상단 히어로 상태 대시보드 카드 (연결 상태·에러·체크칩·활성화/중지를 한눈에)
+        LinearLayout headerCard = card(root, Color.rgb(234, 88, 12));
+        LinearLayout titleRow = new LinearLayout(this);
+        titleRow.setOrientation(LinearLayout.HORIZONTAL);
+        titleRow.setGravity(Gravity.CENTER_VERTICAL);
+        headerCard.addView(titleRow);
+
         TextView title = new TextView(this);
-        title.setText("냥손 — 자비스 손");
-        title.setTextSize(22);
-        headerCard.addView(title);
+        title.setText("🐾 냥손 — 자비스 손");
+        title.setTextSize(21);
+        title.setTypeface(null, Typeface.BOLD);
+        title.setTextColor(Color.rgb(24, 32, 44));
+        LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        titleRow.addView(title, titleLp);
 
-        // 실제 설치된 패키지 버전을 읽어 표시한다. 하드코딩이 아니라서
-        // 업데이트 후에도 화면 숫자가 어긋나지 않는다.
         TextView versionLabel = new TextView(this);
-        versionLabel.setText("버전 " + appVersion());
-        versionLabel.setTextSize(15);
-        versionLabel.setPadding(0, dp(2), 0, 0);
-        headerCard.addView(versionLabel);
+        versionLabel.setText("v" + appVersion());
+        versionLabel.setTextSize(12);
+        versionLabel.setTypeface(null, Typeface.BOLD);
+        versionLabel.setTextColor(Color.rgb(154, 52, 18));
+        GradientDrawable verBg = new GradientDrawable();
+        verBg.setColor(Color.rgb(255, 237, 213));
+        verBg.setCornerRadius(dp(99));
+        versionLabel.setBackground(verBg);
+        versionLabel.setPadding(dp(10), dp(4), dp(10), dp(4));
+        titleRow.addView(versionLabel);
 
+        // 실시간 상태 필 + 상세 상태 텍스트 (기존 맨 아래에서 최상단 히어로로 승격)
+        statusBadge = new TextView(this);
+        statusBadge.setTextSize(13);
+        statusBadge.setTypeface(null, Typeface.BOLD);
+        statusBadge.setPadding(dp(12), dp(6), dp(12), dp(6));
+        LinearLayout.LayoutParams sbLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        sbLp.topMargin = dp(10);
+        headerCard.addView(statusBadge, sbLp);
 
-        // 활성화 버튼: 예전에는 이미 페어링된 폰에서 화면을 눌러도
-        // 연결을 시작하는 버튼이 없어 "터치해도 활성화가 안 된다"로 보였다.
-        // 이 버튼 하나로 서비스 시작 + 관제 광고 패킷 전송까지 한다.
-        activateButton = button("▶ 냥손 활성화 · 관제에 알리기", v -> activate());
-        activateButton.setTextSize(17);
+        status = new TextView(this);
+        status.setTextSize(13);
+        status.setTextColor(Color.rgb(82, 96, 116));
+        status.setPadding(0, dp(6), 0, dp(2));
+        headerCard.addView(status);
+
+        // 수평 3종 상태 칩 (접근성 · 배터리 · 릴레이/비콘)
+        LinearLayout chipRow = new LinearLayout(this);
+        chipRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams chipRowLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        chipRowLp.topMargin = dp(10);
+        headerCard.addView(chipRow, chipRowLp);
+        chipA11y = statusChip(chipRow, true);
+        chipBattery = statusChip(chipRow, true);
+        chipRelay = statusChip(chipRow, false);
+
+        // 활성화 버튼(Primary 오렌지) + 연결 중지 퀵 버튼
+        activateButton = primaryButton("▶  냥손 활성화 · 관제에 알리기", v -> activate());
+        activateButton.setTextSize(16);
         headerCard.addView(activateButton);
 
-        TextView intro = new TextView(this);
-        intro.setText("순서는 접근성 켜기(1~3단계) → 배터리 예외(4번) → 다른 앱 위에 표시(5번) → 페어링(6번)입니다. 어려운 접근성부터 끝내고 연결은 마지막에 해요.\n"
-                + "“제한된 설정” 팝업은 고장이 아니라 안드로이드 13+에서 스토어 밖 설치 앱에 뜨는 정상 절차예요.\n"
-                + "구매·결제·삭제·송금·비밀번호는 냥손이 누르지 않습니다.");
-        intro.setPadding(0, dp(8), 0, dp(16));
-        headerCard.addView(intro);
+        stopButton = dangerButton("⏹  릴레이 연결 중지", v -> {
+            boolean was = RelayService.running;
+            RelayService.stop(this);
+            showMessage(was ? "릴레이 연결을 중지했어요." : "연결 중이 아니에요.");
+            refresh();
+        });
+        headerCard.addView(stopButton);
 
         checklist = new TextView(this);
-        checklist.setTextSize(16);
+        checklist.setTextSize(13);
+        checklist.setTextColor(Color.rgb(82, 96, 116));
+        checklist.setPadding(0, dp(10), 0, 0);
         headerCard.addView(checklist);
 
-        LinearLayout wizardCard = card(root);
-        TextView wizardLabel = new TextView(this);
-        wizardLabel.setText("접근성 켜기 마법사 (제한된 설정 풀기)");
-        wizardLabel.setTextSize(16);
-        wizardLabel.setPadding(0, dp(12), 0, dp(4));
-        wizardCard.addView(wizardLabel);
+        TextView intro = new TextView(this);
+        intro.setText("구매·결제·삭제·송금·비밀번호는 냥손이 누르지 않아요. "
+                + (initialReady ? "초기 설정 카드들은 아래에서 필요할 때 펼쳐서 보세요."
+                        : "순서: 접근성(1~3) → 배터리 예외(4) → 오버레이(5) → 페어링(6)"));
+        intro.setTextSize(12);
+        intro.setTextColor(Color.rgb(123, 136, 156));
+        intro.setPadding(0, dp(8), 0, 0);
+        headerCard.addView(intro);
+
+        // 2) 접근성 켜기 마법사 (이미 완료된 기기에서는 자동 접힘)
+        LinearLayout wizardCard = card(root, Color.rgb(59, 130, 246));
+        LinearLayout wizardBody = accordionBody(
+                wizardCard, "접근성 · 필수 권한 마법사 (1~6단계)", !initialReady);
 
         wizardGuide = new TextView(this);
-        wizardCard.addView(wizardGuide);
+        wizardGuide.setTextSize(13);
+        wizardGuide.setTextColor(Color.rgb(51, 65, 85));
+        wizardGuide.setPadding(0, dp(4), 0, dp(6));
+        wizardBody.addView(wizardGuide);
 
-        wizardCard.addView(button("1단계: 접근성에서 냥손 켜보기", v ->
+        wizardBody.addView(button("1단계: 접근성에서 냥손 켜보기", v ->
                 openSettings(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS), "접근성 설정")));
-        wizardCard.addView(button("2단계: 냥손 앱 정보 바로 열기 (⋮ 제한된 설정 허용)", v ->
+        wizardBody.addView(button("2단계: 냥손 앱 정보 바로 열기 (⋮ 제한된 설정 허용)", v ->
                 openAppInfo()));
-        wizardCard.addView(button("3단계: 접근성 다시 열기 (냥손 켜기)", v ->
+        wizardBody.addView(button("3단계: 접근성 다시 열기 (냥손 켜기)", v ->
                 openSettings(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS), "접근성 설정")));
 
         TextView wizardHint = new TextView(this);
         wizardHint.setText("1단계에서 “제한된 설정” 팝업이 뜨면 정상이에요. 확인을 누르고 냥손으로 돌아와 2단계 버튼을 누르세요.\n"
                 + "2단계 화면 오른쪽 위 ⋮ → “제한된 설정 허용” → 지문/PIN 확인 후, 3단계에서 냥손을 켜세요.\n"
-                + "⋮ 메뉴가 안 보이면 1단계에서 냥손 토글을 먼저 한 번 눌러본 뒤 다시 2단계로 오세요.\n"
                 + "기기별 수동 경로: 레드미/MIUI·HyperOS는 설정 → 앱 → 앱 관리 → 냥손 → ⋮, "
                 + "삼성은 설정 → 애플리케이션 → 냥손 → ⋮ 입니다.");
-        wizardHint.setPadding(0, dp(8), 0, 0);
-        wizardCard.addView(wizardHint);
+        wizardHint.setTextSize(12);
+        wizardHint.setTextColor(Color.rgb(100, 116, 139));
+        wizardHint.setPadding(0, dp(8), 0, dp(4));
+        wizardBody.addView(wizardHint);
 
-        wizardCard.addView(button("4. 배터리 최적화 예외 요청", v -> requestBatteryExemption()));
-        wizardCard.addView(button("5. 다른 앱 위에 표시 허용 (앱 앞으로 끌어오기)", v -> {
+        wizardBody.addView(button("4. 배터리 최적화 예외 요청", v -> requestBatteryExemption()));
+        wizardBody.addView(button("5. 다른 앱 위에 표시 허용 (앱 앞으로 끌어오기)", v -> {
             if (android.provider.Settings.canDrawOverlays(this)) {
                 showMessage("이미 다른 앱 위에 표시가 허용돼 있어요.");
                 return;
@@ -202,46 +269,46 @@ public class MainActivity extends Activity {
             }
         }));
 
-        wizardCard.addView(button(
+        wizardBody.addView(button(
                 "6. 눈귀손 권한 (카메라·마이크 듣기·음악 읽기 허용)",
                 v -> requestSensesPermissions()));
 
-        LinearLayout installCard = card(root);
-        TextView installLabel = new TextView(this);
-        installLabel.setText("설치 도움 (설치 모드 허가증)");
-        installLabel.setTextSize(16);
-        installLabel.setPadding(0, dp(16), 0, dp(4));
-        installCard.addView(installLabel);
+        // 3) 설치 도움 (이미 완료 시 자동 접힘)
+        LinearLayout installCard = card(root, Color.rgb(245, 158, 11));
+        LinearLayout installBody = accordionBody(
+                installCard, "설치 도움 (설치 모드 허가증)", InstallMode.active(this));
         TextView installHelp = new TextView(this);
         installHelp.setText("설치 중 설정·앱 정보를 오갈 때만, 10분 동안 창 가드를 좁게 풀고 화면은 요약·마스킹으로만 읽어요. "
                 + "구매·결제·삭제·송금·비밀번호 차단은 그대로예요. 제한된 설정 허용·설치 확인·지문은 직접 눌러주세요.");
-        installCard.addView(installHelp);
-        installCard.addView(button("설치 도움 시작 (10분)", v -> {
+        installHelp.setTextSize(13);
+        installHelp.setTextColor(Color.rgb(82, 96, 116));
+        installBody.addView(installHelp);
+        installBody.addView(button("설치 도움 시작 (10분)", v -> {
             InstallMode.start(this);
             showMessage("설치 도움 시작 — 10분 동안 창 가드가 좁게 풀려요.");
             refresh();
         }));
-        installStopButton = button("설치 도움 중지", v -> {
+        installStopButton = dangerButton("설치 도움 중지", v -> {
             boolean was = InstallMode.active(this);
             InstallMode.stop(this);
             showMessage(was ? "설치 도움을 중지했어요." : "설치 도움 중이 아니에요.");
             refresh();
         });
-        installCard.addView(installStopButton);
+        installBody.addView(installStopButton);
 
-        pairCard = card(root);
-        TextView relayLabel = new TextView(this);
-        relayLabel.setText("6. 한 번에 연결 (접근성 켠 뒤, URL·코드 따로 입력 안 함)");
-        relayLabel.setTextSize(16);
-        relayLabel.setPadding(0, dp(16), 0, dp(4));
-        pairCard.addView(relayLabel);
+        // 4) 페어링 · 연결 카드 (이미 페어링 완료 시 자동 접힘)
+        pairCard = card(root, Color.rgb(16, 185, 129));
+        pairBody = accordionBody(
+                pairCard, "페어링 · 랑데부 연결 설정", !Config.configured(this));
 
         TextView pairHelp = new TextView(this);
         pairHelp.setText("Muse/공간이 준 페어링 링크를 탭하거나, 복사한 뒤 아래 버튼만 누르세요.");
-        pairCard.addView(pairHelp);
+        pairHelp.setTextSize(13);
+        pairHelp.setTextColor(Color.rgb(82, 96, 116));
+        pairBody.addView(pairHelp);
 
-        pairCard.addView(button("복사한 페어링 링크로 한 번에 연결", v -> connectFromClipboard()));
-        pairCard.addView(button("기기 코드 복사 (공간에서 키 심어진 APK 받을 때)", v -> {
+        pairBody.addView(primaryButton("🔗 복사한 페어링 링크로 한 번에 연결", v -> connectFromClipboard()));
+        pairBody.addView(button("기기 코드 복사 (공간에서 키 심어진 APK 받을 때)", v -> {
             ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
             if (cm != null) {
                 cm.setPrimaryClip(ClipData.newPlainText(
@@ -250,63 +317,48 @@ public class MainActivity extends Activity {
             }
         }));
 
-        pairInput = new EditText(this);
-        pairInput.setHint("페어링 링크를 여기에 통째로 붙여넣기");
-        pairInput.setSingleLine(false);
+        pairInput = styledInput("페어링 링크를 여기에 통째로 붙여넣기", false);
         pairInput.setMaxLines(3);
-        pairCard.addView(pairInput);
-        pairCard.addView(button("붙여넣은 링크로 연결", v -> connectFromText(pairInput.getText().toString())));
+        pairBody.addView(pairInput);
+        pairBody.addView(button("붙여넣은 링크로 연결", v -> connectFromText(pairInput.getText().toString())));
 
         TextView rendezvousHelp = new TextView(this);
         rendezvousHelp.setText("VM이 리셋되거나 터널 주소가 바뀌어도, 랑데부 자동 재연결이 켜져 있으면 "
-                + "냥손이 비콘 저장소에서 서명·암호화된 새 릴레이 주소를 읽어 스스로 갈아탑니다. 재페어링·탭이 필요 없어요. "
-                + "페어링하면 비콘 칸이 자동으로 만들어져 켜집니다.");
-        rendezvousHelp.setPadding(0, dp(12), 0, 0);
-        pairCard.addView(rendezvousHelp);
-        pairCard.addView(button("복사한 랑데부 주소로 자동 재연결 켜기", v -> enableRendezvousFromClipboard()));
+                + "냥손이 비콘 저장소에서 서명·암호화된 새 릴레이 주소를 읽어 스스로 갈아탑니다.");
+        rendezvousHelp.setTextSize(12);
+        rendezvousHelp.setTextColor(Color.rgb(100, 116, 139));
+        rendezvousHelp.setPadding(0, dp(10), 0, 0);
+        pairBody.addView(rendezvousHelp);
+        pairBody.addView(button("복사한 랑데부 주소로 자동 재연결 켜기", v -> enableRendezvousFromClipboard()));
 
-        pairCard.addView(button("직접 입력 (링크가 안 될 때만)", v ->
+        pairBody.addView(button("직접 입력 (링크가 안 될 때만)", v ->
                 manualBox.setVisibility(manualBox.getVisibility() == android.view.View.VISIBLE
                         ? android.view.View.GONE : android.view.View.VISIBLE)));
 
         manualBox = new LinearLayout(this);
         manualBox.setOrientation(LinearLayout.VERTICAL);
         manualBox.setVisibility(android.view.View.GONE);
-        pairCard.addView(manualBox);
+        pairBody.addView(manualBox);
 
-        urlInput = new EditText(this);
-        urlInput.setHint("릴레이 URL (예: https://relay.example.com)");
+        urlInput = styledInput("릴레이 URL (예: https://relay.example.com)", true);
         urlInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-        urlInput.setSingleLine(true);
         urlInput.setText(Config.relayUrl(this));
         manualBox.addView(urlInput);
 
-        codeInput = new EditText(this);
-        // 코드는 1회용이라 저장하지 않는다. 이미 페어링됐으면 비워둔 채 재연결한다.
-        codeInput.setHint(Config.configured(this)
+        codeInput = styledInput(Config.configured(this)
                 ? "페어링 코드 (이미 연결됨 — 다시 연결할 때만 입력)"
-                : "페어링 코드 (공간에 뜬 8자리)");
-        codeInput.setSingleLine(true);
+                : "페어링 코드 (공간에 뜬 8자리)", true);
         manualBox.addView(codeInput);
 
-        manualBox.addView(button("직접 입력으로 연결 시작", v -> connect()));
-        stopButton = button("릴레이 연결 중지", v -> {
-            boolean was = RelayService.running;
-            RelayService.stop(this);
-            showMessage(was ? "릴레이 연결을 중지했어요." : "연결 중이 아니에요.");
-            refresh();
-        });
-        pairCard.addView(stopButton);
+        manualBox.addView(primaryButton("직접 입력으로 연결 시작", v -> connect()));
 
-        LinearLayout fileCard = card(root);
-        // 파일 탐색기: 사용자가 직접 고른 폴더 하나만 Muse가 탐색·읽기·쓰기.
-        // 자동 권한 부여 없음. 삭제는 휴지통 이동만이라 영구 삭제가 아니다.
-        TextView fileLabel = new TextView(this);
-        fileLabel.setText("파일 읽기·쓰기 폴더 (선택)");
-        fileLabel.setTextSize(16);
-        fileLabel.setPadding(0, dp(16), 0, dp(4));
-        fileCard.addView(fileLabel);
+        // 5) 파일 읽기·쓰기 폴더 카드
+        LinearLayout fileCard = card(root, Color.rgb(14, 165, 233));
+        sectionTitle(fileCard, "📂 파일 읽기·쓰기 폴더 (선택)");
         fileStatus = new TextView(this);
+        fileStatus.setTextSize(13);
+        fileStatus.setTextColor(Color.rgb(82, 96, 116));
+        fileStatus.setPadding(0, dp(4), 0, dp(4));
         fileCard.addView(fileStatus);
         fileGrantButton = button("파일 폴더 허용 (다운로드 등 직접 고르기)", v -> {
             Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
@@ -325,7 +377,7 @@ public class MainActivity extends Activity {
             }
         });
         fileCard.addView(fileGrantButton);
-        fileRevokeButton = button("파일 폴더 허용 거두기", v -> {
+        fileRevokeButton = dangerButton("파일 폴더 허용 거두기", v -> {
             FileAccess.revoke(this);
             Security.setFileFeature(this, false);
             showMessage("파일 폴더 허용을 거뒀어요.");
@@ -333,59 +385,57 @@ public class MainActivity extends Activity {
         });
         fileCard.addView(fileRevokeButton);
 
-        LinearLayout securityCard = card(root);
-        // 보안·기능 설정: 민감 확인/기능 토글/차단 앱/감사 로그/폐기·회전·킬 스위치.
-        TextView securityLabel = new TextView(this);
-        securityLabel.setText("보안 · 기능 설정");
-        securityLabel.setTextSize(16);
-        securityLabel.setPadding(0, dp(20), 0, dp(4));
-        securityCard.addView(securityLabel);
+        // 6) 보안 · 기능 설정 카드 (네이티브 Switch 토글 4종 + 차단 앱 + 감사 로그)
+        LinearLayout securityCard = card(root, Color.rgb(99, 102, 241));
+        sectionTitle(securityCard, "🛡️ 보안 · 기능 설정");
 
-        confirmToggleButton = button("", v -> {
-            Security.setConfirmSensitive(this,
-                    !Security.confirmSensitiveEnabled(this));
-            showMessage(Security.confirmSensitiveEnabled(this)
-                    ? "민감 작업 확인을 켰어요."
-                    : "민감 작업 확인을 껐어요. 감사 로그에 기록돼요.");
-            refresh();
-        });
-        securityCard.addView(confirmToggleButton);
-        fileToggleButton = button("", v -> {
-            Security.setFileFeature(this, !Security.fileFeatureEnabled(this));
-            showMessage(Security.fileFeatureEnabled(this)
-                    ? "파일 접근을 켰어요 (허용 폴더 안에서만)."
-                    : "파일 접근을 껐어요.");
-            refresh();
-        });
-        securityCard.addView(fileToggleButton);
-        settingsToggleButton = button("", v -> {
-            Security.setSettingsFeature(this,
-                    !Security.settingsFeatureEnabled(this));
-            showMessage(Security.settingsFeatureEnabled(this)
-                    ? "설정 변경을 켰어요." : "설정 변경을 껐어요.");
-            refresh();
-        });
-        securityCard.addView(settingsToggleButton);
-        routineToggleButton = button("", v -> {
-            Security.setRoutineFeature(this,
-                    !Security.routineFeatureEnabled(this));
-            showMessage(Security.routineFeatureEnabled(this)
-                    ? "루틴을 켰어요." : "루틴을 껐어요.");
-            refresh();
-        });
-        securityCard.addView(routineToggleButton);
+        confirmSwitch = toggleRow(securityCard, "민감 작업 확인",
+                "민감 액션 실행 전 폰 화면에서 직접 승인", checked -> {
+                    Security.setConfirmSensitive(this, checked);
+                    showMessage(checked ? "민감 작업 확인을 켰어요."
+                            : "민감 작업 확인을 껐어요. 감사 로그에 기록돼요.");
+                    refresh();
+                });
+        fileSwitch = toggleRow(securityCard, "파일 접근",
+                "허용한 폴더 안 텍스트 파일만 탐색·편집", checked -> {
+                    Security.setFileFeature(this, checked);
+                    showMessage(checked ? "파일 접근을 켰어요 (허용 폴더 안에서만)."
+                            : "파일 접근을 껐어요.");
+                    refresh();
+                });
+        settingsSwitch = toggleRow(securityCard, "시스템 설정 변경",
+                "볼륨·화면밝기·와이파이 등 원격 설정 허용", checked -> {
+                    Security.setSettingsFeature(this, checked);
+                    showMessage(checked ? "설정 변경을 켰어요." : "설정 변경을 껐어요.");
+                    refresh();
+                });
+        routineSwitch = toggleRow(securityCard, "루틴 자동 실행",
+                "예약된 시간·조건 루틴 실행 허용", checked -> {
+                    Security.setRoutineFeature(this, checked);
+                    showMessage(checked ? "루틴을 켰어요." : "루틴을 껐어요.");
+                    refresh();
+                });
 
         TextView blockedLabel = new TextView(this);
-        blockedLabel.setText("차단 앱 (은행·인증·결제 앱은 기본 차단, 패키지를 더 막을 수 있어요)");
-        blockedLabel.setPadding(0, dp(12), 0, dp(4));
+        blockedLabel.setText("차단 앱 (은행·인증·결제 앱은 기본 차단)");
+        blockedLabel.setTextSize(14);
+        blockedLabel.setTypeface(null, Typeface.BOLD);
+        blockedLabel.setTextColor(Color.rgb(30, 41, 59));
+        blockedLabel.setPadding(0, dp(14), 0, dp(4));
         securityCard.addView(blockedLabel);
         blockedList = new TextView(this);
+        blockedList.setTextSize(13);
+        blockedList.setTextColor(Color.rgb(82, 96, 116));
         securityCard.addView(blockedList);
-        blockedInput = new EditText(this);
-        blockedInput.setHint("차단할 패키지 이름 (예: com.example.bank)");
-        blockedInput.setSingleLine(true);
+        blockedInput = styledInput("차단할 패키지 이름 (예: com.example.bank)", true);
         securityCard.addView(blockedInput);
-        securityCard.addView(button("차단 목록에 추가", v -> {
+        LinearLayout blkRow = new LinearLayout(this);
+        blkRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams blkRowLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        blkRowLp.topMargin = dp(8);
+        securityCard.addView(blkRow, blkRowLp);
+        Button addBlk = button("목록 추가", v -> {
             String pkg = blockedInput.getText().toString().trim();
             if (!pkg.matches("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+")) {
                 showMessage("패키지 이름 형식이 아니에요: " + pkg);
@@ -397,8 +447,11 @@ public class MainActivity extends Activity {
             blockedInput.setText("");
             showMessage("차단 목록에 추가했어요: " + pkg);
             refresh();
-        }));
-        securityCard.addView(button("차단 목록에서 제거 (위 칸 패키지)", v -> {
+        });
+        LinearLayout.LayoutParams half1 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        half1.rightMargin = dp(6);
+        blkRow.addView(addBlk, half1);
+        Button remBlk = button("목록 제거", v -> {
             String pkg = blockedInput.getText().toString().trim();
             if (pkg.isEmpty()) {
                 showMessage("위 칸에 제거할 패키지 이름을 먼저 넣어주세요.");
@@ -413,35 +466,35 @@ public class MainActivity extends Activity {
                 showMessage("차단 목록에 없어요: " + pkg);
             }
             refresh();
-        }));
+        });
+        LinearLayout.LayoutParams half2 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        blkRow.addView(remBlk, half2);
 
-        rotateButton = button("토큰 회전 (새 토큰·비밀 받기)", v -> rotateToken());
+        rotateButton = button("🔑 토큰 회전 (새 토큰·비밀 받기)", v -> rotateToken());
         securityCard.addView(rotateButton);
-        revokeButton = button("연결 폐기 (릴레이에서 지우고 로컬 정보 삭제)",
-                v -> confirmRevoke());
+        revokeButton = dangerButton("연결 폐기 (릴레이·로컬 정보 삭제)", v -> confirmRevoke());
         securityCard.addView(revokeButton);
-        securityCard.addView(button("지금 전체 중지 (킬 스위치)", v -> confirmKillSwitch()));
+        securityCard.addView(dangerButton("🛑 지금 전체 중지 (킬 스위치)", v -> confirmKillSwitch()));
 
-        TextView auditLabel = new TextView(this);
-        auditLabel.setText("감사 로그 (최근 100건, 내용 없이 종류·결과만)");
-        auditLabel.setTextSize(16);
-        auditLabel.setPadding(0, dp(16), 0, dp(4));
-        securityCard.addView(auditLabel);
+        LinearLayout auditBox = accordionBody(
+                securityCard, "📋 감사 로그 (최근 100건 · 종류·결과만)", false);
         auditList = new TextView(this);
-        auditList.setTextSize(13);
-        securityCard.addView(auditList);
+        auditList.setTextSize(12);
+        auditList.setTypeface(Typeface.MONOSPACE);
+        auditList.setTextColor(Color.rgb(51, 65, 85));
+        GradientDrawable auditBg = new GradientDrawable();
+        auditBg.setColor(Color.rgb(248, 250, 252));
+        auditBg.setCornerRadius(dp(10));
+        auditBg.setStroke(dp(1), Color.rgb(226, 232, 240));
+        auditList.setBackground(auditBg);
+        auditList.setPadding(dp(10), dp(10), dp(10), dp(10));
+        auditBox.addView(auditList);
 
         // page2 고급 부스터: 부스터 빌드에만 있는 접힌 섹션.
         // 기본 빌드에서는 공간을 전혀 차지하지 않는다.
         if (BoosterBridge.INCLUDED) {
-        LinearLayout boosterCard = card(root);
-        boosterCard.addView(button("고급 부스터 page2 (필요한 사람만)", v ->
-                boosterBox.setVisibility(boosterBox.getVisibility() == android.view.View.VISIBLE
-                        ? android.view.View.GONE : android.view.View.VISIBLE)));
-        boosterBox = new LinearLayout(this);
-        boosterBox.setOrientation(LinearLayout.VERTICAL);
-        boosterBox.setVisibility(android.view.View.GONE);
-        boosterCard.addView(boosterBox);
+        LinearLayout boosterCard = card(root, Color.rgb(168, 85, 247));
+        boosterBox = accordionBody(boosterCard, "⚡ 고급 부스터 page2 (필요한 사람만)", false);
 
         TextView boosterHelp = new TextView(this);
         boosterHelp.setText("A. 무선디버깅+내장 ADB: 좌표 탭·권한 자동 부여·접근성 복구·재부팅 후 자동 재연결. "
@@ -449,7 +502,9 @@ public class MainActivity extends Activity {
                 + "주의: 개발자 옵션을 켜면 일부 은행·결제 앱이 막을 수 있어요. "
                 + "PIN·네트워크 허용·페어링 코드·VPN 동의·로그인은 직접 눌러야 해요.\n"
                 + "릴레이(Muse) 경유 부스터 액션은 아래 허용을 켠 경우에만 실행돼요.");
-        boosterHelp.setPadding(0, dp(8), 0, 0);
+        boosterHelp.setTextSize(12);
+        boosterHelp.setTextColor(Color.rgb(82, 96, 116));
+        boosterHelp.setPadding(0, dp(4), 0, dp(4));
         boosterBox.addView(boosterHelp);
 
         boosterConsentButton = button("", v -> {
@@ -462,20 +517,23 @@ public class MainActivity extends Activity {
         boosterBox.addView(boosterConsentButton);
 
         boosterStatus = new TextView(this);
+        boosterStatus.setTextSize(13);
+        boosterStatus.setTextColor(Color.rgb(51, 65, 85));
         boosterStatus.setPadding(0, dp(8), 0, 0);
         boosterBox.addView(boosterStatus);
 
-        // 부스터 실행 결과 전용 안내. 화면 맨 아래 status는 1초 새로고침이
-        // 덮어쓰고 스크롤 밖이라, A3 등을 눌러도 반응이 없어 보였다.
-        // 이 칸은 새로고침이 건드리지 않아 실행 중/완료/실패가 그대로 남는다.
+        // 부스터 실행 결과 전용 안내.
         boosterMessage = new TextView(this);
-        boosterMessage.setTextSize(15);
-        boosterMessage.setPadding(0, dp(8), 0, 0);
+        boosterMessage.setTextSize(13);
+        boosterMessage.setTextColor(Color.rgb(124, 58, 237));
+        boosterMessage.setPadding(0, dp(6), 0, 0);
         boosterBox.addView(boosterMessage);
 
         TextView boosterA = new TextView(this);
         boosterA.setText("A. 무선디버깅 + 내장 ADB");
-        boosterA.setTextSize(16);
+        boosterA.setTextSize(15);
+        boosterA.setTypeface(null, Typeface.BOLD);
+        boosterA.setTextColor(Color.rgb(30, 41, 59));
         boosterA.setPadding(0, dp(12), 0, dp(4));
         boosterBox.addView(boosterA);
         boosterBox.addView(button("A1. 개발자 옵션 화면 열기 (없으면 빌드번호 7연타)", v ->
@@ -484,12 +542,10 @@ public class MainActivity extends Activity {
             BoosterBridge.showPairNotification(this);
             showBoosterMessage("알림을 띄웠어요. 설정에서 페어링 다이얼로그를 열고 알림에 코드를 답장하세요.");
         }));
-        pairCodeInput = new EditText(this);
-        pairCodeInput.setHint("페어링 코드 6자리 (다이얼로그에 뜬 숫자)");
+        pairCodeInput = styledInput("페어링 코드 6자리 (다이얼로그에 뜬 숫자)", true);
         pairCodeInput.setInputType(InputType.TYPE_CLASS_NUMBER);
-        pairCodeInput.setSingleLine(true);
         boosterBox.addView(pairCodeInput);
-        boosterBox.addView(button("A3. 코드로 페어링 + 접속 + 권한 부여", v -> {
+        boosterBox.addView(primaryButton("A3. 코드로 페어링 + 접속 + 권한 부여", v -> {
             String code = pairCodeInput.getText().toString().trim();
             if (!code.matches("\\d{6}")) {
                 showBoosterMessage("A3: 위 칸에 페어링 코드 6자리를 먼저 넣어주세요. "
@@ -513,13 +569,15 @@ public class MainActivity extends Activity {
                     () -> BoosterBridge.setFixed5555(this, target));
         });
         boosterBox.addView(fixed5555Button);
-        boosterBox.addView(button("되돌리기: 무선 디버깅 끄기", v ->
+        boosterBox.addView(dangerButton("되돌리기: 무선 디버깅 끄기", v ->
                 runBooster("무선 디버깅 끄기",
                         () -> BoosterBridge.wirelessDebug(this, false))));
 
         TextView boosterB = new TextView(this);
         boosterB.setText("B. Tailscale");
-        boosterB.setTextSize(16);
+        boosterB.setTextSize(15);
+        boosterB.setTypeface(null, Typeface.BOLD);
+        boosterB.setTextColor(Color.rgb(30, 41, 59));
         boosterB.setPadding(0, dp(12), 0, dp(4));
         boosterBox.addView(boosterB);
         boosterBox.addView(button("B1. Tailscale 설치 화면 열기", v ->
@@ -528,23 +586,23 @@ public class MainActivity extends Activity {
                 openBoosterScreen("tailscale_app")));
         boosterBox.addView(button("B3. VPN 설정 열기 (항상 켜기 지정)", v ->
                 openBoosterScreen("vpn")));
-        boosterBox.addView(button("B4. Tailscale 연결", v ->
+        boosterBox.addView(primaryButton("B4. Tailscale 연결", v ->
                 runBooster("B4 Tailscale 연결",
                         () -> BoosterBridge.tailscale(this, true))));
-        boosterBox.addView(button("되돌리기: Tailscale 연결 해제", v ->
+        boosterBox.addView(dangerButton("되돌리기: Tailscale 연결 해제", v ->
                 runBooster("Tailscale 연결 해제",
                         () -> BoosterBridge.tailscale(this, false))));
 
         } // BoosterBridge.INCLUDED
 
-        LinearLayout routineCard = card(root);
-        TextView routineLabel = new TextView(this);
-        routineLabel.setText("루틴 (똑똑한 Tasker)");
-        routineLabel.setTextSize(16);
-        routineLabel.setPadding(0, dp(20), 0, dp(4));
-        routineCard.addView(routineLabel);
+        // 7) 루틴 카드
+        LinearLayout routineCard = card(root, Color.rgb(245, 158, 11));
+        sectionTitle(routineCard, "⏰ 루틴 (똑똑한 Tasker)");
 
         routineList = new TextView(this);
+        routineList.setTextSize(13);
+        routineList.setTextColor(Color.rgb(82, 96, 116));
+        routineList.setPadding(0, dp(4), 0, dp(4));
         routineCard.addView(routineList);
 
         routineCard.addView(button("예시 루틴: 아침 8시 와이파이 끄기", v -> addExample(true)));
@@ -562,24 +620,17 @@ public class MainActivity extends Activity {
         });
         routineCard.addView(exactAlarmButton);
 
-        LinearLayout statusCard = card(root);
-        status = new TextView(this);
-        status.setPadding(0, dp(16), 0, 0);
-        statusCard.addView(status);
-
-        LinearLayout addrCard = card(root);
-        // 초대코드 바로 위 설치 주소 광고 카드.
-        // 친구에게 주소를 주고 자기 Muse에게 "설치해줘"라고 하면 그대로 설치된다.
-        TextView addrLabel = new TextView(this);
-        addrLabel.setText("🐾 냥손 설치 주소");
-        addrLabel.setTextSize(16);
-        addrLabel.setPadding(0, dp(28), 0, dp(4));
-        addrCard.addView(addrLabel);
+        // 8) 냥손 설치 주소 카드
+        LinearLayout addrCard = card(root, Color.rgb(234, 88, 12));
+        sectionTitle(addrCard, "🐾 냥손 설치 주소");
 
         TextView addrHelp = new TextView(this);
         addrHelp.setText("친구에게 이 주소를 주고 자기 Muse에게 \"설치해줘\"라고 하면 돼요 💕\n"
                 + INSTALL_URL + "\n" + REPO_URL
-                + "\n스크립트/스킬 카탈로그(링크 받아 쓰기): " + SCRIPTS_URL);
+                + "\n스크립트/스킬 카탈로그: " + SCRIPTS_URL);
+        addrHelp.setTextSize(13);
+        addrHelp.setTextColor(Color.rgb(82, 96, 116));
+        addrHelp.setPadding(0, dp(4), 0, dp(4));
         addrCard.addView(addrHelp);
 
         addrCard.addView(button("설치 주소 복사하기", v -> {
@@ -602,18 +653,16 @@ public class MainActivity extends Activity {
             }
         }));
 
-        LinearLayout inviteCard = card(root);
-        // 설정 최하단 제작자 초대코드 카드 (라디오와 같은 방식).
-        // 기능 흐름과 섞이지 않게 맨 아래에만 두고, 코드는 탭 한 번으로 복사된다.
-        TextView inviteLabel = new TextView(this);
-        inviteLabel.setText("🎁 제작자 초대코드");
-        inviteLabel.setTextSize(16);
-        inviteLabel.setPadding(0, dp(20), 0, dp(4));
-        inviteCard.addView(inviteLabel);
+        // 9) 제작자 초대코드 카드
+        LinearLayout inviteCard = card(root, Color.rgb(245, 158, 11));
+        sectionTitle(inviteCard, "🎁 제작자 초대코드");
 
         TextView inviteHelp = new TextView(this);
         inviteHelp.setText("잘 쓰고 계신가요? 제작자 초대코드를 등록해 주시면 제작에 큰 힘이 돼요 💕\n"
                 + "초대코드 등록하면 10억 토큰을 받을 수 있어요.");
+        inviteHelp.setTextSize(13);
+        inviteHelp.setTextColor(Color.rgb(82, 96, 116));
+        inviteHelp.setPadding(0, dp(4), 0, dp(4));
         inviteCard.addView(inviteHelp);
 
         inviteCard.addView(button("초대코드 " + CREATOR_INVITE_CODE + " 복사하기", v -> {
@@ -1202,6 +1251,7 @@ public class MainActivity extends Activity {
     private void activate() {
         if (!Config.configured(this)) {
             showMessage("먼저 페어링 링크로 연결해주세요. 아래 6번 한 번에 연결 카드에서 링크를 탭하거나 복사 버튼을 누르면 돼요.");
+            if (pairBody != null) pairBody.setVisibility(View.VISIBLE);
             if (scrollView != null && pairCard != null) {
                 scrollView.post(() -> scrollView.smoothScrollTo(0, pairCard.getTop()));
             }
@@ -1465,36 +1515,37 @@ public class MainActivity extends Activity {
     }
 
     private void refreshSecurity() {
-        if (confirmToggleButton != null) {
-            confirmToggleButton.setText(Security.confirmSensitiveEnabled(this)
-                    ? "✅ 민감 작업 확인 켜짐 (누르면 끄기)"
-                    : "⬜ 민감 작업 확인 꺼짐 (누르면 켜기)");
-        }
-        if (fileToggleButton != null) {
-            fileToggleButton.setText(Security.fileFeatureEnabled(this)
-                    ? "✅ 파일 접근 켜짐 (누르면 끄기)"
-                    : "⬜ 파일 접근 꺼짐 (누르면 켜기)");
-        }
-        if (settingsToggleButton != null) {
-            settingsToggleButton.setText(Security.settingsFeatureEnabled(this)
-                    ? "✅ 설정 변경 켜짐 (누르면 끄기)"
-                    : "⬜ 설정 변경 꺼짐 (누르면 켜기)");
-        }
-        if (routineToggleButton != null) {
-            routineToggleButton.setText(Security.routineFeatureEnabled(this)
-                    ? "✅ 루틴 켜짐 (누르면 끄기)"
-                    : "⬜ 루틴 꺼짐 (누르면 켜기)");
+        syncingSwitches = true;
+        try {
+            if (confirmSwitch != null) {
+                boolean v = Security.confirmSensitiveEnabled(this);
+                if (confirmSwitch.isChecked() != v) confirmSwitch.setChecked(v);
+            }
+            if (fileSwitch != null) {
+                boolean v = Security.fileFeatureEnabled(this);
+                if (fileSwitch.isChecked() != v) fileSwitch.setChecked(v);
+            }
+            if (settingsSwitch != null) {
+                boolean v = Security.settingsFeatureEnabled(this);
+                if (settingsSwitch.isChecked() != v) settingsSwitch.setChecked(v);
+            }
+            if (routineSwitch != null) {
+                boolean v = Security.routineFeatureEnabled(this);
+                if (routineSwitch.isChecked() != v) routineSwitch.setChecked(v);
+            }
+        } finally {
+            syncingSwitches = false;
         }
         if (blockedList != null) {
             java.util.Set<String> pkgs = Security.blockedPackages(this);
-            blockedList.setText(pkgs.isEmpty()
+            setTextIfChanged(blockedList, pkgs.isEmpty()
                     ? "사용자 차단 목록: 없음 (라벨 키워드 기본 차단만 적용)"
                     : "사용자 차단 목록: " + String.join(", ", pkgs));
         }
         if (auditList != null) {
             org.json.JSONArray audit = Security.auditLog(this);
             if (audit.length() == 0) {
-                auditList.setText("아직 기록 없음");
+                setTextIfChanged(auditList, "아직 기록 없음");
             } else {
                 StringBuilder sb = new StringBuilder();
                 java.text.SimpleDateFormat fmt = new java.text.SimpleDateFormat(
@@ -1514,7 +1565,7 @@ public class MainActivity extends Activity {
                     if (!note.isEmpty()) sb.append(" · ").append(note);
                     sb.append("\n");
                 }
-                auditList.setText(sb.toString().trim());
+                setTextIfChanged(auditList, sb.toString().trim());
             }
         }
     }
@@ -1682,17 +1733,41 @@ public class MainActivity extends Activity {
         boolean a11y = isAccessibilityEnabled();
         boolean battery = isBatteryExempt();
         boolean connected = RelayService.running;
-        checklist.setText(
-                (a11y ? "✅" : "⬜") + " 접근성 켜짐\n"
-                        + (battery ? "✅" : "⬜") + " 배터리 최적화 예외\n"
-                        + (connected ? "✅" : "⬜") + " 릴레이 연결 중\n"
-                        + (!Config.rendezvousUrl(this).isEmpty() ? "✅" : "⬜")
-                        + " 랑데부 자동 재연결 ("
+        boolean hasRendezvous = !Config.rendezvousUrl(this).isEmpty();
+        boolean paired = Config.configured(this);
+
+        // 상단 실시간 상태 필 갱신 (오류·연결·대기 색 구분)
+        String rawStatus = (connected ? RelayService.statusText : Config.lastStatus(this)) + helloStatus;
+        boolean hasErr = rawStatus.contains("실패") || rawStatus.contains("오류") || rawStatus.contains("502");
+        if (statusBadge != null) {
+            if (!paired) {
+                styleStatusBadge(statusBadge, "○  페어링 대기 중",
+                        Color.rgb(241, 245, 249), Color.rgb(71, 85, 105));
+            } else if (hasErr) {
+                styleStatusBadge(statusBadge, "⚠  연결 확인 필요",
+                        Color.rgb(254, 226, 226), Color.rgb(185, 28, 28));
+            } else if (connected && a11y) {
+                styleStatusBadge(statusBadge, "●  정상 작동 · 연결됨",
+                        Color.rgb(209, 250, 229), Color.rgb(4, 120, 87));
+            } else if (connected) {
+                styleStatusBadge(statusBadge, "●  연결됨 (접근성 꺼짐)",
+                        Color.rgb(254, 243, 199), Color.rgb(180, 83, 9));
+            } else {
+                styleStatusBadge(statusBadge, "○  릴레이 중지됨",
+                        Color.rgb(241, 245, 249), Color.rgb(71, 85, 105));
+            }
+        }
+        updateChip(chipA11y, a11y ? "✅ 접근성" : "⬜ 접근성", a11y);
+        updateChip(chipBattery, battery ? "✅ 배터리" : "⬜ 배터리", battery);
+        updateChip(chipRelay, connected ? "✅ 릴레이" : "⬜ 릴레이", connected);
+
+        setTextIfChanged(checklist,
+                (hasRendezvous ? "✅" : "⬜") + " 랑데부 자동 재연결 ("
                         + (Config.rendezvousUrl(this).contains("firebasedatabase.app")
-                                ? "비콘" : "VM 리셋·주소 변경")
+                                ? "비콘 활성" : "VM 리셋·주소 변경")
                         + ")");
         if (wizardGuide != null) {
-            wizardGuide.setText(a11y
+            setTextIfChanged(wizardGuide, a11y
                     ? "✅ 접근성이 켜졌어요. 이제 배터리 예외를 확인하고, 마지막에 페어링 링크로 연결하세요."
                     : "아직 접근성이 꺼져 있어요. 1단계에서 냥손을 켜보고, “제한된 설정”이 뜨면 2단계 앱 정보에서 ⋮ → 제한된 설정 허용 후 3단계로 돌아오세요.");
         }
@@ -1701,17 +1776,17 @@ public class MainActivity extends Activity {
                         + " · 화면 읽기 " + InstallMode.snapshotsUsed(this) + "/" + InstallMode.MAX_SNAPSHOTS
                 : "";
         if (activateButton != null) {
-            activateButton.setText(!Config.configured(this)
-                    ? "▶ 냥손 활성화 (먼저 페어링 링크 연결)"
+            setTextIfChanged(activateButton, !paired
+                    ? "▶  냥손 활성화 (먼저 페어링 링크 연결)"
                     : connected && a11y
-                            ? "✅ 냥손 활성화됨 · 관제에 다시 알리기"
+                            ? "✅  냥손 활성화됨 · 관제에 다시 알리기"
                             : !a11y
-                                    ? "▶ 냥손 활성화 · 관제에 알리기 (접근성 꺼짐)"
-                                    : "▶ 냥손 활성화 · 관제에 알리기");
+                                    ? "▶  냥손 활성화 · 관제에 알리기 (접근성 꺼짐)"
+                                    : "▶  냥손 활성화 · 관제에 알리기");
         }
         if (fileStatus != null) {
             boolean granted = FileAccess.granted(this);
-            fileStatus.setText(granted
+            setTextIfChanged(fileStatus, granted
                     ? "✅ 허용 폴더: " + FileAccess.grantedLabel(this)
                             + (FileAccess.writeGranted(this)
                                     ? " (읽기·쓰기)" : " (읽기만 — 쓰려면 다시 허용)")
@@ -1727,7 +1802,6 @@ public class MainActivity extends Activity {
         if (installStopButton != null) installStopButton.setVisibility(
                 InstallMode.active(this)
                         ? android.view.View.VISIBLE : android.view.View.GONE);
-        boolean paired = Config.configured(this);
         if (rotateButton != null) rotateButton.setVisibility(paired
                 ? android.view.View.VISIBLE : android.view.View.GONE);
         if (revokeButton != null) revokeButton.setVisibility(paired
@@ -1736,12 +1810,11 @@ public class MainActivity extends Activity {
             boolean exact = Build.VERSION.SDK_INT < 31
                     || getSystemService(android.app.AlarmManager.class)
                             .canScheduleExactAlarms();
-            exactAlarmButton.setText(exact
+            setTextIfChanged(exactAlarmButton, exact
                     ? "✅ 정확 알람 권한 허용됨"
                     : "⬜ 정확 알람 권한 설정 열기 (루틴 정시 실행)");
         }
-        status.setText("상태: " + (connected ? RelayService.statusText : Config.lastStatus(this))
-                + helloStatus + install);
+        setTextIfChanged(status, "상태: " + rawStatus + install);
     }
 
     private boolean isAccessibilityEnabled() {
@@ -1789,31 +1862,249 @@ public class MainActivity extends Activity {
     }
 
     /**
-     * 섹션 카드: 기능 묶음을 흰 카드로 나눠 어디가 어딘지 한눈에 보이게 한다.
-     * 제목은 각 섹션 안 기존 라벨이 맡고, 카드는 구분만 한다.
+     * 텍스트가 실제로 바뀐 경우에만 setText를 호출해 1초 주기 갱신 시
+     * 불필요한 레이아웃 재계산·깜빡임을 없앤다.
      */
-    private LinearLayout card(LinearLayout parent) {
-        LinearLayout c = new LinearLayout(this);
-        c.setOrientation(LinearLayout.VERTICAL);
+    private void setTextIfChanged(TextView tv, String text) {
+        if (tv == null) return;
+        String safe = text == null ? "" : text;
+        CharSequence cur = tv.getText();
+        if (cur == null || !safe.contentEquals(cur)) {
+            tv.setText(safe);
+        }
+    }
+
+    private void styleStatusBadge(TextView tv, String text, int bgColor, int fgColor) {
+        setTextIfChanged(tv, text);
+        tv.setTextColor(fgColor);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(bgColor);
+        bg.setCornerRadius(dp(99));
+        tv.setBackground(bg);
+    }
+
+    private TextView statusChip(LinearLayout parent, boolean addRightMargin) {
+        TextView chip = new TextView(this);
+        chip.setGravity(Gravity.CENTER);
+        chip.setTextSize(12);
+        chip.setTypeface(null, Typeface.BOLD);
+        chip.setPadding(dp(8), dp(7), dp(8), dp(7));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        if (addRightMargin) lp.rightMargin = dp(6);
+        parent.addView(chip, lp);
+        return chip;
+    }
+
+    private void updateChip(TextView chip, String text, boolean ok) {
+        if (chip == null) return;
+        setTextIfChanged(chip, text);
+        chip.setTextColor(ok ? Color.rgb(4, 120, 87) : Color.rgb(100, 116, 139));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(ok ? Color.rgb(236, 253, 245) : Color.rgb(241, 245, 249));
+        bg.setCornerRadius(dp(10));
+        bg.setStroke(dp(1), ok ? Color.rgb(167, 243, 208) : Color.rgb(226, 232, 240));
+        chip.setBackground(bg);
+    }
+
+    private void sectionTitle(LinearLayout parent, String text) {
+        TextView tv = new TextView(this);
+        tv.setText(text);
+        tv.setTextSize(16);
+        tv.setTypeface(null, Typeface.BOLD);
+        tv.setTextColor(Color.rgb(24, 32, 44));
+        tv.setPadding(0, 0, 0, dp(4));
+        parent.addView(tv);
+    }
+
+    /** 접기/펼치기(아코디언) 섹션: 이미 완료된 설정을 접어 화면을 간결하게 유지한다. */
+    private LinearLayout accordionBody(LinearLayout parent, String titleText, boolean expanded) {
+        TextView header = new TextView(this);
+        header.setText((expanded ? "▾  " : "▸  ") + titleText);
+        header.setTextSize(15);
+        header.setTypeface(null, Typeface.BOLD);
+        header.setTextColor(Color.rgb(24, 32, 44));
+        header.setPadding(dp(2), dp(6), dp(2), dp(6));
+        parent.addView(header);
+
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.setVisibility(expanded ? View.VISIBLE : View.GONE);
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        blp.topMargin = dp(4);
+        parent.addView(body, blp);
+
+        header.setOnClickListener(v -> {
+            boolean open = body.getVisibility() != View.VISIBLE;
+            body.setVisibility(open ? View.VISIBLE : View.GONE);
+            header.setText((open ? "▾  " : "▸  ") + titleText);
+        });
+        return body;
+    }
+
+    private interface ToggleCallback { void onChanged(boolean checked); }
+
+    private Switch toggleRow(LinearLayout parent, String titleText, String descText,
+                             ToggleCallback callback) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        GradientDrawable rowBg = new GradientDrawable();
+        rowBg.setColor(Color.rgb(248, 250, 252));
+        rowBg.setCornerRadius(dp(12));
+        rowBg.setStroke(dp(1), Color.rgb(226, 232, 240));
+        row.setBackground(rowBg);
+        row.setPadding(dp(12), dp(10), dp(12), dp(10));
+        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rlp.topMargin = dp(8);
+        parent.addView(row, rlp);
+
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        tlp.rightMargin = dp(8);
+        row.addView(texts, tlp);
+
+        TextView t = new TextView(this);
+        t.setText(titleText);
+        t.setTextSize(14);
+        t.setTypeface(null, Typeface.BOLD);
+        t.setTextColor(Color.rgb(24, 32, 44));
+        texts.addView(t);
+
+        TextView d = new TextView(this);
+        d.setText(descText);
+        d.setTextSize(12);
+        d.setTextColor(Color.rgb(100, 116, 139));
+        texts.addView(d);
+
+        Switch sw = new Switch(this);
+        sw.setOnCheckedChangeListener((btn, isChecked) -> {
+            if (syncingSwitches) return;
+            callback.onChanged(isChecked);
+        });
+        row.addView(sw);
+        row.setOnClickListener(v -> sw.toggle());
+        return sw;
+    }
+
+    private EditText styledInput(String hint, boolean singleLine) {
+        EditText et = new EditText(this);
+        et.setHint(hint);
+        et.setSingleLine(singleLine);
+        et.setTextSize(14);
+        et.setTextColor(Color.rgb(24, 32, 44));
+        et.setHintTextColor(Color.rgb(148, 163, 184));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Color.rgb(248, 250, 252));
+        bg.setCornerRadius(dp(10));
+        bg.setStroke(dp(1), Color.rgb(203, 213, 225));
+        et.setBackground(bg);
+        et.setPadding(dp(12), dp(10), dp(12), dp(10));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(8);
+        et.setLayoutParams(lp);
+        return et;
+    }
+
+    /**
+     * 섹션 카드: 관제판(CONTROL_UI_HTML)과 통일된 흰색 18dp 카드 + 상단 컬러 액센트 바.
+     */
+    private LinearLayout card(LinearLayout parent, int accentColor) {
+        LinearLayout outer = new LinearLayout(this);
+        outer.setOrientation(LinearLayout.VERTICAL);
         GradientDrawable bg = new GradientDrawable();
         bg.setColor(Color.WHITE);
-        bg.setCornerRadius(dp(16));
-        bg.setStroke(dp(1), Color.rgb(226, 217, 204));
-        c.setBackground(bg);
-        int p = dp(16);
-        c.setPadding(p, p, p, p);
+        bg.setCornerRadius(dp(18));
+        bg.setStroke(dp(1), Color.rgb(230, 223, 213));
+        outer.setBackground(bg);
+        if (Build.VERSION.SDK_INT >= 21) outer.setElevation(dp(2));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = dp(14);
-        c.setLayoutParams(lp);
-        parent.addView(c);
-        return c;
+        lp.topMargin = dp(12);
+        outer.setLayoutParams(lp);
+        parent.addView(outer);
+
+        View bar = new View(this);
+        GradientDrawable barBg = new GradientDrawable();
+        barBg.setColor(accentColor);
+        barBg.setCornerRadii(new float[]{dp(18), dp(18), dp(18), dp(18), 0, 0, 0, 0});
+        bar.setBackground(barBg);
+        outer.addView(bar, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(4)));
+
+        LinearLayout inner = new LinearLayout(this);
+        inner.setOrientation(LinearLayout.VERTICAL);
+        int p = dp(16);
+        inner.setPadding(p, dp(14), p, p);
+        outer.addView(inner, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        return inner;
+    }
+
+    private Button primaryButton(String text, android.view.View.OnClickListener listener) {
+        Button b = new Button(this);
+        b.setText(text);
+        b.setAllCaps(false);
+        b.setTextSize(15);
+        b.setTypeface(null, Typeface.BOLD);
+        b.setTextColor(Color.WHITE);
+        GradientDrawable bg = new GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                new int[]{Color.rgb(234, 88, 12), Color.rgb(245, 158, 11)});
+        bg.setCornerRadius(dp(12));
+        b.setBackground(bg);
+        b.setPadding(dp(14), dp(12), dp(14), dp(12));
+        b.setMinimumHeight(dp(46));
+        b.setOnClickListener(listener);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(10);
+        b.setLayoutParams(lp);
+        return b;
+    }
+
+    private Button dangerButton(String text, android.view.View.OnClickListener listener) {
+        Button b = new Button(this);
+        b.setText(text);
+        b.setAllCaps(false);
+        b.setTextSize(14);
+        b.setTypeface(null, Typeface.BOLD);
+        b.setTextColor(Color.rgb(185, 28, 28));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Color.rgb(254, 242, 242));
+        bg.setCornerRadius(dp(12));
+        bg.setStroke(dp(1), Color.rgb(254, 202, 202));
+        b.setBackground(bg);
+        b.setPadding(dp(14), dp(11), dp(14), dp(11));
+        b.setMinimumHeight(dp(44));
+        b.setOnClickListener(listener);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(8);
+        b.setLayoutParams(lp);
+        return b;
     }
 
     private Button button(String text, android.view.View.OnClickListener listener) {
         Button b = new Button(this);
         b.setText(text);
+        b.setAllCaps(false);
+        b.setTextSize(14);
+        b.setTypeface(null, Typeface.BOLD);
+        b.setTextColor(Color.rgb(30, 41, 59));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Color.rgb(245, 242, 236));
+        bg.setCornerRadius(dp(12));
+        bg.setStroke(dp(1), Color.rgb(220, 212, 200));
+        b.setBackground(bg);
+        b.setPadding(dp(14), dp(11), dp(14), dp(11));
+        b.setMinimumHeight(dp(44));
         b.setOnClickListener(listener);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);

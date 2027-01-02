@@ -22,10 +22,18 @@ use std::fs::{self, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 mod cua_addon;
+mod dashboard;
 mod iptime_pf;
+
+static ACTIVE_HTTP_PORT: AtomicU16 = AtomicU16::new(18790);
+static SESSION_SEQ: AtomicU64 = AtomicU64::new(1);
+static RELAY_URL_HISTORY: std::sync::Mutex<Vec<(u64, String)>> = std::sync::Mutex::new(Vec::new());
+const AUDIT_MAX_BYTES: u64 = 2 * 1024 * 1024;
+const MAX_SESSIONS: usize = 8;
+const SESSION_IDLE_TIMEOUT_SECS: u64 = 1800;
 
 static PAUSED: AtomicBool = AtomicBool::new(false);
 static ALLOW_LAN: AtomicBool = AtomicBool::new(false);
@@ -601,9 +609,212 @@ fn load_config() -> Config {
 }
 
 fn audit(cfg: &Config, tool: &str, detail: &str, ok: bool) {
+    // 2MB 초과 시 audit.log.1로 자동 로테이션(디스크 무한 증가 방지)
+    if let Ok(md) = fs::metadata(&cfg.log_path) {
+        if md.len() > AUDIT_MAX_BYTES {
+            let rotated = cfg.log_path.with_extension("log.1");
+            let _ = fs::remove_file(&rotated);
+            let _ = fs::rename(&cfg.log_path, &rotated);
+        }
+    }
     if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(&cfg.log_path) {
         let _ = writeln!(f, "{} tool={} ok={} {}", now(), tool, ok, detail.chars().take(200).collect::<String>());
     }
+}
+
+/// 민감 경로 보호 가드(DESIGN.md §3.4): 자기 토큰/키 파일, SSH/AWS/GPG/Kube 비밀키,
+/// Android 키스토어, 브라우저 자격증명 DB를 파일 읽기·쓰기·검색 도구에서 기본 차단한다.
+fn is_sensitive_path(path: &str) -> Option<&'static str> {
+    let norm = path.replace('\\', "/").to_ascii_lowercase();
+    if norm.contains("/pc-nyangson/relay.json")
+        || norm.contains("/pc-nyangson/token-once.txt")
+        || norm.contains("/pc-nyangson/config.json")
+        || norm.contains("/pc-nyangson/tls-key.pem")
+    {
+        return Some("pc_nyangson_secret_file");
+    }
+    if norm.contains("/.ssh/id_")
+        || norm.ends_with("/.ssh/config")
+        || norm.contains("/.aws/credentials")
+        || norm.contains("/.gnupg/")
+        || norm.contains("/.kube/config")
+        || norm.ends_with("/keystore-pass.txt")
+        || norm.ends_with(".keystore")
+        || norm.ends_with("release-signing-key.pem")
+    {
+        return Some("credential_or_key_file");
+    }
+    if (norm.contains("/google/chrome/user data/")
+        || norm.contains("/microsoft/edge/user data/")
+        || norm.contains("/naver/naver whale/user data/"))
+        && (norm.ends_with("/login data")
+            || norm.ends_with("/cookies")
+            || norm.ends_with("/web data")
+            || norm.ends_with("/local state"))
+    {
+        return Some("browser_credential_db");
+    }
+    None
+}
+
+/// open_url 스킴 검증: http/https 만 허용하고 제어문자·줄바꿈을 거부한다.
+fn valid_open_url(url: &str) -> Result<String, String> {
+    let u = url.trim();
+    if u.is_empty()
+        || u.len() > 4096
+        || u.chars().any(|c| c.is_control() || c == '\'' || c == '"' || c == '`')
+    {
+        return Err("open_url_invalid_chars".into());
+    }
+    let low = u.to_ascii_lowercase();
+    if !(low.starts_with("https://") || low.starts_with("http://")) {
+        return Err("open_url_scheme_must_be_http_or_https".into());
+    }
+    Ok(u.to_string())
+}
+
+/// adb_shell 시리얼 형식 검증(명령 인젝션 방지).
+fn valid_adb_serial(serial: &str) -> Result<String, String> {
+    let s = serial.trim();
+    if s.is_empty()
+        || s.len() > 128
+        || !s
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | ':' | '-'))
+    {
+        return Err("adb_serial_invalid".into());
+    }
+    Ok(s.to_string())
+}
+
+/// 공백·따옴표 기반 안전한 CLI 인자 분리기(셸을 거치지 않고 직접 args 전달).
+fn split_cli_args(input: &str) -> Result<Vec<String>, String> {
+    let mut args = Vec::new();
+    let mut cur = String::new();
+    let mut quote: Option<char> = None;
+    let mut in_token = false;
+    for ch in input.chars() {
+        match quote {
+            Some(q) if ch == q => {
+                quote = None;
+            }
+            Some(_) => {
+                cur.push(ch);
+            }
+            None if ch == '\'' || ch == '"' => {
+                quote = Some(ch);
+                in_token = true;
+            }
+            None if ch.is_whitespace() => {
+                if in_token {
+                    args.push(std::mem::take(&mut cur));
+                    in_token = false;
+                }
+            }
+            None => {
+                cur.push(ch);
+                in_token = true;
+            }
+        }
+    }
+    if quote.is_some() {
+        return Err("unterminated_quote".into());
+    }
+    if in_token {
+        args.push(cur);
+    }
+    Ok(args)
+}
+
+/// 타임아웃을 실제로 강제하는 명령 실행기(기본 60초, 최대 600초).
+fn run_command_with_timeout(cmd_str: &str, timeout_sec: u64) -> Result<Value, String> {
+    let limit = timeout_sec.clamp(1, 600);
+    #[cfg(windows)]
+    let mut c = {
+        let mut c = Command::new("powershell");
+        c.args(["-NoProfile", "-Command", cmd_str]);
+        no_window(&mut c);
+        c
+    };
+    #[cfg(not(windows))]
+    let mut c = {
+        let mut c = Command::new("sh");
+        c.args(["-c", cmd_str]);
+        c
+    };
+    let mut child = c
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    let stdout_pipe = child.stdout.take();
+    let stderr_pipe = child.stderr.take();
+    let t_out = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(p) = stdout_pipe {
+            let _ = p.take(24_000).read_to_end(&mut buf);
+        }
+        buf
+    });
+    let t_err = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(p) = stderr_pipe {
+            let _ = p.take(24_000).read_to_end(&mut buf);
+        }
+        buf
+    });
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(limit);
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(st)) => break Some(st),
+            Ok(None) => {
+                if std::time::Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    break None;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            Err(e) => return Err(e.to_string()),
+        }
+    };
+    let out_bytes = t_out.join().unwrap_or_default();
+    let err_bytes = t_err.join().unwrap_or_default();
+    let stdout = String::from_utf8_lossy(&out_bytes).into_owned();
+    let stderr = String::from_utf8_lossy(&err_bytes).into_owned();
+    match status {
+        Some(st) => Ok(json!({
+            "exit_code": st.code(),
+            "stdout": stdout,
+            "stderr": stderr,
+            "timeout_sec": limit,
+        })),
+        None => Err(format!(
+            "command_timeout: {}초 초과로 종료됨 (stdout={}, stderr={})",
+            limit,
+            stdout.chars().take(400).collect::<String>(),
+            stderr.chars().take(400).collect::<String>()
+        )),
+    }
+}
+
+/// 릴레이 주소 플랩핑(120초 내 3회 이상 서로 다른 주소 교차 변경) 추적.
+fn record_relay_url_change(url: &str) -> bool {
+    let ts = now();
+    let mut g = RELAY_URL_HISTORY.lock().unwrap();
+    g.retain(|(t, _)| ts.saturating_sub(*t) <= 120);
+    if g.last().map(|(_, u)| u.as_str()) != Some(url) {
+        g.push((ts, url.to_string()));
+    }
+    g.len() >= 3
+}
+
+fn is_relay_flapping() -> bool {
+    let ts = now();
+    let mut g = RELAY_URL_HISTORY.lock().unwrap();
+    g.retain(|(t, _)| ts.saturating_sub(*t) <= 120);
+    g.len() >= 3
 }
 
 /// 도구 호출 출발지 허용 판정.
@@ -793,6 +1004,9 @@ fn call_tool(cfg: &Config, name: &str, args: &Value) -> Result<Value, String> {
             "path_priority": ["tailscale", "direct", "relay"],
             "https_enabled": HTTPS_LISTENING.load(Ordering::Relaxed),
             "https_port": ACTIVE_HTTPS_PORT.load(Ordering::Relaxed),
+            "http_port": ACTIVE_HTTP_PORT.load(Ordering::Relaxed),
+            "relay_flapping": is_relay_flapping(),
+            "sensitive_guard": true,
             "port_check": external_port_check_cached(),
             "bg_addon": cua_addon::status(),
         })),
@@ -811,6 +1025,9 @@ fn call_tool(cfg: &Config, name: &str, args: &Value) -> Result<Value, String> {
         }
         "view_file" => {
             let p = s("file_path");
+            if let Some(reason) = is_sensitive_path(&p) {
+                return Err(format!("sensitive_path_blocked: {}", reason));
+            }
             let data = fs::read(&p).map_err(|e| e.to_string())?;
             let text = String::from_utf8_lossy(&data[..data.len().min(200_000)]).into_owned();
             Ok(json!({"file_path": p, "bytes": data.len(), "content": text}))
@@ -843,10 +1060,12 @@ fn call_tool(cfg: &Config, name: &str, args: &Value) -> Result<Value, String> {
             let mut out = Vec::new();
             walk(Path::new(&s("dir_path")), 0, &mut |path| {
                 if out.len() >= 200 { return; }
+                let p_str = path.to_string_lossy();
+                if is_sensitive_path(&p_str).is_some() { return; }
                 if let Ok(text) = fs::read_to_string(path) {
                     for (i, line) in text.lines().enumerate() {
                         if line.contains(&q) {
-                            out.push(json!({"file": path.to_string_lossy(), "line": i + 1,
+                            out.push(json!({"file": p_str.as_ref(), "line": i + 1,
                                             "text": line.chars().take(200).collect::<String>()}));
                             if out.len() >= 200 { break; }
                         }
@@ -857,6 +1076,9 @@ fn call_tool(cfg: &Config, name: &str, args: &Value) -> Result<Value, String> {
         }
         "write_to_file" => {
             let p = s("file_path");
+            if let Some(reason) = is_sensitive_path(&p) {
+                return Err(format!("sensitive_path_blocked: {}", reason));
+            }
             if let Some(parent) = Path::new(&p).parent() { let _ = fs::create_dir_all(parent); }
             fs::write(&p, s("content")).map_err(|e| e.to_string())?;
             let mut out = json!({"file_path": p, "ok": true});
@@ -871,13 +1093,8 @@ fn call_tool(cfg: &Config, name: &str, args: &Value) -> Result<Value, String> {
         "pc_action" => pc_action(&s("action")),
         "run_command" => {
             let cmd = s("command");
-            #[cfg(windows)]
-            let mut c = { let mut c = Command::new("powershell"); c.args(["-NoProfile", "-Command", &cmd]); no_window(&mut c); c };
-            #[cfg(not(windows))]
-            let mut c = { let mut c = Command::new("sh"); c.args(["-c", &cmd]); c };
-            let out = c.stdin(Stdio::null()).output().map_err(|e| e.to_string())?;
-            let cap = |b: &[u8]| String::from_utf8_lossy(&b[..b.len().min(24_000)]).into_owned();
-            Ok(json!({"exit_code": out.status.code(), "stdout": cap(&out.stdout), "stderr": cap(&out.stderr)}))
+            let timeout_sec = args.get("timeout_sec").and_then(|v| v.as_u64()).unwrap_or(60);
+            run_command_with_timeout(&cmd, timeout_sec)
         }
         _ => extra_tool(name, args),
     }
@@ -1061,8 +1278,10 @@ fn merge_relay_config(path: &Path, url: &str, token: Option<&str>,
         let _ = fs::remove_file(&tmp);
         fs::write(path, v.to_string()).map_err(|e| e.to_string())?;
     }
+    let flapping = record_relay_url_change(&url);
     Ok(json!({"ok": true, "relay_url": url, "relay_url_set": true,
               "relay_token_set": token_set,
+              "relay_flapping": flapping,
               "relay_config_source": "relay_json"}))
 }
 
@@ -1507,6 +1726,7 @@ fn serve(cfg: Config) {
         }
     }
     let (server, addr, port) = bound.expect("후보 포트 전부 사용 불가");
+    ACTIVE_HTTP_PORT.store(port, Ordering::Relaxed);
     if cfg.upnp_enabled {
         std::thread::spawn(move || upnp_renew_loop(port));
         // HTTPS 포트는 https_serve()의 내림차순 할당자(8989 -> 8980)에서 바인딩 후 갱신한다.
@@ -1518,6 +1738,84 @@ fn serve(cfg: Config) {
     for mut req in server.incoming_requests() {
         let peer = req.remote_addr().map(|a| a.ip());
         let peer_str = peer.map(|ip| ip.to_string()).unwrap_or_else(|| "unknown".into());
+        // 루프백 전용 로컬 대시보드(/ui, /ui/api/*): 127.0.0.1 / ::1 에서만 허용
+        if req.url() == "/ui" || req.url().starts_with("/ui/") {
+            if !peer.map(|ip| ip.is_loopback()).unwrap_or(false) {
+                audit(&cfg, "ui", &format!("peer={} ui_forbidden", peer_str), false);
+                let _ = req.respond(tiny_http::Response::from_string("forbidden: loopback only").with_status_code(403));
+                continue;
+            }
+            if req.url() == "/ui" {
+                let html = dashboard::render_dashboard_html();
+                let _ = req.respond(
+                    tiny_http::Response::from_string(html)
+                        .with_header(tiny_http::Header::from_bytes(&b"Content-Type"[..], &b"text/html; charset=utf-8"[..]).unwrap())
+                        .with_header(tiny_http::Header::from_bytes(&b"Cache-Control"[..], &b"no-store"[..]).unwrap()),
+                );
+                continue;
+            }
+            if req.url() == "/ui/api/status" {
+                let mut st = call_tool(&cfg, "get_status", &json!({})).unwrap_or_else(|_| json!({
+                    "name": "pc-nyangson",
+                    "version": env!("CARGO_PKG_VERSION"),
+                    "uptime_sec": now().saturating_sub(cfg.started),
+                    "allow_write": ALLOW_WRITE.load(Ordering::Relaxed),
+                    "paused": PAUSED.load(Ordering::Relaxed),
+                    "owner_only": cfg.owner_only,
+                    "bound_peer_ips": cfg.bound_peer_ips,
+                    "bound_label": cfg.bound_label,
+                    "manual_version": MANUAL_VERSION,
+                    "relay_connected": RELAY_CONNECTED.load(Ordering::Relaxed),
+                    "relay_url_set": relay_url_status().0,
+                    "tailscale_available": TAILSCALE_AVAILABLE.load(Ordering::Relaxed),
+                    "https_enabled": HTTPS_LISTENING.load(Ordering::Relaxed),
+                    "https_port": ACTIVE_HTTPS_PORT.load(Ordering::Relaxed),
+                    "http_port": ACTIVE_HTTP_PORT.load(Ordering::Relaxed),
+                    "relay_flapping": is_relay_flapping(),
+                    "tray_state": tray_state(RELAY_CONNECTED.load(Ordering::Relaxed),
+                        LAST_DIRECT_OK.load(Ordering::Relaxed),
+                        LAST_TAILSCALE_OK.load(Ordering::Relaxed), now()).0,
+                    "bg_addon": cua_addon::status(),
+                }));
+                if let Some(obj) = st.as_object_mut() {
+                    obj.insert("audit".into(), json!(dashboard::read_recent_audit(&cfg.log_path, 80)));
+                }
+                respond_json(req, 200, &st);
+                continue;
+            }
+            if req.url() == "/ui/api/toggle" {
+                let nonce_ok = req.headers().iter()
+                    .find(|h| h.field.as_str().to_ascii_lowercase() == "x-nyangson-ui-nonce")
+                    .map(|h| dashboard::verify_ui_nonce(h.value.as_str().trim()))
+                    .unwrap_or(false);
+                if !nonce_ok {
+                    respond_json(req, 403, &json!({"ok": false, "error": "invalid_ui_nonce"}));
+                    continue;
+                }
+                let mut body = String::new();
+                let _ = req.as_reader().take(8192).read_to_string(&mut body);
+                let parsed: Value = serde_json::from_str(&body).unwrap_or(json!({}));
+                let key = parsed.get("key").and_then(|v| v.as_str()).unwrap_or("");
+                let val = parsed.get("value").and_then(|v| v.as_bool()).unwrap_or(false);
+                match key {
+                    "paused" => {
+                        PAUSED.store(val, Ordering::Relaxed);
+                        audit(&cfg, "ui_toggle", &format!("peer=loopback paused={}", val), true);
+                        respond_json(req, 200, &json!({"ok": true, "paused": val}));
+                    }
+                    "allow_write" => {
+                        ALLOW_WRITE.store(val, Ordering::Relaxed);
+                        persist_setting("allow_write", val);
+                        audit(&cfg, "ui_toggle", &format!("peer=loopback allow_write={}", val), true);
+                        respond_json(req, 200, &json!({"ok": true, "allow_write": val}));
+                    }
+                    _ => respond_json(req, 400, &json!({"ok": false, "error": "unknown_toggle_key"})),
+                }
+                continue;
+            }
+            respond_json(req, 404, &json!({"ok": false, "error": "ui_route_not_found"}));
+            continue;
+        }
         if req.url() == "/health" {
             if peer.map(|ip| health_allowed(&ip, ALLOW_LAN.load(Ordering::Relaxed), &cfg.bound_peer_ips, cfg.owner_only)).unwrap_or(false) {
                 let _ = req.respond(tiny_http::Response::from_string("{\"ok\":true}"));
@@ -1588,15 +1886,19 @@ fn tray_and_serve(cfg: Config) {
     use winit::event_loop::{ControlFlow, EventLoop};
 
     let owner_only = cfg.owner_only;
+    let log_path_for_tray = cfg.log_path.clone();
     std::thread::spawn(move || serve(cfg));
     let event_loop = EventLoop::new().expect("event loop");
     let menu = Menu::new();
     // 맨 위 상태 줄(누를 수 없음): 지금 실행 중인지 일시정지인지 바로 보인다.
     let status_item = MenuItem::new(
-        format!("냥손PC {} · 실행 중", env!("CARGO_PKG_VERSION")), false, None);
+        format!("🐾 냥손PC {} · 실행 중", env!("CARGO_PKG_VERSION")), false, None);
     let relay_item = MenuItem::new("릴레이 ○ 끊김", false, None);
     let direct_item = MenuItem::new("다이렉트 ○ 최근 연결 없음", false, None);
     let tailscale_item = MenuItem::new("테일스케일 ○ 최근 연결 없음", false, None);
+    let dashboard_item = MenuItem::new("📊 상태 대시보드 열기", true, None);
+    let audit_log_item = MenuItem::new("📋 감사 로그 열기", true, None);
+    let config_dir_item = MenuItem::new("📁 설정 폴더 열기", true, None);
     let pause_item = CheckMenuItem::new(
         toggle_label("일시정지", PAUSED.load(Ordering::Relaxed)),
         true, PAUSED.load(Ordering::Relaxed), None);
@@ -1620,6 +1922,10 @@ fn tray_and_serve(cfg: Config) {
     let _ = menu.append(&direct_item);
     let _ = menu.append(&tailscale_item);
     let _ = menu.append(&PredefinedMenuItem::separator());
+    let _ = menu.append(&dashboard_item);
+    let _ = menu.append(&audit_log_item);
+    let _ = menu.append(&config_dir_item);
+    let _ = menu.append(&PredefinedMenuItem::separator());
     let _ = menu.append(&pause_item);
     let _ = menu.append(&lan_item);
     let _ = menu.append(&write_item);
@@ -1628,15 +1934,18 @@ fn tray_and_serve(cfg: Config) {
     let _ = menu.append(&PredefinedMenuItem::separator());
     let _ = menu.append(&token_item);
     let _ = menu.append(&quit_item);
-    // 16x16 단색 아이콘 (RGBA)
-    let rgba: Vec<u8> = (0..16 * 16).flat_map(|_| [0xE8u8, 0x8B, 0x3A, 0xFF]).collect();
-    let icon = Icon::from_rgba(rgba, 16, 16).expect("icon");
+    // 32x32 고양이 발바닥 + 상태 배지 아이콘 (RGBA)
+    let rgba = dashboard::render_tray_icon([0xE8u8, 0x8B, 0x3A, 0xFF], false);
+    let icon = Icon::from_rgba(rgba, 32, 32).expect("icon");
     let tray = TrayIconBuilder::new()
         .with_menu(Box::new(menu))
         .with_tooltip("냥손PC")
         .with_icon(icon)
         .build()
         .expect("tray");
+    let dashboard_id = dashboard_item.id().clone();
+    let audit_log_id = audit_log_item.id().clone();
+    let config_dir_id = config_dir_item.id().clone();
     let pause_id = pause_item.id().clone();
     let lan_id = lan_item.id().clone();
     let write_id = write_item.id().clone();
@@ -1650,6 +1959,8 @@ fn tray_and_serve(cfg: Config) {
     let mut shown_direct = String::new();
     let mut shown_tailscale = String::new();
     let mut shown_color: Option<[u8; 4]> = None;
+    let mut shown_paused: Option<bool> = None;
+    let mut shown_write: Option<bool> = None;
     let mut shown_tooltip = String::new();
     #[allow(deprecated)]
     let _ = event_loop.run(move |_event, elwt| {
@@ -1658,7 +1969,22 @@ fn tray_and_serve(cfg: Config) {
         let connected = RELAY_CONNECTED.load(Ordering::Relaxed);
         let last_direct = LAST_DIRECT_OK.load(Ordering::Relaxed);
         let last_tailscale = LAST_TAILSCALE_OK.load(Ordering::Relaxed);
-        let (state, color, tooltip) = tray_state(connected, last_direct, last_tailscale, now());
+        let paused_now = PAUSED.load(Ordering::Relaxed);
+        let write_now = ALLOW_WRITE.load(Ordering::Relaxed);
+        let (state, color, base_tooltip) = tray_state(connected, last_direct, last_tailscale, now());
+        let tooltip = if paused_now { "냥손PC · ⏸ 일시정지 중" } else { base_tooltip };
+        if shown_paused != Some(paused_now) {
+            pause_item.set_checked(paused_now);
+            pause_item.set_text(toggle_label("일시정지", paused_now));
+            status_item.set_text(format!(
+                "🐾 냥손PC {} · {}", env!("CARGO_PKG_VERSION"),
+                if paused_now { "⏸ 일시정지 중" } else { "실행 중" }));
+        }
+        if shown_write != Some(write_now) {
+            write_item.set_checked(write_now);
+            write_item.set_text(toggle_label("쓰기 도구 허용", write_now));
+            shown_write = Some(write_now);
+        }
         let relay_text = if connected {
             "릴레이 ● 연결됨 (SSE)".to_string() } else { "릴레이 ○ 끊김".to_string() };
         if relay_text != shown_relay {
@@ -1689,25 +2015,35 @@ fn tray_and_serve(cfg: Config) {
             tailscale_item.set_text(&tailscale_text);
             shown_tailscale = tailscale_text;
         }
-        if shown_color != Some(color) {
-            let rgba: Vec<u8> = (0..16 * 16).flat_map(|_| color).collect();
-            if let Ok(icon) = Icon::from_rgba(rgba, 16, 16) {
+        if shown_color != Some(color) || shown_paused != Some(paused_now) {
+            let rgba = dashboard::render_tray_icon(color, paused_now);
+            if let Ok(icon) = Icon::from_rgba(rgba, 32, 32) {
                 let _ = tray.set_icon(Some(icon));
             }
             shown_color = Some(color);
+            shown_paused = Some(paused_now);
         }
         if tooltip != shown_tooltip {
             let _ = tray.set_tooltip(Some(tooltip));
             shown_tooltip = tooltip.to_string();
         }
         if let Ok(ev) = MenuEvent::receiver().try_recv() {
-            if ev.id == pause_id {
+            if ev.id == dashboard_id {
+                let url = format!("http://127.0.0.1:{}/ui", ACTIVE_HTTP_PORT.load(Ordering::Relaxed));
+                let _ = ps(&format!("Start-Process '{}'", url));
+            } else if ev.id == audit_log_id {
+                let p = log_path_for_tray.to_string_lossy().replace('\'', "''");
+                let _ = ps(&format!("if (Test-Path '{}') {{ Start-Process '{}' }} else {{ Start-Process explorer '{}' }}", p, p, config_dir().to_string_lossy().replace('\'', "''")));
+            } else if ev.id == config_dir_id {
+                let p = config_dir().to_string_lossy().replace('\'', "''");
+                let _ = ps(&format!("Start-Process explorer '{}'", p));
+            } else if ev.id == pause_id {
                 let now_paused = !PAUSED.load(Ordering::Relaxed);
                 PAUSED.store(now_paused, Ordering::Relaxed);
                 pause_item.set_checked(now_paused);
                 pause_item.set_text(toggle_label("일시정지", now_paused));
                 status_item.set_text(format!(
-                    "냥손PC {} · {}", env!("CARGO_PKG_VERSION"),
+                    "🐾 냥손PC {} · {}", env!("CARGO_PKG_VERSION"),
                     if now_paused { "⏸ 일시정지 중" } else { "실행 중" }));
                 println!("[pc-nyangson] paused={}", now_paused);
             } else if ev.id == shortcut_id {
@@ -2110,8 +2446,24 @@ use std::sync::Mutex;
 struct Session {
     child: std::process::Child,
     out: std::sync::Arc<Mutex<String>>,
+    last_used: u64,
 }
 static SESSIONS: Mutex<Option<HashMap<String, Session>>> = Mutex::new(None);
+
+fn prune_idle_sessions(map: &mut HashMap<String, Session>) {
+    let ts = now();
+    let expired: Vec<String> = map
+        .iter()
+        .filter(|(_, s)| ts.saturating_sub(s.last_used) > SESSION_IDLE_TIMEOUT_SECS)
+        .map(|(k, _)| k.clone())
+        .collect();
+    for k in expired {
+        if let Some(mut s) = map.remove(&k) {
+            let _ = s.child.kill();
+            let _ = s.child.wait();
+        }
+    }
+}
 
 fn base64_decode(s: &str) -> Result<Vec<u8>, String> {
     let mut table = [255u8; 256];
@@ -2151,18 +2503,25 @@ fn extra_tool(name: &str, args: &Value) -> Result<Value, String> {
     let n = |k: &str| args.get(k).and_then(|v| v.as_u64()).unwrap_or(0);
     match name {
         "file_download" => {
-            let data = fs::read(s("file_path")).map_err(|e| e.to_string())?;
+            let p = s("file_path");
+            if let Some(reason) = is_sensitive_path(&p) {
+                return Err(format!("sensitive_path_blocked: {}", reason));
+            }
+            let data = fs::read(&p).map_err(|e| e.to_string())?;
             let offset = n("offset") as usize;
             let len = if n("length") == 0 { 512 * 1024 } else { n("length") as usize };
             let end = (offset + len).min(data.len());
             let slice = if offset < data.len() { &data[offset..end] } else { &[][..] };
-            Ok(json!({"file_path": s("file_path"), "total_bytes": data.len(),
+            Ok(json!({"file_path": p, "total_bytes": data.len(),
                       "offset": offset, "next_offset": end, "eof": end >= data.len(),
                       "base64": base64_encode(slice)}))
         }
         "file_upload" => {
             let bytes = base64_decode(&s("base64"))?;
             let p = s("file_path");
+            if let Some(reason) = is_sensitive_path(&p) {
+                return Err(format!("sensitive_path_blocked: {}", reason));
+            }
             if let Some(parent) = Path::new(&p).parent() { let _ = fs::create_dir_all(parent); }
             if args.get("append").and_then(|v| v.as_bool()).unwrap_or(false) {
                 let mut f = OpenOptions::new().create(true).append(true).open(&p).map_err(|e| e.to_string())?;
@@ -2174,7 +2533,14 @@ fn extra_tool(name: &str, args: &Value) -> Result<Value, String> {
             Ok(json!({"file_path": p, "written": bytes.len(), "total_bytes": total, "ok": true}))
         }
         "session_start" => {
-            let id = format!("s{}", now());
+            let mut g = SESSIONS.lock().unwrap();
+            let map = g.get_or_insert_with(HashMap::new);
+            prune_idle_sessions(map);
+            if map.len() >= MAX_SESSIONS {
+                return Err(format!("too_many_sessions: 최대 {}개까지 가능", MAX_SESSIONS));
+            }
+            let seq = SESSION_SEQ.fetch_add(1, Ordering::Relaxed);
+            let id = format!("s{}_{}", now(), seq);
             #[cfg(windows)]
             let mut cmd = { let mut c = Command::new("powershell"); c.args(["-NoProfile", "-NoLogo"]); no_window(&mut c); c };
             #[cfg(not(windows))]
@@ -2201,44 +2567,58 @@ fn extra_tool(name: &str, args: &Value) -> Result<Value, String> {
                     });
                 }
             }
-            let mut g = SESSIONS.lock().unwrap();
-            g.get_or_insert_with(HashMap::new).insert(id.clone(), Session { child, out });
+            map.insert(id.clone(), Session { child, out, last_used: now() });
             Ok(json!({"session_id": id, "ok": true}))
         }
         "session_input" => {
             let mut g = SESSIONS.lock().unwrap();
             let map = g.as_mut().ok_or("세션 없음")?;
+            prune_idle_sessions(map);
             let sess = map.get_mut(&s("session_id")).ok_or("세션 없음")?;
+            sess.last_used = now();
             let stdin = sess.child.stdin.as_mut().ok_or("stdin 없음")?;
             writeln!(stdin, "{}", s("input")).map_err(|e| e.to_string())?;
             stdin.flush().map_err(|e| e.to_string())?;
-            std::thread::sleep(std::time::Duration::from_millis(if n("wait_ms") == 0 { 800 } else { n("wait_ms") }));
+            std::thread::sleep(std::time::Duration::from_millis(if n("wait_ms") == 0 { 800 } else { n("wait_ms").min(30_000) }));
             let mut out = sess.out.lock().unwrap();
             let text = std::mem::take(&mut *out);
             Ok(json!({"output": text}))
         }
         "session_read" => {
-            let g = SESSIONS.lock().unwrap();
-            let map = g.as_ref().ok_or("세션 없음")?;
-            let sess = map.get(&s("session_id")).ok_or("세션 없음")?;
+            let mut g = SESSIONS.lock().unwrap();
+            let map = g.as_mut().ok_or("세션 없음")?;
+            prune_idle_sessions(map);
+            let sess = map.get_mut(&s("session_id")).ok_or("세션 없음")?;
+            sess.last_used = now();
             let mut out = sess.out.lock().unwrap();
             Ok(json!({"output": std::mem::take(&mut *out)}))
         }
         "session_close" => {
             let mut g = SESSIONS.lock().unwrap();
             if let Some(map) = g.as_mut() {
-                if let Some(mut sess) = map.remove(&s("session_id")) { let _ = sess.child.kill(); }
+                if let Some(mut sess) = map.remove(&s("session_id")) {
+                    let _ = sess.child.kill();
+                    let _ = sess.child.wait();
+                }
             }
             Ok(json!({"ok": true}))
         }
         "git" => {
             let dir = s("dir_path");
             let sub = s("command");
-            if !matches!(sub.split_whitespace().next().unwrap_or(""),
+            let parts = split_cli_args(&sub)?;
+            let first = parts.first().map(|x| x.as_str()).unwrap_or("");
+            if !matches!(first,
                          "status" | "diff" | "log" | "branch" | "show" | "add" | "commit" | "pull" | "push") {
                 return Err("허용되지 않은 git 명령".into());
             }
-            ps(&format!("git -C '{}' {}", dir.replace('\'', "''"), sub))
+            // PowerShell을 거치지 않고 git 바이너리에 인자 배열로 직접 실행(인젝션 차단)
+            let mut c = Command::new("git");
+            c.arg("-C").arg(&dir).args(&parts);
+            no_window(&mut c);
+            let out = c.stdin(Stdio::null()).output().map_err(|e| e.to_string())?;
+            let cap = |b: &[u8]| String::from_utf8_lossy(&b[..b.len().min(24_000)]).into_owned();
+            Ok(json!({"exit_code": out.status.code(), "stdout": cap(&out.stdout), "stderr": cap(&out.stderr)}))
         }
         "clipboard_get" => ps("Get-Clipboard"),
         "clipboard_set" => {
@@ -2254,7 +2634,10 @@ fn extra_tool(name: &str, args: &Value) -> Result<Value, String> {
             "$p = Get-Process -Id {}; Add-Type -Name W -Namespace N -MemberDefinition '[DllImport(\"user32.dll\")] public static extern bool SetForegroundWindow(IntPtr h);'; [N.W]::SetForegroundWindow($p.MainWindowHandle)",
             n("pid"))),
         "app_launch" => ps(&format!("Start-Process '{}'", s("target").replace('\'', "''"))),
-        "open_url" => ps(&format!("Start-Process '{}'", s("url").replace('\'', "''"))),
+        "open_url" => {
+            let safe_url = valid_open_url(&s("url"))?;
+            ps(&format!("Start-Process '{}'", safe_url))
+        }
         "volume_set" => {
             let v = n("percent").min(100);
             ps(&format!("$o = New-Object -ComObject WScript.Shell; 1..50 | ForEach-Object {{ $o.SendKeys([char]174) }}; 1..{} | ForEach-Object {{ $o.SendKeys([char]175) }}", v / 2))
@@ -2262,8 +2645,25 @@ fn extra_tool(name: &str, args: &Value) -> Result<Value, String> {
         "sleep_pc" => ps("rundll32 powrprof.dll,SetSuspendState 0,1,0"),
         "system_status" => ps("Get-CimInstance Win32_OperatingSystem | Select-Object Caption,FreePhysicalMemory,TotalVisibleMemorySize,LastBootUpTime | ConvertTo-Json -Compress; Get-PSDrive C,D -ErrorAction SilentlyContinue | Select-Object Name,Used,Free | ConvertTo-Json -Compress"),
         "recycle_status" => ps("(New-Object -ComObject Shell.Application).NameSpace(0xA).Items() | Measure-Object | Select-Object Count | ConvertTo-Json -Compress"),
-        "adb_devices" => ps("adb devices -l"),
-        "adb_shell" => ps(&format!("adb -s {} shell {}", s("serial"), s("command"))),
+        "adb_devices" => {
+            let mut c = Command::new("adb");
+            c.args(["devices", "-l"]);
+            no_window(&mut c);
+            let out = c.stdin(Stdio::null()).output().map_err(|e| e.to_string())?;
+            let cap = |b: &[u8]| String::from_utf8_lossy(&b[..b.len().min(24_000)]).into_owned();
+            Ok(json!({"exit_code": out.status.code(), "stdout": cap(&out.stdout), "stderr": cap(&out.stderr)}))
+        }
+        "adb_shell" => {
+            let serial = valid_adb_serial(&s("serial"))?;
+            let cmd = s("command");
+            if cmd.trim().is_empty() { return Err("adb_shell_command_empty".into()); }
+            let mut c = Command::new("adb");
+            c.args(["-s", &serial, "shell", &cmd]);
+            no_window(&mut c);
+            let out = c.stdin(Stdio::null()).output().map_err(|e| e.to_string())?;
+            let cap = |b: &[u8]| String::from_utf8_lossy(&b[..b.len().min(24_000)]).into_owned();
+            Ok(json!({"exit_code": out.status.code(), "stdout": cap(&out.stdout), "stderr": cap(&out.stderr)}))
+        }
         "pc_click" => ps(&format!(
             "Add-Type -Name M -Namespace N -MemberDefinition '[DllImport(\"user32.dll\")] public static extern bool SetCursorPos(int x,int y); [DllImport(\"user32.dll\")] public static extern void mouse_event(uint f,uint x,uint y,uint d,IntPtr e);'; [N.M]::SetCursorPos({},{}); [N.M]::mouse_event(2,0,0,0,[IntPtr]::Zero); [N.M]::mouse_event(4,0,0,0,[IntPtr]::Zero)",
             n("x"), n("y"))),
@@ -2424,6 +2824,56 @@ mod tests {
         assert!(!is_write_tool("script_find"));
         assert!(is_write_tool("script_register"));
         assert!(is_write_tool("script_run"));
+    }
+
+    #[test]
+    fn security_guards_block_sensitive_paths_and_injections() {
+        assert!(is_sensitive_path("C:\\Users\\tinal\\AppData\\Local\\pc-nyangson\\relay.json").is_some());
+        assert!(is_sensitive_path("C:\\Users\\tinal\\AppData\\Roaming\\pc-nyangson\\config.json").is_some());
+        assert!(is_sensitive_path("C:\\Users\\tinal\\.ssh\\id_ed25519").is_some());
+        assert!(is_sensitive_path("C:\\Users\\tinal\\.aws\\credentials").is_some());
+        assert!(is_sensitive_path("C:\\Users\\tinal\\AppData\\Local\\Google\\Chrome\\User Data\\Default\\Login Data").is_some());
+        assert!(is_sensitive_path("C:\\srt\\README.md").is_none());
+
+        assert!(valid_open_url("https://forsys02.github.io/jarvis-phone/").is_ok());
+        assert!(valid_open_url("http://127.0.0.1:18790/ui").is_ok());
+        assert!(valid_open_url("file:///C:/Windows/System32/calc.exe").is_err());
+        assert!(valid_open_url("calc.exe").is_err());
+        assert!(valid_open_url("https://example.com/'calc").is_err());
+
+        assert!(valid_adb_serial("192.168.100.68:5555").is_ok());
+        assert!(valid_adb_serial("R3CW12345AB").is_ok());
+        assert!(valid_adb_serial("192.168.100.68:5555; calc").is_err());
+        assert!(valid_adb_serial("$(whoami)").is_err());
+
+        let args = split_cli_args("commit -m \"hello world\" --stat").unwrap();
+        assert_eq!(args, vec!["commit", "-m", "hello world", "--stat"]);
+        assert!(split_cli_args("commit -m \"unterminated").is_err());
+    }
+
+    #[test]
+    fn tray_paw_icon_and_dashboard_nonce() {
+        let active = dashboard::render_tray_icon([0x9B, 0x59, 0xB6, 0xFF], false);
+        let paused = dashboard::render_tray_icon([0x9B, 0x59, 0xB6, 0xFF], true);
+        assert_eq!(active.len(), 32 * 32 * 4);
+        assert_eq!(paused.len(), 32 * 32 * 4);
+        assert_ne!(active, paused);
+
+        let nonce = dashboard::ui_nonce();
+        assert_eq!(nonce.len(), 48);
+        assert!(dashboard::verify_ui_nonce(nonce));
+        assert!(!dashboard::verify_ui_nonce("wrong"));
+        assert!(dashboard::render_dashboard_html().contains(nonce));
+    }
+
+    #[test]
+    fn run_command_enforces_timeout() {
+        #[cfg(windows)]
+        let res = run_command_with_timeout("Start-Sleep -Seconds 5", 1);
+        #[cfg(not(windows))]
+        let res = run_command_with_timeout("sleep 5", 1);
+        assert!(res.is_err());
+        assert!(res.unwrap_err().contains("command_timeout"));
     }
 
     #[test]

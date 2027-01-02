@@ -858,6 +858,7 @@ final class AdbManager extends AbsAdbConnectionManager {
     JSONObject ensureAccessibilityEnabled() throws Exception {
         ensureAwake(); if (!isConnected()) connectInternal();
         String mine = "com.binu.nyangson/com.binu.nyangson.HandService";
+        String shortMine = "com.binu.nyangson/.HandService";
         String before = shellRaw(
                 "settings get secure enabled_accessibility_services").trim();
         java.util.LinkedHashSet<String> entries = new java.util.LinkedHashSet<>();
@@ -868,11 +869,24 @@ final class AdbManager extends AbsAdbConnectionManager {
             }
         }
         java.util.Set<String> beforeSet = new java.util.HashSet<>(entries);
-        boolean already = entries.contains(mine)
-                || entries.contains("com.binu.nyangson/.HandService");
-        entries.add(mine);
-        String merged = String.join(":", entries);
-        shellRaw("settings put secure enabled_accessibility_services " + merged);
+        boolean hasFull = entries.contains(mine);
+        boolean hasShort = entries.contains(shortMine);
+        boolean already = hasFull || hasShort;
+        // 단축형(/.HandService)과 정규형(/com.binu.nyangson.HandService)이 동시에 들어가면
+        // 시스템에 DEAD 바인딩이 남으므로, 이미 켜져 있으면 중복 추가하지 않고
+        // 둘 다 있으면 단축형 하나만 남긴다(다른 앱 항목은 100% 보존).
+        boolean deduplicated = false;
+        if (hasFull && hasShort) {
+            entries.remove(mine);
+            beforeSet.remove(mine);
+            deduplicated = true;
+        } else if (!already) {
+            entries.add(mine);
+        }
+        if (!already || deduplicated) {
+            String merged = String.join(":", entries);
+            shellRaw("settings put secure enabled_accessibility_services " + merged);
+        }
         shellRaw("settings put secure accessibility_enabled 1");
         String after = shellRaw(
                 "settings get secure enabled_accessibility_services").trim();
@@ -881,7 +895,8 @@ final class AdbManager extends AbsAdbConnectionManager {
             String entry = part.trim();
             if (!entry.isEmpty()) afterSet.add(entry);
         }
-        if (!afterSet.containsAll(beforeSet) || !afterSet.contains(mine)) {
+        boolean hasMineAfter = afterSet.contains(mine) || afterSet.contains(shortMine);
+        if (!afterSet.containsAll(beforeSet) || !hasMineAfter) {
             // 보존 실패: 원래 목록으로 복원한다.
             if (!before.isEmpty() && !"null".equals(before)) {
                 shellRaw("settings put secure enabled_accessibility_services "
@@ -893,6 +908,7 @@ final class AdbManager extends AbsAdbConnectionManager {
         JSONObject o = new JSONObject();
         o.put("ok", true);
         o.put("already_enabled", already);
+        o.put("deduplicated", deduplicated);
         o.put("preserved_entries", beforeSet.size());
         o.put("total_entries", afterSet.size());
         return o;

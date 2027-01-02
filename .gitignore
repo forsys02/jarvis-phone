@@ -35,3 +35,11 @@ relay/relay_data.json
 
 # 냥손PC 빌드 산출물 (공식 exe는 docs/pc-nyangson.exe)
 pc-nyangson/app/target/
+
+# 로컬 빌드·테스트·배포 임시 로그
+build*.log
+build*.exit
+test*.log
+test*.exit
+deploy-*.ps1
+deploy-*.done
